@@ -1,0 +1,360 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	_ "time/tzdata"
+)
+
+const version = "3.0.0"
+const handle = "@BomPalpiteOficial"
+
+var channels = []string{handle, "@PalpiteDoPeba", "@CanalFelicidadeJB", "@FelipeJB123", "@JB.palpites"}
+var zone = func() *time.Location {
+	z, e := time.LoadLocation("America/Fortaleza")
+	if e != nil {
+		return time.FixedZone("Fortaleza", -10800)
+	}
+	return z
+}()
+
+type Slot struct{ Name, Time, Day, Source, Video string }
+type Result struct {
+	Slot
+	Prize  int
+	Number string
+	Group  int
+	Origin string
+	At     int64
+}
+type Guess struct {
+	ID                     int64
+	Day, Kind, Value, Slot string
+}
+type Hit struct {
+	Guess  Guess
+	Result Result
+	Bingo  bool
+}
+type Preferences struct {
+	Remember, Startup                     bool
+	Channel                               string
+	Port                                  int
+	Source                                string
+	Switch, Alert, Voice, Launch, Running bool
+	Crop                                  [4]float64
+}
+type Review struct {
+	Result Result
+	Note   string
+}
+type Data struct {
+	Pending  []Review
+	Settings Preferences
+	Schedule []Slot
+	Results  []Result
+	Guesses  []Guess
+}
+type Studio struct {
+	sync.Mutex
+	Data
+	dir, password, token, mode, focus, address string
+	status                                     map[string]string
+	checked, pulse                             int64
+	last, conflict                             string
+	retry, quit                                chan struct{}
+}
+type State struct {
+	Channels []string
+	Data
+	Version, Day, Clock, Mode, Scene, Stage, Last, Conflict string
+	Now, Checked                                            int64
+	Focus                                                   *Slot
+	Pair                                                    *Slot
+	Next                                                    *Slot
+	Hits                                                    []Hit
+	Status                                                  map[string]string
+}
+
+func defaults() Data {
+	return Data{Settings: Preferences{Channel: handle, Port: 4455, Source: "Texto_Resultado", Voice: true, Running: true, Switch: true, Alert: true, Startup: true}}
+}
+func (s *Studio) save() error {
+	data, err := json.MarshalIndent(s.Data, "", "  ")
+	if err != nil {
+		return err
+	}
+	p := filepath.Join(s.dir, "estudio.json")
+	if err = os.WriteFile(p+".tmp", data, 0600); err != nil {
+		return err
+	}
+	return os.Rename(p+".tmp", p)
+}
+func (s *Studio) load() error {
+	s.Data = defaults()
+	b, e := os.ReadFile(filepath.Join(s.dir, "estudio.json"))
+	if errors.Is(e, os.ErrNotExist) {
+		return nil
+	}
+	if e != nil {
+		return e
+	}
+	if err := json.Unmarshal(b, &s.Data); err != nil {
+		return err
+	}
+	if !slices.Contains(channels, s.Settings.Channel) {
+		s.Settings.Channel = handle
+		s.Settings.Crop = [4]float64{}
+		s.Schedule = slices.DeleteFunc(s.Schedule, func(a Slot) bool { return a.Source != "Manual" })
+		for i := range s.Results {
+			s.Results[i].Video = ""
+		}
+		return s.save()
+	}
+	return nil
+}
+func day(t time.Time) string { return t.In(zone).Format("2006-01-02") }
+func (a Slot) start() time.Time {
+	t, _ := time.ParseInLocation("2006-01-02 15:04", a.Day+" "+a.Time, zone)
+	return t
+}
+func (a Slot) valid() bool { return !a.start().IsZero() && a.Name != "" && len(a.Name) <= 35 }
+func (a Slot) key() string { return a.Day + "/" + a.Name }
+func (a Slot) look() bool  { return strings.HasPrefix(a.Name, "LOOK ") }
+func (s *Studio) agenda(now time.Time) []Slot {
+	slots := map[string]Slot{}
+	for i := 0; i <= 1; i++ {
+		d := now.AddDate(0, 0, i)
+		{
+			// Grade de reserva até a leitura dos títulos dos canais.
+			seed := map[string]string{"PPT": "09:20", "PTM": "11:20", "PT": "14:20", "PTV": "16:20"}
+			switch d.Weekday() {
+			case time.Sunday:
+			case time.Wednesday:
+				seed["FEDERAL"] = "20:00"
+				seed["COR"] = "21:30"
+			case time.Saturday:
+				seed["PTN"] = "18:20"
+				seed["FEDERAL"] = "21:30"
+			default:
+				seed["PTN"] = "18:20"
+				seed["COR"] = "21:30"
+			}
+			for n, h := range seed {
+				a := Slot{n, h, day(d), "Estimativa · histórico", ""}
+				slots[a.key()] = a
+			}
+		}
+		// Grade da LOOK Goiás observada no projeto original. Fonte e horário
+		// continuam identificados como estimativa até o resultado ser confirmado.
+		for _, hour := range []string{"07", "09", "11", "14", "16", "18", "19", "21", "23"} {
+			if hour == "18" && d.Weekday() == time.Sunday || hour == "19" && d.Weekday() != time.Saturday {
+				continue
+			}
+			a := Slot{"LOOK " + hour, hour + ":20", day(d), "Estimativa · grade LOOK", ""}
+			slots[a.key()] = a
+		}
+	}
+	for _, a := range s.Schedule {
+		if a.Day >= day(now) && a.Day <= day(now.AddDate(0, 0, 1)) {
+			slots[a.key()] = a
+		}
+	}
+	for _, r := range s.Results {
+		if r.Day == day(now) {
+			if _, ok := slots[r.key()]; !ok {
+				slots[r.key()] = r.Slot
+			}
+		}
+	}
+	out := []Slot{}
+	for _, a := range slots {
+		out = append(out, a)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Day+out[i].Time+out[i].Name < out[j].Day+out[j].Time+out[j].Name })
+	return out
+}
+func group(n string) int {
+	x, _ := strconv.Atoi(n[len(n)-2:])
+	if x == 0 {
+		return 25
+	}
+	return (x-1)/4 + 1
+}
+func match(g Guess, r Result) (bool, bool) {
+	if g.Day != r.Day || g.ID >= r.At || g.ID >= r.start().UnixMilli() || g.Slot != "" && g.Slot != r.Name {
+		return false, false
+	}
+	if g.Kind == "Grupo" {
+		v, _ := strconv.Atoi(g.Value)
+		return v == r.Group, v == r.Group && r.Prize == 1
+	}
+	hit := strings.HasSuffix(r.Number, g.Value)
+	return hit, hit
+}
+func (s *Studio) state(now time.Time) State {
+	now = now.In(zone)
+	z := State{Channels: channels, Version: version, Now: now.UnixMilli(), Clock: now.Format("15:04:05"), Day: day(now), Mode: s.mode, Scene: "espera", Stage: "Espera", Status: s.status, Last: s.last, Checked: s.checked, Conflict: s.conflict, Hits: []Hit{}}
+	z.Data = Data{Settings: s.Settings, Schedule: s.agenda(now), Results: []Result{}, Guesses: []Guess{}, Pending: []Review{}}
+	for _, q := range s.Pending {
+		if q.Result.Day == z.Day {
+			z.Pending = append(z.Pending, q)
+		}
+	}
+	for _, g := range s.Guesses {
+		if g.Day == z.Day {
+			z.Guesses = append(z.Guesses, g)
+		}
+	}
+	for _, r := range s.Results {
+		if r.Day == z.Day {
+			z.Results = append(z.Results, r)
+			for _, g := range z.Guesses {
+				if ok, b := match(g, r); ok {
+					z.Hits = append(z.Hits, Hit{g, r, b})
+				}
+			}
+		}
+	}
+	sort.SliceStable(z.Results, func(i, j int) bool {
+		a, b := z.Results[i], z.Results[j]
+		if a.Time == b.Time {
+			return a.Prize < b.Prize
+		}
+		return a.Time > b.Time
+	})
+	var chosen *Slot
+	for _, a := range z.Schedule {
+		delta := now.Sub(a.start())
+		if delta < 0 && z.Next == nil {
+			z.Next = &a
+		}
+		if delta >= -10*time.Minute && delta < 30*time.Minute {
+			z.Focus = &a
+		}
+		if a.key() == s.focus {
+			chosen = &a
+		}
+	}
+	if z.Mode == "resultados" && chosen != nil {
+		z.Focus = chosen
+	}
+	if z.Mode == "espera" {
+		z.Focus = nil
+	}
+	if z.Focus != nil {
+		for _, a := range z.Schedule {
+			if a.Day == z.Focus.Day && a.look() != z.Focus.look() && (z.Mode == "resultados" || !a.start().After(now.Add(10*time.Minute))) && absDuration(a.start().Sub(z.Focus.start())) <= 10*time.Minute {
+				pair := a
+				z.Pair = &pair
+				break
+			}
+		}
+		z.Scene = "resultados"
+		z.Stage = "Apuração"
+		if now.Before(z.Focus.start()) {
+			z.Stage = "Preparação"
+		} else {
+			count := 0
+			for _, r := range z.Results {
+				if r.key() == z.Focus.key() {
+					count++
+				}
+			}
+			if z.Pair != nil {
+				for _, r := range z.Results {
+					if r.key() == z.Pair.key() {
+						count++
+					}
+				}
+			}
+			want := 7
+			if z.Pair != nil {
+				want = 14
+			}
+			if count >= want {
+				z.Stage = "Concluída"
+			}
+		}
+	}
+	return z
+}
+func absDuration(v time.Duration) time.Duration {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+var digits = regexp.MustCompile("^[0-9]+$")
+
+func (s *Studio) guess(g Guess, now time.Time) error {
+	n := map[string]int{"Grupo": 2, "Dezena": 2, "Centena": 3, "Milhar": 4}[g.Kind]
+	if len(g.Value) != n || !digits.MatchString(g.Value) || g.Kind == "Grupo" && (g.Value < "01" || g.Value > "25") {
+		return errors.New("Confira os algarismos do palpite.")
+	}
+	g.Day = day(now)
+	g.ID = now.UnixMilli()
+	for _, v := range s.Guesses {
+		if v.Day == g.Day && v.Kind == g.Kind && v.Value == g.Value && v.Slot == g.Slot {
+			return errors.New("Este palpite já está na lista.")
+		}
+		if v.ID >= g.ID {
+			g.ID = v.ID + 1
+		}
+	}
+	s.Guesses = append(s.Guesses, g)
+	return nil
+}
+func (s *Studio) record(r Result, now time.Time, replace bool) (bool, error) {
+	if !r.valid() || r.Day != day(now) || !digits.MatchString(r.Number) || len(r.Number) < 3 || len(r.Number) > 5 || r.Prize < 1 || r.Prize > 7 {
+		return false, errors.New("Confira a rodada, a posição e o número.")
+	}
+	if r.start().After(now) {
+		return false, errors.New("Aguarde o horário da rodada para publicar.")
+	}
+	r.Group = group(r.Number)
+	r.At = now.UnixMilli()
+	for i, v := range s.Results {
+		if r.key() == v.key() && r.Prize == v.Prize {
+			if v.Number == r.Number {
+				return false, nil
+			}
+			if !replace {
+				s.conflict = fmt.Sprintf("%s · %dº prêmio · recebido %s, salvo %s. Confira em Resultados.", r.Name, r.Prize, r.Number, v.Number)
+				return false, errors.New("Já existe um resultado diferente. Marque a opção de correção para substituir.")
+			}
+			s.Results[i] = r
+			s.conflict = ""
+			return true, nil
+		}
+	}
+	s.Results = append(s.Results, r)
+	return true, nil
+}
+func (s *Studio) slot(a Slot) bool {
+	if !a.valid() {
+		return false
+	}
+	for i, v := range s.Schedule {
+		if v.key() == a.key() {
+			if v == a || v.Source == "Manual" && a.Source != "Manual" || strings.HasPrefix(v.Source, "Canal") && strings.HasPrefix(a.Source, "Estimativa") {
+				return false
+			}
+			s.Schedule[i] = a
+			return true
+		}
+	}
+	s.Schedule = append(s.Schedule, a)
+	return true
+}

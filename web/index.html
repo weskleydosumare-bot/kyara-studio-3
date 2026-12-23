@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kyara Studio • Central</title><link rel="stylesheet" href="/app.css"><link rel="icon" href="data:,"></head>
+<body><aside><div id="mark"></div><div class="subtitle">STUDIO 3.0</div><nav></nav>
+<div class="asidefoot"><a id="channel" target="_blank" rel="noreferrer">Abrir canal</a><button id="quit">Encerrar central</button></div></aside>
+<main><header><div><small id="date"></small><h1 id="title">Mesa de transmissão</h1></div><div class="right"><div id="clock"></div><button id="power" class="line">Pausar leitor</button></div></header>
+<div id="error" hidden></div>
+<section id="mesa">
+<div class="layout">
+<article class="preview"><div class="row"><h2><i></i> Prévia da saída</h2><a href="/tv" target="_blank">Tela cheia</a></div>
+<div class="viewport"><iframe title="Prévia da transmissão" src="/tv"></iframe></div>
+<div class="row switch"><span id="scene-label"></span><div id="modes"><button data-scene="auto">Automático</button><button data-scene="espera">Espera</button><button data-scene="resultados">Resultados</button></div></div></article>
+<article class="schedule"><div class="row"><h2>Agenda de hoje</h2><button data-go="agenda" class="link">Editar</button></div><div id="schedule"></div><div class="schedfoot" id="agendanote"></div></article>
+</div>
+<div class="statuses" id="status"></div>
+<article class="try"><div><h2>Ensaio local</h2><p>Veja um exemplo sem enviar dados ao OBS ou ao histórico.</p></div><div class="buttons"><button data-try="espera">Espera</button><button data-try="resultados">Resultados</button><button data-try="bingo" class="gold">★ BINGO</button></div></article>
+</section>
+<section id="palpites" hidden><div class="layout"><article>
+<h2>Escolha o palpite</h2><div class="row field"><label>Rodada<select id="bet-slot"></select></label><label>Tipo<select id="kind"><option>Grupo</option><option>Dezena</option><option>Centena</option><option>Milhar</option></select></label></div>
+<div id="animals"></div>
+<form id="number-form" hidden><label>Número<input inputmode="numeric" id="number" required></label><button class="primary">Adicionar</button></form>
+<p>O palpite precisa ser registrado antes do horário da rodada. Grupo dá BINGO no primeiro prêmio. Dezena, centena e milhar valem em qualquer posição.</p>
+</article><article><h2>Meus palpites <span id="gcount"></span></h2><div id="picks"></div></article></div></section>
+<section id="agenda" hidden><div class="layout"><article><h2>Horários de divulgação</h2><p>A tela muda dez minutos antes de cada rodada e volta à espera trinta minutos após o horário previsto. O Rio segue os horários dos cinco canais. A LOOK usa a grade de Goiás e os horários indicados nos títulos. Os horários sem anúncio aparecem como estimativa.</p><div id="list"></div></article>
+<article><h2>Ajustar uma rodada</h2><p>Use a mesma sigla do canal para substituir um horário. Ajustes manuais têm prioridade.</p>
+<form id="plan"><label>Dia<select id="which"></select></label><label>Sigla<input required maxlength="16" id="name" placeholder="Ex. PPT"></label><label>Divulgação<input id="hour" type="time" required></label><button class="primary">Salvar horário</button></form></article></div></section>
+<section id="resultados" hidden><div class="layout"><article><h2>Resultados do dia</h2><div id="review"></div><div id="history"></div></article><article>
+<h2>Conferência manual</h2><p>Publique uma posição que faltou ou corrija um número depois de conferir a fonte.</p>
+<form id="publish"><label>Rodada<select id="round" required></select></label>
+<label>Prêmio<select id="prize"></select></label><label>Número<input required id="value" inputmode="numeric" pattern="[0-9]{3,5}" maxlength="5" placeholder="0000"></label>
+<label class="check"><input type="checkbox" id="replace">Corrigir posição já publicada</label><button class="primary">Publicar resultado</button></form></article></div></section>
+<section id="acertos" hidden><article><h2>Conferência de hoje</h2><div id="hits"></div></article></section>
+<section id="leitor" hidden><div class="layout"><article><h2>Imagem da transmissão</h2><p>O leitor usa o quadro da transmissão. O recorte automático usa o vídeo inteiro. Ajuste apenas se houver bordas extras. A coleta do Rio e da LOOK aceita uma fonte válida por prêmio.</p>
+<div id="frame"><img id="video" hidden alt="Quadro da live"><div id="box" hidden></div><span id="noframe">Aguardando imagem da transmissão</span></div>
+<div class="buttons"><button id="crop" class="primary" disabled>Aplicar recorte</button><button id="resetcrop">Restaurar padrão</button></div>
+</article><article><h2>Motor de captura</h2><div id="health"></div><button id="retry">Reiniciar leitor</button><p>O histórico de instalação fica em motor.log na pasta do perfil da Kyara.</p></article></div></section>
+<section id="ajustes" hidden><form id="prefs"><div class="twocol"><article><h2>Canal e áudio</h2><label>Canal preferencial<select id="handle"></select></label><p>Agenda dos cinco canais. Em caso de empate de horários, a preferência acima decide.</p><div id="channels"></div>
+<label class="check"><input type="checkbox" id="Voice">Conferir voz em blocos de 3 segundos</label>
+<label class="check"><input type="checkbox" id="Alert">Tocar som de BINGO na saída</label><button type="button" id="sound">Ouvir alerta</button>
+<h2 class="spaced">Saída do programa</h2><p>Para usar uma fonte Navegador própria, copie a saída automática. Escolha a proporção 16:9 no OBS.</p>
+<div class="buttons"><button type="button" id="copy">Copiar endereço</button><a href="/tv" target="_blank">Abrir saída</a></div>
+</article><article><h2>OBS Studio <span>WebSocket v5</span></h2>
+<div class="row field"><label>Porta<input id="port" required min="1" max="65535" type="number"></label><label>Texto GDI+<input id="source" required></label></div>
+<label>Senha do OBS<input type="password" id="pwd" autocomplete="off" placeholder="Não alterada"></label>
+<label class="check"><input type="checkbox" id="Remember">Lembrar senha neste perfil do Windows</label>
+<label class="check"><input type="checkbox" id="Launch">Abrir OBS automaticamente</label>
+<label class="check"><input type="checkbox" id="Switch">Alternar cenas da Kyara automaticamente</label>
+<label class="check"><input type="checkbox" id="Startup">Iniciar a Kyara com o Windows</label>
+<p>Ative o WebSocket no OBS. Ao conectar, a Kyara prepara e seleciona a cena adequada quando a troca automática está ligada. A Kyara não inicia a transmissão.</p><div id="obsstatus"></div>
+</article></div><button class="primary">Salvar configurações</button></form></section>
+</main>
+<dialog id="demo"><div class="row"><h2>Ensaio local</h2><button id="close">Fechar ×</button></div><div class="viewport"></div></dialog>
+<dialog id="sel"><h2>Escolha a rodada em exibição</h2><select id="focus"></select><div class="buttons"><button id="cancel">Cancelar</button><button class="primary" id="take">Exibir resultados</button></div></dialog>
+<div role="status" id="toast" hidden></div><script type="module" src="/app.js"></script></body></html>

@@ -1,0 +1,37 @@
+# Ambiente e compilação
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.exe
+*.zip
+*.dll
+*.tmp
+*.bak
+bin/
+dist/
+build/
+
+# Dados da central e diagnósticos
+.env*
+*.dpapi
+*.log
+*.err
+*.sqlite*
+estudio.json
+area.json
+frame.jpg
+etapa.txt
+pronto-3.0-look
+revisao/
+backup-*/
+ANDAMENTO.md
+VALIDACAO.md
+*real.png
+*.pem
+*.key
+*.pfx
+*.p12
+*.secret
+cookies*.txt
+*.local.*

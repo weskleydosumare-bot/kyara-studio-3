@@ -1,0 +1,9 @@
+* text=auto
+*.go text eol=lf
+*.py text eol=lf
+*.css text eol=lf
+*.js text eol=lf
+*.html text eol=lf
+*.bat text eol=crlf
+*.png binary
+*.wav binary

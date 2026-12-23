@@ -1,0 +1,11 @@
+# Python 3.11 x64. opencv-contrib-python inclui o modulo cv2.
+yt-dlp[default]>=2026.3.17,<2027
+av>=15,<18
+numpy>=1.26,<3
+opencv-contrib-python>=4.10,<5
+paddlepaddle==3.3.1
+paddleocr==3.8.0
+faster-whisper==1.2.1
+ctranslate2==4.9.4
+obsws-python>=1.8,<2
+lxml>=5,<7

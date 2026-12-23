@@ -1,0 +1,21 @@
+export const $=s=>document.querySelector(s);
+export const animals=['','Avestruz','Águia','Burro','Borboleta','Cachorro','Cabra','Carneiro','Camelo','Cobra','Coelho','Cavalo','Elefante','Galo','Gato','Jacaré','Leão','Macaco','Porco','Pavão','Peru','Touro','Tigre','Urso','Veado','Vaca'];
+export const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+export const pad=n=>String(n).padStart(2,'0');
+export const face=g=>`<img class="face" src="/bichos/${pad(g)}.png" alt="${animals[+g]}">`;
+export const date=d=>d.split('-').reverse().join('/');
+export const key=a=>a.Day+'/'+a.Name;
+export const time=a=>Date.parse(a.Day+'T'+a.Time+':00-03:00');
+export const guess=g=>g.Kind=='Grupo'?animals[+g.Value]:g.Value;
+export const count=(a,now)=>{if(!a)return '––:––:––';let s=Math.max(0,Math.ceil((time(a)-now)/1000));return [Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(pad).join(':')};
+export const brand=`<div class="brand"><svg viewBox="0 0 42 42" aria-hidden="true"><path fill="#2ce4c0" d="M7 4h10v13L29 4h12L23 22l-6 6v10H7z"/><path fill="#ffc856" d="M21 28l7-7 13 17H29z"/></svg><strong>KYARA</strong></div>`;
+export async function state(action){
+ const r=await fetch(action?'/api/action':'/api/state',action?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(action)}:{cache:'no-store'});
+ if(!r.ok)throw Error(await r.text());return r.json();
+}
+export function html(el,next){if(el.rendered!==next){el.innerHTML=next;el.rendered=next}}
+export function cycle(list,n,ms=8000){
+ if(list.length<=n)return list;
+ const p=Math.floor(Date.now()/ms)%Math.ceil(list.length/n);
+ return list.slice(n*p,n*p+n)
+}

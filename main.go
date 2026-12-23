@@ -1,0 +1,414 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"embed"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+)
+
+//go:embed web motor/*.py motor/requirements.txt motor/*.bat
+var resources embed.FS
+
+type Action struct {
+	Note                                                  string
+	Op, Scene, Focus, Password, Key, Value, Last, Channel string
+	Reset, Replace                                        bool
+	ID                                                    int64
+	Settings                                              Preferences
+	Guess                                                 Guess
+	Slot                                                  Slot
+	Schedule                                              []Slot
+	Result                                                Result
+}
+
+func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	s.Lock()
+	defer s.Unlock()
+	now := time.Now().In(zone)
+	if r.Method == "GET" && r.URL.Path == "/api/state" {
+		json.NewEncoder(w).Encode(s.state(now))
+		return
+	}
+	if r.Method != "POST" || r.Header.Get("Content-Type") != "application/json" {
+		http.Error(w, "Requisição inválida.", 400)
+		return
+	}
+	worker := r.URL.Path == "/api/worker"
+	if worker && r.Header.Get("X-Kyara") != s.token || !worker && (r.URL.Path != "/api/action" || r.Header.Get("Origin") != "http://"+s.address) {
+		http.Error(w, "Origem inválida.", 403)
+		return
+	}
+	var a Action
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 131072)).Decode(&a) != nil {
+		http.Error(w, "Dados inválidos.", 400)
+		return
+	}
+	persist := false
+	var err error
+	if worker {
+		if a.Channel != "" && a.Channel != s.Settings.Channel {
+			http.Error(w, "Canal alterado.", 409)
+			return
+		}
+		if a.Key != "" {
+			s.status[a.Key] = a.Value
+			if a.Key == "youtube" {
+				s.checked = now.UnixMilli()
+			}
+		}
+		if a.Last != "" {
+			s.last = a.Last
+		}
+		for _, slot := range a.Schedule {
+			if slot.Day >= day(now) && slot.Day <= day(now.AddDate(0, 0, 1)) {
+				persist = s.slot(slot) || persist
+			}
+		}
+		if a.Result.Prize > 0 && s.Settings.Running {
+			if a.Result.Origin == "" {
+				a.Result.Origin = "Leitura"
+			}
+			for _, saved := range s.Results {
+				if saved.key() == a.Result.key() && saved.Prize == a.Result.Prize && saved.Number != a.Result.Number {
+					a.Note = "Conferir " + a.Result.Origin + " · salvo " + saved.Number + " · recebido " + a.Result.Number
+					break
+				}
+			}
+			if a.Note != "" && a.Result.Day == day(now) && a.Result.valid() {
+				seen := false
+				for _, v := range s.Pending {
+					if v.Result.key() == a.Result.key() && v.Result.Prize == a.Result.Prize {
+						seen = true
+					}
+				}
+				for _, v := range s.Results {
+					if v.key() == a.Result.key() && v.Prize == a.Result.Prize && v.Number == a.Result.Number {
+						seen = true
+					}
+				}
+				if !seen {
+					s.Pending = append(s.Pending, Review{a.Result, a.Note})
+					persist = true
+				}
+			} else {
+				var ok bool
+				ok, err = s.record(a.Result, now, false)
+				persist = persist || ok
+				if ok && a.Result.Origin != "Arquivo do canal" {
+					s.last = fmt.Sprintf("%s · %dº · %s", a.Result.Name, a.Result.Prize, a.Result.Number)
+				}
+			}
+		}
+	} else {
+		switch a.Op {
+		case "guess":
+			err = s.guess(a.Guess, now)
+			persist = err == nil
+		case "remove":
+			for i, g := range s.Guesses {
+				if g.ID == a.ID {
+					s.Guesses = append(s.Guesses[:i], s.Guesses[i+1:]...)
+					persist = true
+					break
+				}
+			}
+		case "slot":
+			a.Slot.Source = "Manual"
+			a.Slot.Video = ""
+			a.Slot.Name = strings.TrimSpace(strings.ToUpper(a.Slot.Name))
+			if !a.Slot.valid() || a.Slot.Day < day(now) || a.Slot.Day > day(now.AddDate(0, 0, 1)) {
+				err = errors.New("Escolha hoje ou amanhã e um horário válido.")
+			} else {
+				persist = s.slot(a.Slot)
+			}
+		case "unslot":
+			for i, x := range s.Schedule {
+				if x.key() == a.Focus && x.Source == "Manual" {
+					s.Schedule = append(s.Schedule[:i], s.Schedule[i+1:]...)
+					persist = true
+					break
+				}
+			}
+		case "accept", "discard":
+			for i, q := range s.Pending {
+				if q.Result.key() != a.Focus || q.Result.Prize != a.Result.Prize {
+					continue
+				}
+				if a.Op == "accept" {
+					v := q.Result
+					v.Origin = "Conferência manual"
+					_, err = s.record(v, now, true)
+					if err != nil {
+						break
+					}
+				}
+				s.Pending = append(s.Pending[:i], s.Pending[i+1:]...)
+				persist = true
+				break
+			}
+		case "result":
+			a.Result.Origin = "Operador"
+			var found bool
+			for _, x := range s.agenda(now) {
+				if x.key() == a.Focus {
+					a.Result.Slot = x
+					found = true
+				}
+			}
+			if !found {
+				err = errors.New("Selecione uma rodada de hoje.")
+			} else {
+				persist, err = s.record(a.Result, now, a.Replace)
+				if err == nil {
+					for i, q := range s.Pending {
+						if q.Result.key() == a.Focus && q.Result.Prize == a.Result.Prize {
+							s.Pending = append(s.Pending[:i], s.Pending[i+1:]...)
+							persist = true
+							break
+						}
+					}
+				}
+			}
+		case "scene":
+			if a.Scene == "auto" || a.Scene == "espera" {
+				s.mode = a.Scene
+				s.focus = ""
+			} else if a.Scene == "resultados" {
+				found := false
+				for _, v := range s.agenda(now) {
+					if v.key() == a.Focus {
+						found = true
+					}
+				}
+				if !found {
+					err = errors.New("Escolha uma rodada.")
+				} else {
+					s.mode = a.Scene
+					s.focus = a.Focus
+				}
+			}
+		case "settings":
+			v := a.Settings
+			v.Source = strings.TrimSpace(v.Source)
+			if !slices.Contains(channels, v.Channel) || v.Port < 1 || v.Port > 65535 || v.Source == "" || len(v.Source) > 80 || len(a.Password) > 512 {
+				err = errors.New("Revise o canal, a porta e a fonte de texto.")
+				break
+			}
+			c := v.Crop
+			if c != [4]float64{} && (c[0] < 0 || c[1] < 0 || c[2] < 0.03 || c[3] < 0.03 || c[0]+c[2] > 1.00001 || c[1]+c[3] > 1.00001) {
+				err = errors.New("Recorte inválido.")
+				break
+			}
+			if v.Channel != s.Settings.Channel {
+				list := []Slot{}
+				for _, x := range s.Schedule {
+					if x.Source == "Manual" {
+						list = append(list, x)
+					}
+				}
+				s.Schedule = list
+				s.status["youtube"] = "Atualizando canal"
+				s.checked = 0
+			}
+			if v.Port != s.Settings.Port && a.Password == "" && s.password != "" {
+				err = errors.New("Informe a senha ao mudar de porta.")
+				break
+			}
+			if e := setStartup(v.Startup, s.dir); e != nil {
+				err = errors.New("Não foi possível configurar a abertura automática no Windows.")
+				break
+			}
+			if v.Startup {
+				s.status["startup"] = "Ativa"
+			} else {
+				s.status["startup"] = "Desativada"
+			}
+			if a.Reset {
+				s.password = ""
+			} else if a.Password != "" {
+				s.password = a.Password
+			}
+			file := filepath.Join(s.dir, "obs.dpapi")
+			if v.Remember && s.password != "" {
+				b, e := protect([]byte(s.password), true)
+				if e != nil || os.WriteFile(file, b, 0600) != nil {
+					err = errors.New("Não foi possível proteger a senha no Windows.")
+					break
+				}
+			} else {
+				v.Remember = false
+				if e := os.Remove(file); e != nil && !os.IsNotExist(e) {
+					err = errors.New("Falha ao remover a senha local.")
+					break
+				}
+			}
+			s.Settings = v
+			persist = true
+		case "power":
+			s.Settings.Running = !s.Settings.Running
+			persist = true
+		case "retry":
+			select {
+			case s.retry <- struct{}{}:
+			default:
+			}
+		case "quit":
+			select {
+			case s.quit <- struct{}{}:
+			default:
+			}
+		default:
+			err = errors.New("Ação desconhecida.")
+		}
+	}
+	if persist {
+		if e := s.save(); e != nil {
+			err = errors.New("Não foi possível gravar os dados no perfil do Windows.")
+		}
+	}
+	if err != nil {
+		http.Error(w, err.Error(), 409)
+		return
+	}
+	z := s.state(now)
+	if worker {
+		text := ""
+		var latest int64
+		{
+			for _, v := range z.Results {
+				if (z.Focus == nil || v.key() == z.Focus.key() || z.Pair != nil && v.key() == z.Pair.key()) && v.At >= latest {
+					latest = v.At
+					text = fmt.Sprintf("%s · %dº prêmio • %s", v.Name, v.Prize, v.Number)
+				}
+			}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"prefs": s.Settings, "password": s.password, "scene": z.Scene, "latest": latest, "text": text, "day": z.Day, "slots": z.Schedule, "results": z.Results, "now": z.Now})
+	} else {
+		json.NewEncoder(w).Encode(z)
+	}
+}
+func (s *Studio) routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/", s.handle)
+	mux.HandleFunc("/frame.jpg", func(w http.ResponseWriter, r *http.Request) {
+		p := filepath.Join(s.dir, "motor", "frame.jpg")
+		if info, e := os.Stat(p); e != nil || time.Since(info.ModTime()) > time.Minute {
+			http.NotFound(w, r)
+			return
+		}
+		http.ServeFile(w, r, p)
+	})
+	files, _ := fs.Sub(resources, "web")
+	static := http.FileServer(http.FS(files))
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/tv" || r.URL.Path == "/espera" || r.URL.Path == "/resultados" {
+			r.URL.Path = "/tv.html"
+		}
+		static.ServeHTTP(w, r)
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != s.address {
+			http.Error(w, "Acesso local", 403)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'; object-src 'none'")
+		mux.ServeHTTP(w, r)
+	})
+}
+func open(url string) {
+	if runtime.GOOS == "windows" {
+		exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", url).Start()
+	}
+}
+func main() {
+	base := os.Getenv("LOCALAPPDATA")
+	if base == "" {
+		base, _ = os.UserConfigDir()
+	}
+	home := filepath.Join(base, "KyaraStudio3")
+	// Um perfil já preparado via SentinelX pode ser reaberto inclusive pelo EXE baixado.
+	prepared := filepath.Join(base, "SentinelX", "workspace", "Kyara-Studio-3")
+	if _, e := os.Stat(home); os.IsNotExist(e) && runtime.GOOS == "windows" {
+		if marker, err := os.ReadFile(filepath.Join(prepared, "perfil-kyara.txt")); err == nil && strings.TrimSpace(string(marker)) == "Kyara Studio 3" {
+			home = prepared
+		}
+	}
+	dir := flag.String("dir", home, "dados")
+	port := flag.Int("port", 18863, "porta")
+	quiet := flag.Bool("quiet", false, "sem abrir navegador")
+	manual := flag.Bool("manual", false, "somente painel")
+	flag.Parse()
+	if e := os.MkdirAll(*dir, 0700); e != nil {
+		log.Fatal(e)
+	}
+	file, e := os.OpenFile(filepath.Join(*dir, "central.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+	if e == nil {
+		defer file.Close()
+		log.SetOutput(file)
+	}
+	s := &Studio{address: fmt.Sprintf("127.0.0.1:%d", *port), dir: *dir, mode: "auto", token: rand.Text(), retry: make(chan struct{}, 1), quit: make(chan struct{}, 1), status: map[string]string{"engine": "Iniciando", "obs": "Aguardando", "youtube": "Aguardando o leitor", "voice": "Aguardando", "ocr": "Aguardando"}}
+	url := "http://" + s.address + "/"
+	ln, e := net.Listen("tcp4", s.address)
+	if e != nil {
+		log.Print(e)
+		if !*quiet {
+			open(url)
+		}
+		return
+	}
+	if e = s.load(); e != nil {
+		log.Fatal(e)
+	}
+	if e = setStartup(s.Settings.Startup, s.dir); e != nil {
+		log.Print("Abertura automática ", e)
+		s.status["startup"] = "Configure em OBS e ajustes"
+	} else if s.Settings.Startup {
+		s.status["startup"] = "Ativa"
+	} else {
+		s.status["startup"] = "Desativada"
+	}
+	if s.Settings.Remember {
+		if b, err := os.ReadFile(filepath.Join(s.dir, "obs.dpapi")); err == nil {
+			if pwd, e := protect(b, false); e == nil {
+				s.password = string(pwd)
+			}
+		}
+	}
+	if *manual {
+		s.status["engine"] = "Modo manual"
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	srv := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 5 * time.Second}
+	go srv.Serve(ln)
+	log.Print("Kyara Studio ", version, " ", url)
+	if !*quiet {
+		open(url)
+	}
+	if !*manual {
+		go s.supervise(ctx)
+	}
+	<-s.quit
+	cancel()
+	time.Sleep(500 * time.Millisecond)
+	srv.Close()
+}

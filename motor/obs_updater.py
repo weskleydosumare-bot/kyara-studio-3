@@ -1,0 +1,142 @@
+"""Conexão local com OBS WebSocket v5 e alerta após confirmação."""
+
+import contextlib
+import logging
+import os
+from pathlib import Path
+import subprocess
+import time
+
+import config
+
+LOG = logging.getLogger(__name__)
+
+
+class OBSIndisponivel(RuntimeError):
+    pass
+
+
+def abrir_obs():
+    if os.name != "nt":
+        raise OBSIndisponivel("--abrir-obs está disponível no Windows.")
+    em_execucao = subprocess.run(
+        ["tasklist", "/FI", "IMAGENAME eq obs64.exe", "/FO", "CSV", "/NH"],
+        capture_output=True, check=False, creationflags=subprocess.CREATE_NO_WINDOW, timeout=8,
+    )
+    if b'"obs64.exe"' in em_execucao.stdout.lower():
+        return
+    diretorios = (os.environ.get("ProgramW6432"), os.environ.get("ProgramFiles"),
+                  os.environ.get("LOCALAPPDATA"))
+    caminhos = [
+        Path(base) / "obs-studio" / "bin" / "64bit" / "obs64.exe"
+        for base in diretorios if base
+    ]
+    if config.OBS_EXECUTAVEL:
+        caminhos = [Path(config.OBS_EXECUTAVEL)]
+    for caminho in caminhos:
+        if caminho.is_file():
+            try:
+                subprocess.Popen([str(caminho)], cwd=caminho.parent)
+                return
+            except OSError as erro:
+                raise OBSIndisponivel("Falha ao abrir OBS Studio. Confira OBS_EXECUTAVEL em config.py.") from erro
+    raise OBSIndisponivel("OBS Studio não encontrado. Instale o OBS ou informe OBS_EXECUTAVEL em config.py.")
+
+SCENES={'espera':'Kyara 3 | Espera','resultados':'Kyara 3 | Resultados'}
+
+class StudioOBS:
+    def __init__(self,url):
+        self.url=url
+        self.client=None
+        self.previous=None
+        self.opened=False
+        self.receipt=""
+        self.checked=0
+
+    def close(self):
+        if self.client:
+            with contextlib.suppress(Exception): self.client.disconnect()
+        self.client=None
+        self.previous=None
+        self.checked=0
+        self.receipt=""
+
+    def prepare(self,source):
+        from obsws_python.error import OBSSDKRequestError
+        c=self.client
+        scenes={item['sceneName'] for item in c.get_scene_list().scenes}
+        inputs={item['inputName']:item for item in c.send('GetInputList').inputs}
+        size=c.get_video_settings()
+        for path,scene in SCENES.items():
+            if scene not in scenes:c.create_scene(scene)
+            name='Tela '+scene
+            settings=dict(url=self.url+'/'+path+'?placar=7x2',width=size.base_width,height=size.base_height,
+                is_local_file=False,shutdown=False,restart_when_active=False,reroute_audio=True)
+            if name not in inputs:c.create_input(scene,name,'browser_source',settings,True)
+            else:
+                if inputs[name]['inputKind']!='browser_source':raise OBSIndisponivel('Nome da fonte de navegador ocupado')
+                current=c.get_input_settings(name).input_settings
+                if any(current.get(k)!=v for k,v in settings.items()):c.set_input_settings(name,settings,True)
+                items=c.send('GetSceneItemList',{'sceneName':scene}).scene_items
+                if not any(i['sourceName']==name for i in items):c.create_scene_item(scene,name,True)
+        if source not in inputs:
+            kind=next(k for k in c.get_input_kind_list(False).input_kinds if k.startswith('text_gdiplus'))
+            # O placar gráfico já exibe os números. GDI+ fica disponível para cenas próprias.
+            c.create_input(SCENES['resultados'],source,kind,{'text':''},False)
+        else:
+            old=c.get_input_settings(source)
+            if not old.input_kind.startswith('text_gdiplus') or old.input_settings.get('read_from_file'):
+                raise OBSIndisponivel('Revise a fonte Texto GDI+')
+        self.previous=c.get_input_settings(source).input_settings.get('text','')
+
+    def sync(self,info):
+        from obsws_python import ReqClient
+        cfg=info['prefs']
+        if not cfg['Running']:
+            self.close()
+            return 'Pausado'
+        if cfg['Launch'] and not self.opened:
+            self.opened=True
+            try: abrir_obs()
+            except OBSIndisponivel: return 'Abra o OBS Studio'
+        if not cfg['Launch']: self.opened=False
+        key=cfg['Port'],cfg['Source'],info['password']
+        try:
+            if not self.client or self.key!=key:
+                self.close()
+                self.key=key
+                self.client=ReqClient(host='127.0.0.1',port=key[0],password=key[2] or config.OBS_SENHA,timeout=3)
+                self.prepare(key[1])
+            c=self.client
+            scene=c.get_current_program_scene().current_program_scene_name
+            text=info['text']
+            if text!=self.previous and (text or getattr(self,'owned',None)==self.previous):
+                c.set_input_settings(key[1],{'text':text},True)
+                self.owned=self.previous=text
+                if text and config.ALERTA_WAV and os.name=='nt' and (config.MODO_PLACAR or
+                    0<=info.get('now',0)-info.get('latest',0)<4000):
+                    import winsound
+                    with contextlib.suppress(RuntimeError):
+                        winsound.PlaySound(config.ALERTA_WAV,winsound.SND_FILENAME|winsound.SND_ASYNC|winsound.SND_NODEFAULT)
+            if self.checked<=time.monotonic() or getattr(self,'last_text',None)!=text:
+                actual=c.get_input_settings(key[1]).input_settings.get('text','')
+                if text and actual!=text:raise OBSIndisponivel('Revise a fonte Texto GDI+')
+                self.receipt='GDI+ verificado' if text else 'GDI+ disponível'
+                self.last_text=text
+                self.checked=time.monotonic()+15
+            if cfg['Switch']:
+                if scene!=SCENES[info['scene']]:
+                    if scene not in SCENES.values() and (c.get_stream_status().output_active or c.get_record_status().output_active):
+                        return 'Conectado · cena externa ativa'
+                    c.set_current_program_scene(SCENES[info['scene']])
+            return 'Conectado'
+        except OBSIndisponivel as ex:
+            self.close()
+            return str(ex)
+        except Exception as ex:
+            if 'no password provided' in str(ex):
+                self.close()
+                return 'Informe a senha em OBS e ajustes'
+            problem='Verifique as fontes do OBS' if self.client else 'Aguardando OBS · confira porta e senha'
+            self.close()
+            return problem

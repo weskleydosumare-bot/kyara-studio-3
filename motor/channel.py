@@ -1,0 +1,85 @@
+"""Horário de divulgação extraído do título, em UTC-3."""
+from datetime import datetime, timezone, timedelta, date
+from collections import Counter, defaultdict
+import os,json, re, subprocess, sys
+ZONE=timezone(timedelta(hours=-3))
+CHANNELS=["@BomPalpiteOficial","@PalpiteDoPeba","@CanalFelicidadeJB","@FelipeJB123","@JB.palpites"]
+SLOT=re.compile(r'\b(FEDERAL|CORUJINHA|CORUJA|COR|PPT|PTM|PTV|PTN|PT|LOOK)\b',re.I)
+TIME=re.compile(r'(?<!\d)(\d{1,2})\s*[:h]\s*(\d{2})h?\s*(AM|PM)?(?!\d)',re.I)
+DATE=re.compile(r'\b(\d{1,2})/(\d{1,2})/((?:20)?\d\d)\b')
+
+def parse(title,video=''):
+    title=title or ''
+    slot=SLOT.search(title)
+    when=TIME.search(title)
+    stamp=DATE.search(title)
+    if not slot or not when or not stamp:return
+    name=slot[1].upper()
+    h,m,period=when.groups()
+    a,b,y=map(int,stamp.groups())
+    if y<100:y+=2000
+    if period:a,b=b,a
+    try:
+        h=int(h)
+        if period:h=h%12+(12 if period.upper()=='PM' else 0)
+        dt=datetime(y,b,a,h,int(m),tzinfo=ZONE)
+    except ValueError:return
+    if name.startswith('COR'):name='COR'
+    if name=='LOOK':name=f'LOOK {h:02d}'
+    return dict(Name=name,Time=dt.strftime('%H:%M'),Day=str(dt.date()),Source='Canal',Video=video)
+
+def merge_catalogs(catalogs,today):
+    by_slot=defaultdict(list)
+    for channel,entries in catalogs.items():
+        for item in schedule(entries,today):
+            by_slot[item['Day'],item['Name']].append((channel,item))
+    merged=[]
+    for items in by_slot.values():
+        direct=[(ch,i) for ch,i in items if i['Source']=='Canal']
+        pool=direct or items
+        times=Counter(i['Time'] for ch,i in pool)
+        ch,slot=max(pool,key=lambda v:times[v[1]['Time']])
+        merged.append(dict(slot,Source='Canal · '+ch) if direct else slot)
+    return merged
+
+def schedule(entries,today):
+    days=[date.fromisoformat(today)+timedelta(days=n) for n in (0,1)]
+    direct={}
+    history=defaultdict(dict)
+    for e in entries:
+        item=parse(e.get('title',''),e.get('id',''))
+        if not item: continue
+        d=date.fromisoformat(item['Day'])
+        if d in days:
+            direct.setdefault((d,item['Name']),item)
+        elif d<days[0] and (days[0]-d).days<=35:
+            history[d.weekday(),item['Name']][d]=item['Time']
+    for d in days:
+        for (wd,name),hist in history.items():
+            if wd!=d.weekday() or len(hist)<2:continue
+            t,count=Counter(hist.values()).most_common(1)[0]
+            if count>len(hist)//2:
+                direct.setdefault((d,name),dict(Name=name,Time=t,Day=str(d),Video='',Source='Estimativa · histórico'))
+    return list(direct.values())
+
+def catalog(channel):
+    result=subprocess.run([sys.executable,'-m','yt_dlp','--ignore-config','--no-warnings','--flat-playlist',
+        '--playlist-end','120','--dump-single-json','--socket-timeout','8','--extractor-retries','0',
+        '--extractor-args','youtube:lang=pt','--','https://www.youtube.com/'+channel+'/streams'],
+        capture_output=True,creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0,timeout=40,check=True)
+    return [e for e in json.loads(result.stdout)['entries'] if e]
+
+def archived_frame(video, fractions=(.96,.92,.88)):
+    import cv2, numpy as np, config
+    if not re.fullmatch(r'[-_a-zA-Z0-9]{11}',video):return
+    p=subprocess.run([sys.executable,'-m','yt_dlp','--ignore-config','--no-playlist','--no-warnings',
+       '--skip-download','-J','--socket-timeout','8','-f','best[height<=720]/bv[height<=720]','--',
+       'https://www.youtube.com/watch?v='+video],capture_output=True,creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0,timeout=35,check=True)
+    info=json.loads(p.stdout)
+    if info.get('live_status')!='was_live' or not info.get('duration'):return
+    for part in fractions:
+        frame=subprocess.run([config.FFMPEG,'-v','error','-nostdin','-ss',str(round(info['duration']*part)),
+            '-i',info['url'],'-frames:v','1','-c:v','png','-f','image2pipe','pipe:1'],capture_output=True,creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0,timeout=25)
+        if frame.returncode==0 and frame.stdout:
+            img=cv2.imdecode(np.frombuffer(frame.stdout,dtype=np.uint8),cv2.IMREAD_COLOR)
+            if img is not None: yield img
