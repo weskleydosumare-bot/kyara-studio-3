@@ -1,0 +1,49 @@
+name: Homologação Kyara
+on:
+  push:
+    branches:
+      - homologacao/windows-ci
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  go-windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Testar e compilar
+        shell: pwsh
+        run: |
+          go test ./...
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go build -trimpath -buildvcs=false -ldflags="-s -w -H windowsgui" -o "$env:RUNNER_TEMP/Kyara-Studio-3.exe" .
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-FileHash "$env:RUNNER_TEMP/Kyara-Studio-3.exe" -Algorithm SHA256 | Format-List
+  motor-windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Instalar dependências de teste
+        run: python -m pip install "numpy>=1.26,<3" "lxml>=5,<7" "websockets>=14,<17" "obsws-python>=1.8,<2"
+      - name: Validar motor e OBS simulado
+        shell: pwsh
+        run: |
+          foreach ($suite in 'history','look','obs','reader','rio') {
+            python "checks/${suite}_test.py"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
