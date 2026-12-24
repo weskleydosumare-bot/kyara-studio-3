@@ -35,3 +35,9 @@ VALIDACAO.md
 *.secret
 cookies*.txt
 *.local.*
+
+# Mídia privada e histórico local
+media/
+*.webm
+*.mp4
+historico-primeiros.json

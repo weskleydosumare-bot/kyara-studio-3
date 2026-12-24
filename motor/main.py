@@ -358,7 +358,8 @@ def run():
             changed.clear()
     threading.Thread(target=control,daemon=True).start()
     if not config.MODO_PLACAR:
-        import look,rio
+        import look,rio,history
+        threading.Thread(target=history.monitor,args=(lambda:state,report),daemon=True).start()
         threading.Thread(target=refresh,daemon=True).start()
         for k,module in [('look',look),('rio',rio)]:
             threading.Thread(target=portal_monitor,args=(k,module),daemon=True).start()

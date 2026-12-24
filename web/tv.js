@@ -29,27 +29,43 @@ function trial(z){
  z.Guesses=[16,4,21,9].map(n=>({Kind:'Grupo',Value:pad(n),Slot:''}))
  z.Results=['1764','0933','2013','0076','5541','4084','698'].map((n,i)=>({...a,Number:n,Group:[16,9,4,19,11,21,25][i],Prize:i+1,At:start}))
  if(z.Pair)z.Results.push(...['7953','0289','5379','9290','2867','5778','298'].map((n,i)=>({...z.Pair,Number:n,Group:[14,23,20,23,17,20,25][i],Prize:i+1,At:start})))
- if(!z.Focus)z.Results.forEach(r=>{r.Time='11:20';r.Name='PTM'})
+ if(!z.Focus){
+  z.Results=[['PTM','11:20',11],['LOOK 11','11:20',5],['PPT','09:20',4],['LOOK 09','09:20',18]].map(([Name,Time,Group])=>({Day:z.Day,Prize:1,Name,Time,Group}))
+ }
+ z.Delays=Object.fromEntries(['Rio','LOOK'].map((v,i)=>[v,{Total:120,Top:[7,11,17,4,20].map((g,j)=>({Group:g+i,Draws:[63,49,38,32,27][j]+i}))}]))
  z.Hits=demo=='bingo'?[{Result:z.Results[0],Guess:z.Guesses[0],Bingo:true}]:[]
  return z
 }
-function picks(z){
- let g=z.Guesses.filter(g=>!g.Slot||!z.Focus||g.Slot===z.Focus.Name||g.Slot===z.Pair?.Name)
- return g.length?`<div class="picks"><h3>Meus palpites</h3><div>${cycle(g,4).map(v=>`<div class="pick">${v.Kind=='Grupo'?face(v.Value):''}<b>${guess(v)}</b><small>${v.Kind=='Grupo'?'G. '+v.Value:v.Kind}${v.Slot?' · '+esc(v.Slot):''}</small></div>`).join('')}</div></div>`:''
-}
+const player=$('#kiara')
+player.addEventListener('error',()=>{$('#portrait').hidden=true})
+player.addEventListener('playing',()=>{$('#portrait').hidden=false})
 function waiting(z){
- let next=z.Next
- let line=cycle(z.Results,4)
+ const next=z.Next
  const alongside=next&&z.Schedule.find(s=>s.Day===next.Day&&s.Time===next.Time&&s.Name.startsWith('LOOK ')!==next.Name.startsWith('LOOK '))
  const label=alongside?(next.Name.startsWith('LOOK ')?alongside.Name:next.Name)+' + LOOK':next?.Name?.replace(/^LOOK [0-9]{2}$/, 'LOOK')
-
- return `<div class="wait"><article class="next"><div class="orbit"></div>${face(next?16:23)}
- <div><h3>${next?(next.Day!=z.Day?'Amanhã':'Próxima rodada'):'Agenda'}</h3>
- <h1${alongside?' class=joint':''}>${next?esc(label)+' <i>·</i> '+next.Time:'Em espera'}</h1>
- <div class="count">${count(next,z.Now)}</div>
- <small>${next?(next.Source.startsWith('Estimativa')?'Horário estimado':'Horário de divulgação'):'Aguardando o canal'}</small></div></article>
- <article class="recent"><h3>Resultados de hoje</h3>
- ${line.length?line.map(r=>`<div class="entry"><small>${esc(r.Name)} · ${r.Prize}º</small><b>${r.Number}</b>${face(r.Group)}<span>${animals[r.Group]}</span></div>`).join(''):`<div class="empty"><b>Em breve</b> Aguardando o primeiro resultado do dia</div>`}</article></div>${picks(z)}`
+ $('#upcoming').textContent=next?(next.Day!==z.Day?'Amanhã':'Próxima rodada'):'Agenda'
+ $('#round-title').classList.toggle('joint',!!alongside||label?.length>7)
+ html($('#round-title'),next?esc(label)+' <i>·</i> '+esc(next.Time):'Em espera')
+ $('.count').textContent=count(next,z.Now)
+ $('#source').textContent=next?(next.Source.startsWith('Estimativa')?'Horário estimado':'Horário de divulgação'):'Aguardando o canal'
+ // A árvore do vídeo permanece montada mesmo quando o relógio muda.
+ if(z.VideoReady){
+  if(!player.getAttribute('src'))player.src='/media/kiara.webm'
+  if(player.paused&&!player.error)player.play().catch(()=>{})
+ }else if(player.getAttribute('src')){
+  player.pause();player.removeAttribute('src');player.load();$('#portrait').hidden=true
+ }
+ const region=Math.floor(z.Now/10000)%2?'LOOK':'Rio'
+ const rank=z.Delays?.[region]
+ $('#region').textContent=region
+ $('#period').textContent=rank?.Total?'1º prêmio  ·  '+rank.Total+' rodadas consultadas':'1º prêmio'
+ html($('#ranking'),rank?.Top?.length===5?rank.Top.map((r,i)=>
+  `<div class="rank"><small>${i+1}º</small>${face(r.Group)}<b>${animals[r.Group]}</b><span>${r.AtLeast?'≥ ':''}${r.Draws} <small>${r.Draws===1?'rodada':'rodadas'}</small></span></div>`
+ ).join(''):'<div class="empty">Aguardando histórico suficiente</div>')
+ const winners=z.Results.filter(r=>r.Prize===1&&r.Day===z.Day)
+ const pages=Math.max(1,Math.ceil(winners.length/4))
+ const offset=Math.floor(z.Now/8000)%pages*4
+ html($('#firsts'),winners.slice(offset,offset+4).map(r=>`<div class="daily">${face(r.Group)}<small>${esc(r.Name.replace(/^LOOK [0-9]{2}$/, 'LOOK'))} · ${esc(r.Time)}</small><b>${animals[r.Group]}</b></div>`).join('')||'<span class="empty">Aguardando o primeiro resultado de hoje</span>')
 }
 function result(z){
  const a=z.Focus||z.Next
@@ -83,18 +99,24 @@ function render(z){
  const on=path=='/resultados'||path=='/tv'&&z.Scene=='resultados'
  $('#day').textContent=date(z.Day)
  $('#clock').textContent=new Date(z.Now).toLocaleTimeString('pt-BR',{timeZone:'America/Fortaleza'})
- html($('#board'),on?result(z):waiting(z))
+ $('#board').hidden=!on
+ $('#waiting').hidden=on
+ if(on){
+  if(!player.paused)player.pause()
+  html($('#board'),result(z))
+ }else waiting(z)
+ z.Hits=z.Hits.filter(h=>h.Bingo&&h.Result.Prize===1)
  $('#phase').textContent=on?'Resultados':'Em espera'
  const visible=z.Guesses.filter(g=>!g.Slot||[z.Focus,z.Pair].some(s=>s&&s.Name===g.Slot))
  $('#foot').textContent=on&&visible.length?'Palpites  •  '+cycle(visible,4).map(guess).join('   /   '):'Horário de Brasília'
  let h=cycle(z.Hits.filter(h=>!on || [z.Focus,z.Pair].some(a=>a&&key(a)==key(h.Result))),1,5000)[0]
- $('#hit').textContent=h?(h.Bingo?'BINGO':'ACERTO')+' • '+guess(h.Guess)+' · '+h.Result.Prize+'º':'KYARA  /  STUDIO'
+ $('#hit').textContent=h?'BINGO • '+guess(h.Guess)+' · '+h.Result.Prize+'º':'KYARA  /  STUDIO'
  if(!requested&&(path=='/tv'||(on?z.Scene=='resultados':z.Scene=='espera')))bingo(z)
  else $('#win').hidden=true
 }
 async function update(){
  try{let s=await state();render(demo?trial(s):review(s));previous=Date.now()}
- catch{if(Date.now()-previous>5000){$('#board').textContent='Aguardando conexão com a central';$('#win').hidden=true;$('#hit').textContent='';$('#clock').textContent=''}}
+ catch{if(Date.now()-previous>5000){$('#board').hidden=false;$('#waiting').hidden=true;html($('#board'),'Aguardando conexão com a central');player.pause();$('#win').hidden=true;$('#hit').textContent='';$('#clock').textContent=''}}
  setTimeout(update,600)
 }
 update()

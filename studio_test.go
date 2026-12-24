@@ -63,11 +63,11 @@ func TestBingo(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := z.state(a.start())
-	if len(st.Results) != 2 || len(st.Hits) != 5 {
+	if len(st.Results) != 2 || len(st.Hits) != 1 {
 		t.Fatal(st.Hits)
 	}
 	for _, h := range st.Hits {
-		if h.Bingo == (h.Guess.Kind == "Grupo" && h.Result.Prize != 1) {
+		if !h.Bingo || h.Result.Prize != 1 {
 			t.Fatal(h)
 		}
 	}
@@ -168,7 +168,7 @@ func TestTransferencia(t *testing.T) {
 		}
 	}
 	z := s.state(a.start().Add(2 * time.Minute))
-	if len(z.Results) != 14 || len(z.Hits) != 1 || !z.Hits[0].Bingo || z.Hits[0].Result.Prize != 6 || z.Stage != "Concluída" || len(z.Channels) != 5 {
+	if len(z.Results) != 14 || len(z.Hits) != 0 || z.Stage != "Concluída" || len(z.Channels) != 5 {
 		t.Fatal("placar")
 	}
 	if len(s.state(a.start().Add(45*time.Minute)).Results) != 14 {

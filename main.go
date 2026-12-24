@@ -25,6 +25,7 @@ import (
 var resources embed.FS
 
 type Action struct {
+	History                                               []PriorWinner
 	Note                                                  string
 	Op, Scene, Focus, Password, Key, Value, Last, Channel string
 	Reset, Replace                                        bool
@@ -66,6 +67,9 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 		if a.Channel != "" && a.Channel != s.Settings.Channel {
 			http.Error(w, "Canal alterado.", 409)
 			return
+		}
+		if a.History != nil && a.Key == "history" && len(a.History) <= 550 {
+			s.archive = a.History
 		}
 		if a.Key != "" {
 			s.status[a.Key] = a.Value
@@ -187,22 +191,11 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		case "scene":
-			if a.Scene == "auto" || a.Scene == "espera" {
-				s.mode = a.Scene
-				s.focus = ""
-			} else if a.Scene == "resultados" {
-				found := false
-				for _, v := range s.agenda(now) {
-					if v.key() == a.Focus {
-						found = true
-					}
-				}
-				if !found {
-					err = errors.New("Escolha uma rodada.")
-				} else {
-					s.mode = a.Scene
-					s.focus = a.Focus
-				}
+			switch a.Scene {
+			case "auto", "espera", "resultados":
+				s.setScene(a.Scene, now)
+			default:
+				err = errors.New("Cena desconhecida.")
 			}
 		case "settings":
 			v := a.Settings
@@ -307,6 +300,11 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 func (s *Studio) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/", s.handle)
+	mux.HandleFunc("GET /media/kiara.webm", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "video/webm")
+		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+		http.ServeFile(w, r, filepath.Join(s.dir, "media", "kiara.webm"))
+	})
 	mux.HandleFunc("/frame.jpg", func(w http.ResponseWriter, r *http.Request) {
 		p := filepath.Join(s.dir, "motor", "frame.jpg")
 		if info, e := os.Stat(p); e != nil || time.Since(info.ModTime()) > time.Minute {
@@ -378,7 +376,10 @@ func main() {
 	if e = s.load(); e != nil {
 		log.Fatal(e)
 	}
-	if e = setStartup(s.Settings.Startup, s.dir); e != nil {
+	s.loadHistory()
+	if *manual {
+		s.status["startup"] = "Ensaio local"
+	} else if e = setStartup(s.Settings.Startup, s.dir); e != nil {
 		log.Print("Abertura automática ", e)
 		s.status["startup"] = "Configure em OBS e ajustes"
 	} else if s.Settings.Startup {

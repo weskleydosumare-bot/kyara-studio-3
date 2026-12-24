@@ -38,13 +38,26 @@ O OBS recebe a saída gráfica em fontes Navegador. A fonte de texto GDI+ `Texto
 - O leitor tenta localizar uma live em ciclos de 15 segundos, sujeitos à latência do YouTube. O vídeo passa por FFmpeg, OpenCV e PaddleOCR. O faster-whisper processa blocos de três segundos.
 - O leitor confere o cabeçalho e o grupo. Uma leitura visual de alta confiança basta. Leituras mais fracas dependem do áudio.
 - Para Rio e LOOK, a primeira página válida pode preencher cada posição. Uma divergência com um prêmio salvo vai para revisão. As páginas são de terceiros, com disponibilidade e precisão variáveis. A Federal depende de uma imagem compatível.
-- Os palpites são locais. Grupo dá BINGO no primeiro prêmio. Dezena, centena e milhar valem em qualquer posição compatível.
+- Os palpites são locais. Grupo, dezena, centena e milhar dão BINGO exclusivamente no primeiro prêmio. Somente palpites registrados antes da rodada participam.
 
 ## Configuração e privacidade
 
 O perfil padrão fica em `%LOCALAPPDATA%\KyaraStudio3`. Uma instalação preparada anteriormente pode reutilizar a pasta já existente. Configure o OBS pela interface ou pela variável de ambiente `OBS_WEBSOCKET_PASSWORD`. Mantenha dados pessoais, credenciais e perfis fora do repositório. Não publique o servidor local na internet.
 
 Para leitura de outro placar, edite o arquivo `motor\config.py` do perfil ativo. Defina `MODO_PLACAR = True`, ajuste `URL_LIVE`, `PADRAO` e `RECORTE = (X, Y, largura, altura)` e reinicie o leitor. Com `RECORTE = None`, execute `venv\Scripts\python.exe selecionar_area.py` na pasta do motor. O padrão inicial aceita, por exemplo, “Placar 2 x 1”. Para a leitura normal do Rio e da LOOK, mantenha o modo de placar genérico desativado e o quadro inteiro.
+
+## Espera e apuração
+
+A central seleciona a rodada automaticamente dez minutos antes e volta à espera trinta minutos após o início. Rodadas do Rio e da LOOK com até dez minutos de diferença aparecem juntas quando ambas entram na janela. Os atalhos Espera e Resultados são temporários. A próxima preparação ativa o automático novamente. Fora da janela, Resultados mostra a última rodada publicada hoje ou, na ausência de resultados, a próxima. A consulta de uma rodada na agenda abre uma prévia separada.
+
+Na espera, a tela alterna a cada dez segundos entre os cinco grupos mais atrasados do Rio e da LOOK. O atraso é a quantidade de primeiros prêmios observados desde a última aparição do grupo na mesma praça. O arquivo local cobre os 30 dias anteriores e a central inclui o dia atual. Os dados vêm de páginas públicas e podem ter lacunas. O sinal ≥ indica o limite inferior quando o grupo não apareceu na amostra de pelo menos 25 rodadas. A Federal fica fora dessa conta. A faixa inferior passa pelos primeiros colocados de hoje a cada oito segundos. A apuração mantém os sete prêmios completos.
+
+O vídeo opcional fica em `media/kiara.webm` dentro do perfil ativo, fora do Git e do executável. A reprodução é local, sem áudio e em repetição. Para preparar uma mídia própria com FFmpeg, abra o PowerShell no perfil e execute os comandos abaixo.
+
+```powershell
+New-Item -ItemType Directory -Force media
+ffmpeg -i video.mp4 -map 0:v:0 -an -vf "scale=624:768:force_original_aspect_ratio=decrease,pad=624:768:(ow-iw)/2:(oh-ih)/2" -c:v libvpx-vp9 -pix_fmt yuv420p -crf 25 -b:v 0 media/kiara.webm
+```
 
 ## Testes
 
@@ -55,6 +68,7 @@ py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r motor\requirements.txt "websockets>=14,<17"
 .\.venv\Scripts\python.exe checks\look_test.py
 .\.venv\Scripts\python.exe checks\rio_test.py
+.\.venv\Scripts\python.exe checks\history_test.py
 .\.venv\Scripts\python.exe checks\reader_test.py
 .\.venv\Scripts\python.exe checks\obs_test.py
 ```

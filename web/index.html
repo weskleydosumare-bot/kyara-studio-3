@@ -19,7 +19,7 @@
 <h2>Escolha o palpite</h2><div class="row field"><label>Rodada<select id="bet-slot"></select></label><label>Tipo<select id="kind"><option>Grupo</option><option>Dezena</option><option>Centena</option><option>Milhar</option></select></label></div>
 <div id="animals"></div>
 <form id="number-form" hidden><label>Número<input inputmode="numeric" id="number" required></label><button class="primary">Adicionar</button></form>
-<p>O palpite precisa ser registrado antes do horário da rodada. Grupo dá BINGO no primeiro prêmio. Dezena, centena e milhar valem em qualquer posição.</p>
+<p>O palpite precisa ser registrado antes do horário da rodada. Só o 1º prêmio vale BINGO, para grupo, dezena, centena e milhar.</p>
 </article><article><h2>Meus palpites <span id="gcount"></span></h2><div id="picks"></div></article></div></section>
 <section id="agenda" hidden><div class="layout"><article><h2>Horários de divulgação</h2><p>A tela muda dez minutos antes de cada rodada e volta à espera trinta minutos após o horário previsto. O Rio segue os horários dos cinco canais. A LOOK usa a grade de Goiás e os horários indicados nos títulos. Os horários sem anúncio aparecem como estimativa.</p><div id="list"></div></article>
 <article><h2>Ajustar uma rodada</h2><p>Use a mesma sigla do canal para substituir um horário. Ajustes manuais têm prioridade.</p>
@@ -29,7 +29,7 @@
 <form id="publish"><label>Rodada<select id="round" required></select></label>
 <label>Prêmio<select id="prize"></select></label><label>Número<input required id="value" inputmode="numeric" pattern="[0-9]{3,5}" maxlength="5" placeholder="0000"></label>
 <label class="check"><input type="checkbox" id="replace">Corrigir posição já publicada</label><button class="primary">Publicar resultado</button></form></article></div></section>
-<section id="acertos" hidden><article><h2>Conferência de hoje</h2><div id="hits"></div></article></section>
+<section id="acertos" hidden><article><h2>BINGO de hoje</h2><div id="hits"></div></article></section>
 <section id="leitor" hidden><div class="layout"><article><h2>Imagem da transmissão</h2><p>O leitor usa o quadro da transmissão. O recorte automático usa o vídeo inteiro. Ajuste apenas se houver bordas extras. A coleta do Rio e da LOOK aceita uma fonte válida por prêmio.</p>
 <div id="frame"><img id="video" hidden alt="Quadro da live"><div id="box" hidden></div><span id="noframe">Aguardando imagem da transmissão</span></div>
 <div class="buttons"><button id="crop" class="primary" disabled>Aplicar recorte</button><button id="resetcrop">Restaurar padrão</button></div>
@@ -46,9 +46,8 @@
 <label class="check"><input type="checkbox" id="Launch">Abrir OBS automaticamente</label>
 <label class="check"><input type="checkbox" id="Switch">Alternar cenas da Kyara automaticamente</label>
 <label class="check"><input type="checkbox" id="Startup">Iniciar a Kyara com o Windows</label>
-<p>Ative o WebSocket no OBS. Ao conectar, a Kyara prepara e seleciona a cena adequada quando a troca automática está ligada. A Kyara não inicia a transmissão.</p><div id="obsstatus"></div>
+<p>Ative o WebSocket no OBS. Ao conectar, a Kyara prepara e seleciona a cena adequada quando a troca automática está ligada. A Kyara não inicia a transmissão.</p><div id="obsstatus"></div><p id="media-status"></p>
 </article></div><button class="primary">Salvar configurações</button></form></section>
 </main>
 <dialog id="demo"><div class="row"><h2>Ensaio local</h2><button id="close">Fechar ×</button></div><div class="viewport"></div></dialog>
-<dialog id="sel"><h2>Escolha a rodada em exibição</h2><select id="focus"></select><div class="buttons"><button id="cancel">Cancelar</button><button class="primary" id="take">Exibir resultados</button></div></dialog>
 <div role="status" id="toast" hidden></div><script type="module" src="/app.js"></script></body></html>

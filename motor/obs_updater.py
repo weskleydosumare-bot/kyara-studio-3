@@ -70,7 +70,7 @@ class StudioOBS:
         for path,scene in SCENES.items():
             if scene not in scenes:c.create_scene(scene)
             name='Tela '+scene
-            settings=dict(url=self.url+'/'+path+'?placar=7x2',width=size.base_width,height=size.base_height,
+            settings=dict(url=self.url+'/'+path+'?placar=primeiros',width=size.base_width,height=size.base_height,
                 is_local_file=False,shutdown=False,restart_when_active=False,reroute_audio=True)
             if name not in inputs:c.create_input(scene,name,'browser_source',settings,True)
             else:
