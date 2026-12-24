@@ -72,3 +72,47 @@ for title,count in [('LOTERIA FEDERAL 23/12/2026',1),('LOTERIA FEDERAL 22/12/202
     reader.scan=lambda *a:[(title,.99),('0194',.99),('24',.99)]+[('',0)]*12
     assert len(reader.read(None,fed,None,CHANNELS[4])[0])==count
 print('Federal com data sem hora, dia trocado, outra loteria e hora divergente OK')
+
+from board import OcrAudit
+ppt=dict(Day=day,Time="09:20",Name="PPT")
+look=dict(ppt,Name="LOOK 09")
+main.state={'day':day,'slots':[ppt,look]}
+assert main.targets(ppt,CHANNELS[2])==[ppt,look]
+assert main.targets(ppt,CHANNELS[1])==[ppt]
+assert main.targets(look,CHANNELS[2])==[look]
+entry=[('0194',.99),('24',.99)]+[('',0)]*12
+def plate(title,stamp):
+    return [(title,.99)]+entry+[(stamp,.99)]
+stamp=day[8:]+'/'+day[5:7]+'/'+day[:4]
+reader=Board.__new__(Board)
+calls=[]
+def scan(*args):
+    calls.append(args[2])
+    return plate("LOOK - 09:20",stamp)
+reader.scan=scan
+pair=reader.read_all(None,[ppt,look],[.01,.14,.98,.75],CHANNELS[2],ppt)
+assert calls==[None] and not pair[0][0] and 1 in pair[1][0]
+for title,bad_day in [('PPT RIO - 09:20',stamp),('LOOK - 09:20','01/01/2000'),
+                      ('LOOK - 11:20',stamp),('BOA SORTE - 09:20',stamp)]:
+    assert not Board.decode(plate(title,bad_day),look,2,ppt)[0]
+assert Board.decode(plate('PPT RIO - 09:20',stamp),ppt,2,ppt)[0]
+short=[('LoOK',.52)]+entry+[('LOOK',.99),('PPT',.99)]
+assert Board.decode(short,look,0,ppt)[0]
+for announced in (None,dict(ppt,Day='2000-01-01'),dict(ppt,Name='PTM'),dict(ppt,Time='09:30')):
+    assert not Board.decode(short,look,0,announced)[0]
+for heading in ['LOOK 08:20','LOOK 10:20','LOOK 01/01/2000','PTM']:
+    assert not Board.decode([(heading,.99)]+short[1:],look,0,ppt)[0]
+assert not Board.decode(short[:-1]+[('PPT',.70)],look,0,ppt)[0]
+assert Board.decode([('-PPT',.82)]+entry+[('PPT',.99)],ppt,0,ppt)[0]
+assert not Board.decode([('PPT',.99)]+entry+[('PPT',.99)],ppt,0,None)[0]
+audit=OcrAudit()
+audit.add(look,[(1,'0194','OCR'),(1,'0194','OCR'),(2,'0100','OCR + voz')])
+records=[dict(look,Prize=1,Origin='LOOK · Fácil',Number='0194'),
+         dict(look,Prize=2,Origin='OCR',Number='0100'),
+         dict(ppt,Prize=1,Origin='Rio · Fácil',Number='0100')]
+assert '2/7 lidos · 1 igual ao portal' in audit.summary(records)
+assert 'divergentes' not in audit.summary(records)
+records[0]['Number']='0001'
+assert '1 divergente' in audit.summary(records)
+assert 'portal' not in audit.summary([records[1]])
+print('Alternância no mesmo quadro, título datado, vinheta, recorte e auditoria independente OK')

@@ -59,6 +59,12 @@ New-Item -ItemType Directory -Force media
 ffmpeg -i video.mp4 -map 0:v:0 -an -vf "scale=624:768:force_original_aspect_ratio=decrease,pad=624:768:(ow-iw)/2:(oh-ih)/2" -c:v libvpx-vp9 -pix_fmt yuv420p -crf 25 -b:v 0 media/kiara.webm
 ```
 
+## Conferência da leitura
+
+Em **Leitor da live**, o campo **Última conferência do OCR** registra quantas posições distintas o leitor aceitou durante a captura. Para a mesma data, rodada e posição, a central compara a leitura com o número já publicado por um portal. Se o próprio OCR publicou primeiro, ele não conta como confirmação externa. A comparação é informativa e não bloqueia a publicação. Uma divergência segue para a revisão da central.
+
+No Canal Felicidade, o leitor identifica a data no quadro e distingue as tabelas do Rio e da LOOK quando se alternam no mesmo espaço. No Bom Palpite, quando falta o horário na tabela, o leitor exige um anúncio datado para a mesma rodada, o mesmo horário e o cabeçalho da praça. O recorte manual fica restrito ao canal preferencial. Quando o recorte não identifica o placar, o leitor também verifica o quadro completo.
+
 ## Testes
 
 Para os testes Python em desenvolvimento, use um ambiente virtual separado com Python 3.11. O servidor de ensaio do OBS usa o pacote de desenvolvimento websockets.
