@@ -1,5 +1,5 @@
 import {$,esc,brand,pad,guess,animals,date,key,state,face,html,time} from './core.js'
-const tabs={mesa:['Mesa de transmissão','M3 4h18v13H3z M8 21h8M12 17v4M10 8l5 3-5 3z'],agenda:['Agenda','M4 5h16v16H4zM4 10h16M8 3v4M16 3v4M8 14h2M14 14h2M8 17h2'],palpites:['Palpites','M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z'],resultados:['Resultados','M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1'],acertos:['Acertos','M6 3h12v6a6 6 0 1 1-12 0zM6 5H2v2q0 5 5 5M18 5h4v2q0 5-5 5M12 15v5M8 21h8'],leitor:['Leitor da live','M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6M3 12h18'],ajustes:['OBS e ajustes','M3 6h6m4 0h8M3 17h10m4 0h4M9 3h4v6H9zM13 14h4v6h-4z']}
+const tabs={mesa:['Mesa de transmissão','M3 4h18v13H3z M8 21h8M12 17v4M10 8l5 3-5 3z'],agenda:['Agenda','M4 5h16v16H4zM4 10h16M8 3v4M16 3v4M8 14h2M14 14h2M8 17h2'],palpites:['Palpites','M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z'],resultados:['Resultados','M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1'],acertos:['BINGO','M6 3h12v6a6 6 0 1 1-12 0zM6 5H2v2q0 5 5 5M18 5h4v2q0 5-5 5M12 15v5M8 21h8'],leitor:['Leitor da live','M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6M3 12h18'],ajustes:['OBS e ajustes','M3 6h6m4 0h8M3 17h10m4 0h4M9 3h4v6H9zM13 14h4v6h-4z']}
 const icon=k=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="${tabs[k][1]}"/></svg>`
 $('#mark').innerHTML=brand
 $('nav').innerHTML=Object.keys(tabs).map(k=>`<button data-go="${k}">${icon(k)}${tabs[k][0]}</button>`).join('')
@@ -49,7 +49,7 @@ function render(data){
  $('#channel').href='https://www.youtube.com/'+z.Settings.Channel+'/live'
  $('#error').hidden=!z.Pending.length&&!z.Conflict&&!z.Status.engine.startsWith('Falha')
  $('#error').textContent=z.Conflict||(z.Pending.length?z.Pending.length+' posições aguardam conferência em Resultados.':z.Status.engine+' · consulte Leitor da live.')
- $('#scene-label').textContent=z.Stage+(z.Mode=='auto'?'':' · manual')
+ $('#scene-label').textContent=z.Stage+(z.Focus?' · '+z.Focus.Name:'')+(z.Mode==='auto'?'':' · temporário')
  document.querySelectorAll('[data-scene]').forEach(b=>b.classList.toggle('active',b.dataset.scene==z.Mode))
  const slots=z.Schedule.filter(a=>a.Day==z.Day)
  const grouped=new Map()
@@ -75,16 +75,16 @@ function render(data){
  const opt=a=>`<option value="${esc(key(a))}">${esc(a.Name)} · ${a.Time}${a.Day!=z.Day?' · amanhã':''}</option>`
  options('#bet-slot','<option value="">Dia todo</option>'+slots.map(a=>`<option value="${esc(a.Name)}">${esc(a.Name)} · ${a.Time}</option>`).join(''))
  options('#round',slots.map(opt).join(''))
- options('#focus',z.Schedule.map(opt).join(''))
  options('#which',`<option value="${z.Day}">Hoje</option><option value="${new Date(Date.parse(z.Day)+86400000).toISOString().slice(0,10)}">Amanhã</option>`)
  $('#gcount').textContent=z.Guesses.length
  html($('#picks'),z.Guesses.slice().reverse().map(g=>`<div class="listitem">${g.Kind=='Grupo'?face(g.Value):''}<div><b>${guess(g)}</b><p>${g.Kind} · ${esc(g.Slot)||'Dia todo'}</p></div><button class="delete" data-delete="${g.ID}" aria-label="Remover ${guess(g)}">×</button></div>`).join('')||empty('Nenhum palpite cadastrado hoje.'))
  html($('#review'),z.Pending.map(({Result:r,Note:n})=>`<div class="listitem"><strong>${esc(n)}</strong><div>${r.Prize}º · ${esc(r.Number)}</div><button data-approve="${r.Prize}" data-key="${esc(key(r))}">Confirmar</button><button data-drop="${r.Prize}" data-key="${esc(key(r))}">Descartar</button></div>`).join(''))
  html($('#history'),z.Results.map(r=>`<div class="listitem">${face(r.Group)}<div><b>${esc(r.Name)} · ${r.Prize}º · ${r.Number}</b><p>${pad(r.Group)} · ${animals[r.Group]}</p></div><small>${esc(r.Origin)}</small></div>`).join('')||empty('Nenhum resultado lido ou cadastrado hoje.'))
- html($('#hits'),z.Hits.map(({Guess:g,Result:r,Bingo:b})=>`<div class="listitem">${face(r.Group)}<strong>${b?'★ BINGO':'Acerto'}</strong> ${g.Kind} · ${guess(g)}<small>${esc(r.Name)} · ${r.Prize}º · ${r.Number}</small></div>`).join('')||empty('Os acertos dos seus palpites aparecem aqui.'))
- let labels={engine:'Motor',startup:'Início no Windows',youtube:'Canal',agenda:'Agenda',ocr:'Imagem',voice:'Voz',rio:'Rio · portais',look:'LOOK Goiás',archive:'Gravações',obs:'OBS Studio'}
+ html($('#hits'),z.Hits.filter(h=>h.Bingo&&h.Result.Prize===1).map(({Guess:g,Result:r})=>`<div class="listitem">${face(r.Group)}<strong>★ BINGO</strong> ${g.Kind} · ${guess(g)}<small>${esc(r.Name)} · ${r.Prize}º · ${r.Number}</small></div>`).join('')||empty('Nenhum BINGO no 1º prêmio hoje.'))
+ let labels={engine:'Motor',startup:'Início no Windows',youtube:'Canal',agenda:'Agenda',ocr:'Imagem',voice:'Voz',rio:'Rio · portais',look:'LOOK Goiás',archive:'Gravações',history:'Histórico de atrasos',obs:'OBS Studio'}
  html($('#health'),Object.entries(labels).map(([k,v])=>`<div class="listitem">${v}<small>${esc(z.Status[k]||'Em espera')}</small></div>`).join('')+`<p>Última consulta · ${z.Checked?new Date(z.Checked).toLocaleTimeString('pt-BR'):'pendente'}</p><p>Última leitura · ${esc(z.Last)||'aguardando'}</p>`)
  $('#obsstatus').textContent=z.Status.obs
+ $('#media-status').textContent=z.VideoReady?'Vídeo da Kiara disponível neste PC.':'Para usar o vídeo na espera, salve media/kiara.webm no perfil da Kyara.'
  $('#retry').textContent=z.Status.engine.startsWith('Falha')?'Reparar motor':'Reiniciar leitor'
  $('#retry').disabled=z.Status.engine.startsWith('Instalando')
 }
@@ -104,9 +104,7 @@ document.addEventListener('click',e=>{
  if(d.group)bet(d.group)
  if(d.delete)send('remove',{ID:Number(d.delete)})
  if(d.unslot)send('unslot',{Focus:d.unslot})
- if(d.scene=='resultados'){
- const a=z.Focus||z.Next;if(a)$('#focus').value=key(a);$('#sel').showModal()
- }else if(d.scene)send('scene',{Scene:d.scene})
+ if(d.scene)send('scene',{Scene:d.scene})
  if(d.try){
  $('#demo .viewport').innerHTML=`<iframe title="Ensaio" src="/tv?ensaio=${d.try}"></iframe>`
  $('#demo').showModal()
@@ -118,8 +116,6 @@ $('#retry').onclick=()=>send('retry',{},'Reinício solicitado')
 $('#quit').onclick=async()=>{if(confirm('Encerrar a central e interromper a saída de vídeo?')&&await send('quit'))document.body.textContent='Central encerrada. Você pode fechar esta janela.'}
 $('#close').onclick=()=>$('#demo').close()
 $('#demo').onclose=()=>$('#demo .viewport').replaceChildren()
-$('#take').onclick=async()=>{if(await send('scene',{Scene:'resultados',Focus:$('#focus').value}))$('#sel').close()}
-$('#cancel').onclick=()=>$('#sel').close()
 $('#kind').onchange=e=>{
  let n=[0,2,3,4][e.target.selectedIndex];$('#animals').hidden=!!n;$('#number-form').hidden=!n
  $('#number').maxLength=n;$('#number').pattern=`[0-9]{${n}}`;$('#number').placeholder='0'.repeat(n);$('#number').value=''

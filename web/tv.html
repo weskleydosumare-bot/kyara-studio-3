@@ -1,6 +1,24 @@
 <!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Kyara • Transmissão</title>
 <meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/tv.css"><link rel="icon" href="data:,"></head>
 <body><main id="tv"><header><div id="logo"></div><div class="channel">PLACAR <b>DO DIA</b></div><strong id="day"></strong><span id="clock"></span></header>
-<section id="board"></section><footer><span id="phase"></span><span id="foot"></span><span id="hit"></span></footer>
+<section id="waiting" hidden>
+  <div class="wait">
+    <article class="next">
+      <div class="intro"><h3 id="upcoming"></h3><h1 id="round-title"></h1>
+        <div class="count"></div><small id="source"></small>
+      </div>
+      <div id="portrait" hidden><video id="kiara" autoplay muted playsinline loop disablepictureinpicture aria-label="Kiara"></video></div>
+    </article>
+    <article class="recent">
+      <div class="head"><h3>5 mais atrasados</h3><b id="region"></b></div>
+      <small id="period"></small><div id="ranking"></div>
+    </article>
+  </div>
+  <article class="today">
+    <div><h3>Resultados<br>de hoje</h3><small>1º prêmio</small></div>
+    <div id="firsts"></div>
+  </article>
+</section>
+<section id="board" hidden></section><footer><span id="phase"></span><span id="foot"></span><span id="hit"></span></footer>
 <aside id="win" hidden></aside><span id="sample" hidden>ENSAIO</span></main>
 <script type="module" src="/tv.js"></script></body></html>

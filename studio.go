@@ -66,16 +66,20 @@ type Data struct {
 	Guesses  []Guess
 }
 type Studio struct {
+	autoAt  time.Time
+	archive []PriorWinner
 	sync.Mutex
 	Data
-	dir, password, token, mode, focus, address string
-	status                                     map[string]string
-	checked, pulse                             int64
-	last, conflict                             string
-	retry, quit                                chan struct{}
+	dir, password, token, mode, address string
+	status                              map[string]string
+	checked, pulse                      int64
+	last, conflict                      string
+	retry, quit                         chan struct{}
 }
 type State struct {
-	Channels []string
+	Delays     map[string]Ranking
+	VideoReady bool
+	Channels   []string
 	Data
 	Version, Day, Clock, Mode, Scene, Stage, Last, Conflict string
 	Now, Checked                                            int64
@@ -192,18 +196,22 @@ func group(n string) int {
 	return (x-1)/4 + 1
 }
 func match(g Guess, r Result) (bool, bool) {
-	if g.Day != r.Day || g.ID >= r.At || g.ID >= r.start().UnixMilli() || g.Slot != "" && g.Slot != r.Name {
+	if r.Prize != 1 || g.Day != r.Day || g.ID >= r.At || g.ID >= r.start().UnixMilli() || g.Slot != "" && g.Slot != r.Name {
 		return false, false
 	}
 	if g.Kind == "Grupo" {
 		v, _ := strconv.Atoi(g.Value)
-		return v == r.Group, v == r.Group && r.Prize == 1
+		return v == r.Group, v == r.Group
 	}
 	hit := strings.HasSuffix(r.Number, g.Value)
 	return hit, hit
 }
 func (s *Studio) state(now time.Time) State {
 	now = now.In(zone)
+	if !s.autoAt.IsZero() && !now.Before(s.autoAt) {
+		s.mode = "auto"
+		s.autoAt = time.Time{}
+	}
 	z := State{Channels: channels, Version: version, Now: now.UnixMilli(), Clock: now.Format("15:04:05"), Day: day(now), Mode: s.mode, Scene: "espera", Stage: "Espera", Status: s.status, Last: s.last, Checked: s.checked, Conflict: s.conflict, Hits: []Hit{}}
 	z.Data = Data{Settings: s.Settings, Schedule: s.agenda(now), Results: []Result{}, Guesses: []Guess{}, Pending: []Review{}}
 	for _, q := range s.Pending {
@@ -233,7 +241,10 @@ func (s *Studio) state(now time.Time) State {
 		}
 		return a.Time > b.Time
 	})
-	var chosen *Slot
+	z.Delays = s.rankings(now)
+	if v, err := os.Stat(filepath.Join(s.dir, "media", "kiara.webm")); err == nil && v.Mode().IsRegular() && v.Size() > 0 {
+		z.VideoReady = true
+	}
 	for _, a := range z.Schedule {
 		delta := now.Sub(a.start())
 		if delta < 0 && z.Next == nil {
@@ -242,19 +253,23 @@ func (s *Studio) state(now time.Time) State {
 		if delta >= -10*time.Minute && delta < 30*time.Minute {
 			z.Focus = &a
 		}
-		if a.key() == s.focus {
-			chosen = &a
-		}
 	}
-	if z.Mode == "resultados" && chosen != nil {
-		z.Focus = chosen
+	// Fora da janela, o atalho Resultados mostra a rodada publicada mais recente.
+	// Recalcular a cada leitura evita prender o placar numa rodada anterior.
+	if z.Mode == "resultados" && z.Focus == nil {
+		z.Focus = z.Next
+		for _, a := range z.Schedule {
+			if a.Day == z.Day && !a.start().After(now) && slices.ContainsFunc(z.Results, func(r Result) bool { return r.key() == a.key() }) {
+				z.Focus = &a
+			}
+		}
 	}
 	if z.Mode == "espera" {
 		z.Focus = nil
 	}
 	if z.Focus != nil {
 		for _, a := range z.Schedule {
-			if a.Day == z.Focus.Day && a.look() != z.Focus.look() && (z.Mode == "resultados" || !a.start().After(now.Add(10*time.Minute))) && absDuration(a.start().Sub(z.Focus.start())) <= 10*time.Minute {
+			if a.Day == z.Focus.Day && a.look() != z.Focus.look() && (!a.start().After(now.Add(10*time.Minute)) || a.Time == z.Focus.Time) && absDuration(a.start().Sub(z.Focus.start())) <= 10*time.Minute {
 				pair := a
 				z.Pair = &pair
 				break
@@ -357,4 +372,20 @@ func (s *Studio) slot(a Slot) bool {
 	}
 	s.Schedule = append(s.Schedule, a)
 	return true
+}
+
+// Os atalhos de cena só valem até a preparação da próxima rodada.
+func (s *Studio) setScene(mode string, now time.Time) {
+	s.mode = mode
+	s.autoAt = time.Time{}
+	if mode == "auto" {
+		return
+	}
+	for _, a := range s.agenda(now.In(zone)) {
+		prepare := a.start().Add(-10 * time.Minute)
+		if prepare.After(now) {
+			s.autoAt = prepare
+			break
+		}
+	}
 }

@@ -1,0 +1,97 @@
+// Perfil descartável. Nenhuma conexão com o OBS, o leitor ou o perfil do operador.
+const assert=require('node:assert/strict')
+const fs=require('node:fs')
+const os=require('node:os')
+const path=require('node:path')
+const {spawn}=require('node:child_process')
+const {chromium}=require('playwright')
+const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+const home=fs.mkdtempSync(path.join(os.tmpdir(),'kyara-teste-'))
+const port=18876, base='http://127.0.0.1:'+port
+const clip=process.env.KYARA_VIDEO
+const shots=process.env.KYARA_SHOTS
+const exe=path.resolve(process.env.KYARA_EXE||'Kyara-Studio-3.exe')
+async function test(){
+ if(clip){
+  fs.mkdirSync(path.join(home,'media'))
+  fs.copyFileSync(clip,path.join(home,'media','kiara.webm'))
+ }
+ const server=spawn(exe,['-dir',home,'-quiet','-manual','-port',String(port)],{windowsHide:true})
+ let browser
+ try{
+  let initial
+  for(let i=0;i<50;i++){
+   await delay(100)
+   if(server.exitCode!==null)throw Error('Porta do ensaio ocupada')
+   try{initial=await (await fetch(base+'/api/state')).json();break}catch{}
+  }
+  assert.equal(initial.Status.engine,'Modo manual')
+  assert.equal(initial.VideoReady,!!clip)
+  browser=await chromium.launch({executablePath:process.env.CHROMIUM_BIN||undefined})
+  const page=await browser.newPage({viewport:{width:1366,height:768}})
+  const errors=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  page.setDefaultTimeout(6000)
+  await page.goto(base)
+  await page.locator('[data-scene="resultados"]').click()
+  await page.waitForSelector('[data-scene="resultados"].active')
+  assert.equal(await page.locator('dialog[open],#focus,#sel').count(),0)
+  assert.ok((await (await fetch(base+'/api/state')).json()).Focus)
+  await page.locator('[data-scene="auto"]').click()
+  await page.waitForSelector('[data-scene="auto"].active')
+  await page.goto(base+'/tv?ensaio=espera')
+  await page.waitForSelector('.rank')
+  assert.equal(await page.locator('.rank').count(),5)
+  assert.equal(await page.locator('.daily').count(),4)
+  assert.equal(await page.locator('.next img').count(),0)
+  if(clip){
+   await page.waitForFunction(()=>document.querySelector('video').currentTime>.2)
+   await page.evaluate(()=>{window.player=document.querySelector('video');window.n=player.currentTime})
+   await delay(1250)
+   assert.ok(await page.evaluate(()=>player===document.querySelector('video')&&player.loop&&player.muted&&player.currentTime>n+.25))
+  }
+  for(const [width,height] of [[1366,768],[1920,1080],[800,450]]){
+   await page.setViewportSize({width,height})
+   const bad=await page.evaluate(()=>Array.from(document.querySelectorAll('.daily b,.daily small,.rank,.count,#round-title,#firsts')).filter(el=>el.scrollWidth>el.clientWidth+2).map(el=>el.textContent))
+   assert.deepEqual(bad,[])
+  }
+  await page.setViewportSize({width:1366,height:768})
+  const save=async name=>{if(shots)await page.screenshot({path:path.join(shots,name+'.png')})}
+  await save('espera-rio')
+  await page.waitForFunction(()=>document.querySelector('#region').textContent==='LOOK',null,{timeout:13000})
+  assert.equal(await page.locator('.rank').count(),5)
+  if(clip)assert.ok(await page.evaluate(()=>player===document.querySelector('video')&&!player.paused&&!player.error&&player.played.end(0)>4))
+  await save('espera-look')
+  await page.goto(base+'/tv?ensaio=resultados')
+  await page.waitForSelector('.pair-row')
+  assert.equal(await page.locator('.pair-row').count(),14)
+  await save('apuracao')
+  await page.goto(base+'/tv?ensaio=bingo')
+  await page.waitForSelector('#win:not([hidden])')
+  assert.match(await page.innerText('#win'),/1º prêmio/i)
+  const guess={Kind:'Grupo',Value:'14',Slot:''}
+  const one={Day:initial.Day,Name:'PTM',Time:'11:20',Prize:1,Group:11,Number:'5042',At:initial.Now}
+  const two={...one,Prize:2,Group:14,Number:'7953'}
+  const mock={...initial,Scene:'espera',Results:[two,one],Hits:[{Result:two,Guess:guess,Bingo:true}],Guesses:[guess]}
+  await page.route('**/api/state',route=>route.fulfill({json:mock}))
+  await page.goto(base+'/tv')
+  await page.waitForSelector('.daily')
+  assert.equal(await page.locator('.daily').count(),1)
+  assert.match(await page.innerText('#firsts'),/Cavalo/)
+  assert.doesNotMatch(await page.innerText('#waiting'),/Gato|Meus palpites|5042|7953/i)
+  assert.doesNotMatch(await page.innerText('footer'),/BINGO|ACERTO/i)
+  assert.equal(await page.locator('#win').isVisible(),false)
+  assert.deepEqual(errors,[])
+  console.log('Mesa automática, alternância, 1º prêmio, BINGO, 14 posições e três tamanhos OK')
+  if(clip)console.log('WebM privado com reprodução contínua e repetição OK')
+ }finally{
+  if(browser)await browser.close()
+  if(server.exitCode===null){
+   const end=new Promise(resolve=>server.once('exit',resolve))
+   server.kill()
+   await end
+  }
+  fs.rmSync(home,{recursive:true,force:true,maxRetries:4})
+ }
+}
+test().catch(err=>{console.error(err);process.exitCode=1})

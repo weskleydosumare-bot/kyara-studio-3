@@ -1,0 +1,47 @@
+name: Homologação da Kyara no Windows
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Testar as regras da central
+        run: go test -count=1 -v ./...
+      - run: go vet ./...
+      - name: Testar histórico, leitor e OBS simulado
+        run: |
+          python -m pip install "numpy>=1.26,<3" "lxml>=5,<7" "obsws-python>=1.8,<2" "websockets>=14,<17"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($test in "look","rio","history","reader","obs") {
+            python "checks/${test}_test.py"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Compilar o mesmo aplicativo da central
+        run: go build -trimpath -buildvcs=false -ldflags="-s -w -H windowsgui" -o Kyara-Studio-3.exe .
+      - name: Conferir mesa e transmissão no Chromium
+        run: |
+          npm install --no-save --no-package-lock playwright@1.56.1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npx playwright install chromium
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node checks/ui.cjs
