@@ -8,7 +8,7 @@ from channel import catalog,merge_catalogs,parse,archived_frame,CHANNELS
 from stream_capture import resolver,capturar
 from obs_updater import StudioOBS
 from voice_runtime import preparar_voz
-from board import Board, Verify
+from board import Board, Verify, OcrAudit
 from detector import normalizar,EXTENSO,NUMEROS_PT
 
 logging.basicConfig(level=logging.WARNING,format="%(asctime)s %(message)s")
@@ -94,9 +94,9 @@ def targets(slot,reader):
     daily={s['Name']:s for s in state['slots'] if s['Day']==slot['Day']}
     primary=daily.get(slot['Name'],slot)
     result=[primary]
-    if CHANNELS.index(reader) in PAIRED and not slot['Name'].startswith('LOOK'):
+    if (CHANNELS.index(reader) in PAIRED or reader==CHANNELS[2]) and not slot['Name'].startswith('LOOK'):
         pair=daily.get('LOOK '+primary['Time'][:2])
-        if pair:result.append(pair)
+        if pair and abs(slot_time(primary)-slot_time(pair))<=600:result.append(pair)
     return result
 
 def recover():
@@ -110,7 +110,8 @@ def recover():
             check=Verify()
             for frame in archived_frame(item['Video'],(.96,.94,.92,.89)):
                 if not watching(channel) or active.is_set() or complete(item):break
-                rows,msg=board.read(frame,item,state['prefs']['Crop'],reader)
+                area=state['prefs']['Crop'] if reader==channel else None
+                rows,msg=board.read(frame,item,area,reader,item)
                 for i,n,_ in check.video(rows,0):
                     store(channel,item,i,n,'Arquivo do canal',msg)
                 if len(check.sent)>=7:break
@@ -235,6 +236,8 @@ def monitor(media,channel,slot,reader):
         confirm=detector.Confirmador()
         generic_reader=detector.LeitorOCR(re.compile(config.PADRAO,re.I),detector.carregar_area())
     checks={}
+    audit=OcrAudit()
+    audit_text=''
     active.set()
     enabled=state['prefs']['Voice']
     try:
@@ -268,9 +271,11 @@ def monitor(media,channel,slot,reader):
             if any(a['Day']==slot['Day'] and not a['Name'].startswith('LOOK ') and
                 slot_time(slot)+1200<slot_time(a)<=time.time()+600 for a in state['slots']):break
             messages=[]
-            for a in targets(slot,reader):
+            rounds=targets(slot,reader)
+            area=state['prefs']['Crop'] if reader==channel else None
+            readings=board.read_all(frame,rounds,area,reader,slot)
+            for a,(rows,msg) in zip(rounds,readings):
                 check=checks.setdefault(a['Name'],Verify())
-                rows,msg=board.read(frame,a,state['prefs']['Crop'],reader)
                 messages.append(msg)
                 if time.time()<slot_time(a):continue
                 if not rows:
@@ -278,7 +283,15 @@ def monitor(media,channel,slot,reader):
                     continue
                 hits=list(check.video(rows,pts))
                 for vals,t in heard:hits.extend(check.speech(vals,t))
-                for i,n,origin in hits:store(channel,a,i,n,origin,msg)
+                for i,n,origin in hits:
+                    if not any(r['Day']==a['Day'] and r['Name']==a['Name'] and
+                               r['Prize']==i and r['Number']==n for r in state['results']):
+                        store(channel,a,i,n,origin,msg)
+                audit.add(a,hits)
+            summary=audit.summary(state['results'])
+            if summary and summary!=audit_text:
+                report('ocrCheck',summary)
+                audit_text=summary
             report('ocr',' • '.join(messages))
     finally:
         stop.set()
