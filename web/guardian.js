@@ -3,6 +3,7 @@ import {$,esc,html,state} from './core.js'
 
 let selectedTab, latestReport, lastAudit, refreshPending
 let receipt, fileChecked, verification = 0
+let updatePending=false, updateChecked=false, officialVersion=''
 const timestamp = value => new Date(value).toLocaleString('pt-BR',{timeZone:'America/Fortaleza'})
 const placeholder = (text) => '<p class="empty">'+esc(text)+'</p>'
 
@@ -15,6 +16,7 @@ async function localRequest(path, options={}){
 export function enterMaintenance(tab){
  selectedTab=tab
  if (tab==='guardian') refreshGuardian()
+ if (tab==='atualizacao' && !updateChecked) checkUpdate()
 }
 
 export function renderMaintenance(data){
@@ -67,7 +69,7 @@ async function refreshGuardian(){
  if (refreshPending) return refreshPending
  refreshPending=(async()=>{
   try {
-   latestReport=await localRequest('/api/guardian')
+   latestReport=await localRequest('/api/guardian',{signal:AbortSignal.timeout(6000)})
    renderGuardian(latestReport)
   } catch(e) {
    $('#guardian-conexao').textContent=e.message
@@ -141,9 +143,13 @@ $('#guardian-lab').onsubmit=async e=>{
  finally{button.disabled=false}
 }
 
-$('#atualizacao-verificar').onclick=async e=>{
- const button=e.currentTarget, output=$('#atualizacao-status')
- button.disabled=true
+async function checkUpdate(){
+ if(updatePending)return
+ const button=$('#atualizacao-verificar'), output=$('#atualizacao-status')
+ const install=$('#atualizacao-instalar')
+ updatePending=updateChecked=button.disabled=true
+ officialVersion=''
+ install.hidden=true
  output.textContent='Consultando o GitHub…'
  try {
   const info=await localRequest('/api/atualizacao',{signal:AbortSignal.timeout(10000)})
@@ -155,17 +161,46 @@ $('#atualizacao-verificar').onclick=async e=>{
   }
   output.textContent=labels[info.State] || 'O GitHub não informou uma atualização.'
   $('#atualizacao-github').href=info.Page
+  if(info.Automatic && info.State==='disponivel'){
+   officialVersion=info.Latest
+   install.hidden=false
+  }
  }catch(e){output.textContent=e.message}
- finally{button.disabled=false}
+ finally{updatePending=button.disabled=false}
+}
+$('#atualizacao-verificar').onclick=checkUpdate
+
+async function installUpdate(button,output,options){
+ if(!confirm('Instalar o executável conferido e reabrir a Kyara? Escolha um momento de pausa da apuração.'))return
+ button.disabled=true
+ output.textContent='Preparando a atualização e conferindo o SHA-512…'
+ try{
+  await localRequest('/api/atualizacao/instalar',{method:'POST',signal:AbortSignal.timeout(100000),...options})
+  output.textContent='SHA-512 conferido. A Kyara está reiniciando com o mesmo perfil.'
+ }catch(e){
+  output.textContent=e.message
+  button.disabled=false
+ }
+}
+$('#atualizacao-instalar').onclick=e=>{
+ if(!officialVersion)return
+ installUpdate(e.currentTarget,$('#atualizacao-status'),{headers:{'Content-Type':'application/json'},body:JSON.stringify({Version:officialVersion})})
 }
 
 const approval=$('#atualizacao-comprovacao')
 const hashInput=$('#atualizacao-hash')
 const exeInput=$('#atualizacao-exe')
 const endUpdate=$('#atualizacao-encerrar')
-const hashPattern=/^[0-9a-f]{64}$/i
 const expectedName='Kyara-Studio-3.exe'
 const updateLimit=96*1024*1024
+const sha512Manifest=/^([0-9a-f]{128})[ \t]+\*?Kyara-Studio-3\.exe$/i
+
+function updateHashAlgorithm(value){
+ if(typeof value!=='string')return ''
+ if(/^[0-9a-f]{128}$/i.test(value))return 'SHA-512'
+ if(/^[0-9a-f]{64}$/i.test(value))return 'SHA-256'
+ return ''
+}
 
 function invalidateVerification(){
  fileChecked=null
@@ -188,16 +223,25 @@ $('#atualizacao-recibo').onchange=async e=>{
  if(!sample)return
  try {
   if(sample.size>1048576)throw Error()
-  const proof=JSON.parse(await sample.text())
+  const text=(await sample.text()).trim()
   if(field.files[0]!==sample)return
+  const manifest=sha512Manifest.exec(text)
+  if(manifest){
+   hashInput.value=manifest[1]
+   approval.textContent='SHA-512 lido. Selecione o executável da mesma entrega.'
+   return
+  }
+  const proof=JSON.parse(text)
   const spec=proof.instalador?.nome===expectedName ? proof.instalador : proof.central
-  if(proof.projeto!=='kyara-studio-3' || spec?.nome!==expectedName || !hashPattern.test(spec.sha256) ||
+  const expected=spec?.sha512 ?? spec?.sha256
+  const algorithm=spec?.sha512!=null?'SHA-512':'SHA-256'
+  if(proof.projeto!=='kyara-studio-3' || spec?.nome!==expectedName || updateHashAlgorithm(expected)!==algorithm ||
     !Number.isSafeInteger(spec.bytes) || spec.bytes<=0 || spec.bytes>updateLimit)throw Error()
   receipt=spec
-  hashInput.value=spec.sha256
+  hashInput.value=expected
   approval.textContent='Comprovante lido. Confira o executável da mesma entrega.'
  }catch{
-  if(field.files[0]===sample)approval.textContent='O comprovante deve ser da Kyara Studio 3. Você também pode informar o SHA-256 da entrega.'
+  if(field.files[0]===sample)approval.textContent='Selecione o SHA512.txt ou o comprovante da Kyara Studio 3.'
  }
 }
 
@@ -205,10 +249,11 @@ $('#atualizacao-conferencia').onsubmit=async e=>{
  e.preventDefault()
  invalidateVerification()
  const generation=verification, file=exeInput.files[0], expected=hashInput.value.trim().toLowerCase()
- if(!file || file.name.toLowerCase()!==expectedName.toLowerCase() || file.size>updateLimit){
+ if(!file || file.name.toLowerCase()!==expectedName.toLowerCase() || file.size<2 || file.size>updateLimit){
   approval.textContent='Escolha o executável Kyara-Studio-3.exe de até 96 MB.';return
  }
- if(!hashPattern.test(expected)){approval.textContent='Informe os 64 caracteres do SHA-256.';return}
+ const algorithm=updateHashAlgorithm(expected)
+ if(!algorithm){approval.textContent='Informe os 128 caracteres do SHA-512 ou os 64 do SHA-256.';return}
  if(receipt && file.size!==receipt.bytes){approval.textContent='O tamanho do executável diverge do comprovante.';return}
  const button=$('#atualizacao-conferir')
  button.disabled=true
@@ -216,13 +261,14 @@ $('#atualizacao-conferencia').onsubmit=async e=>{
  try {
   const data=await file.arrayBuffer(), signature=new Uint8Array(data,0,2)
   if(signature[0]!==77 || signature[1]!==90)throw Error('O arquivo selecionado não é um executável Windows.')
-  const digest=await crypto.subtle.digest('SHA-256',data)
+  const digest=await crypto.subtle.digest(algorithm,data)
   const actual=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('')
   if(generation!==verification)return
-  if(actual!==expected){approval.textContent='O SHA-256 diverge da entrega. Selecione o executável correto.';return}
-  fileChecked={file,expected}
+  if(actual!==expected){approval.textContent=`O ${algorithm} diverge da entrega. Selecione o executável correto.`;return}
+  fileChecked={file,expected,algorithm}
   endUpdate.disabled=false
-  approval.textContent='SHA-256 conferido. Encerre a central quando puder interromper a saída.'
+  endUpdate.textContent=algorithm==='SHA-512'?'Instalar e reabrir':'Encerrar para atualizar'
+  approval.textContent=`${algorithm} conferido. Atualize durante uma pausa da apuração.`
  }catch(e){if(generation===verification)approval.textContent=e.message || 'A conferência do executável falhou.'}
  finally{button.disabled=false}
 }
@@ -234,6 +280,10 @@ $('#atualizacao-downloads').onclick=async()=>{
 endUpdate.onclick=async()=>{
  if (!fileChecked || fileChecked.file!==exeInput.files[0] ||
      fileChecked.expected!==hashInput.value.trim().toLowerCase()) return
+ if(fileChecked.algorithm==='SHA-512'){
+  await installUpdate(endUpdate,approval,{headers:{'Content-Type':'application/octet-stream','X-Kyara-SHA512':fileChecked.expected},body:fileChecked.file})
+  return
+ }
  if(!confirm('Encerrar a Kyara para atualizar? A coleta e a saída do OBS ficam em pausa até você reabrir a central.'))return
  endUpdate.disabled=true
  try{

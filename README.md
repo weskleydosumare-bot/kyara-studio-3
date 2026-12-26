@@ -73,7 +73,9 @@ Em **KIARA GUARDIAN AI**, consulte os modelos já instalados no Ollama local e e
 
 O **Laboratório de OCR** lê uma imagem PNG ou JPEG local com o mesmo PaddleOCR da captura. Informe o canal, a rodada, a data, o horário e, se tiver, o gabarito. O ensaio fica fora dos resultados e do OBS.
 
-Em **Atualização**, consulte as versões estáveis da página oficial do GitHub ou abra Downloads. Para conferir uma entrega recebida, selecione `Kyara-Studio-3.exe` e informe o SHA-256 da mesma entrega, por texto ou pelo comprovante JSON do projeto `kyara-studio-3`. A conferência ocorre no navegador local. Após conferir, use **Encerrar para atualizar** quando puder interromper a saída. Coloque o executável conferido na pasta da instalação existente e abra-o dessa pasta. O perfil local é mantido.
+Em **Atualização**, a Kyara consulta as versões estáveis do GitHub. **Baixar e instalar** fica disponível no Windows quando a publicação oficial inclui `Kyara-Studio-3-Windows.zip` com o executável, `SHA512.txt` e o resumo SHA-256 do ZIP registrado no GitHub. O instalador confere o ZIP e o SHA-512 do executável, mantém uma cópia da versão anterior e reabre a central com o mesmo perfil. Faça a instalação durante uma pausa da apuração.
+
+Para uma entrega do GitHub Actions, selecione `Kyara-Studio-3.exe` e o `SHA512.txt` do mesmo ZIP. A tela confere o executável no navegador e libera **Instalar e reabrir**. A conferência antiga por SHA-256 continua disponível para entregas em formato legado.
 
 ## Testes
 

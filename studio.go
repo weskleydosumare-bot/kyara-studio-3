@@ -69,6 +69,9 @@ type Studio struct {
 	guardian    guardianJournal
 	guardianOCR sync.Mutex
 	guardianAI  sync.Mutex
+	updateMu    sync.Mutex
+	manual      bool
+	updating    bool
 	autoAt      time.Time
 	archive     []PriorWinner
 	publicRanks map[string]PublicRanking

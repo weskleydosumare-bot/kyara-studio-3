@@ -78,12 +78,12 @@
 </section>
 <section id="atualizacao" hidden><div class="guardian-columns">
  <article><h2>Atualizações oficiais</h2><p>Versão instalada <strong id="atualizacao-instalada">3.0.0</strong></p>
-  <div class="buttons"><button type="button" class="primary" id="atualizacao-verificar">Verificar atualizações</button><a id="atualizacao-github" href="https://github.com/weskleydosumare-bot/kyara-studio-3/releases" target="_blank" rel="noreferrer">Abrir versões no GitHub</a></div>
+  <div class="buttons"><button type="button" class="primary" id="atualizacao-verificar">Verificar atualizações</button><button type="button" id="atualizacao-instalar" hidden>Baixar e instalar</button><a id="atualizacao-github" href="https://github.com/weskleydosumare-bot/kyara-studio-3/releases" target="_blank" rel="noreferrer">Abrir versões no GitHub</a></div>
   <p id="atualizacao-status" role="status"></p></article>
- <article><h2>Conferir uma atualização recebida</h2><p>Use o executável e o SHA-256 da mesma entrega. O perfil mantém seus resultados e ajustes.</p>
+ <article><h2>Conferir uma atualização recebida</h2><p>Use o executável e o arquivo SHA512.txt da mesma entrega. O perfil mantém seus resultados e ajustes.</p>
   <form id="atualizacao-conferencia">
-   <label>Comprovante da entrega (opcional)<input type="file" id="atualizacao-recibo" accept=".json,application/json"></label>
-   <label>SHA-256 da entrega<input id="atualizacao-hash" type="text" maxlength="64" autocomplete="off" spellcheck="false" required></label>
+   <label>SHA512.txt ou comprovante da entrega<input type="file" id="atualizacao-recibo" accept=".txt,text/plain,.json,application/json"></label>
+   <label>SHA-512 ou SHA-256<input id="atualizacao-hash" type="text" maxlength="128" autocomplete="off" spellcheck="false" required></label>
    <label>Executável Kyara-Studio-3.exe<input id="atualizacao-exe" type="file" accept=".exe" required></label>
    <div class="buttons"><button type="submit" class="primary" id="atualizacao-conferir">Conferir executável</button><button type="button" id="atualizacao-downloads">Abrir Downloads</button><button type="button" id="atualizacao-encerrar" disabled>Encerrar para atualizar</button></div>
    <p id="atualizacao-comprovacao" role="status"></p>

@@ -363,8 +363,9 @@ func (s *Studio) routes() http.Handler {
 	mux.HandleFunc("POST /api/guardian/ocr", s.guardianReadImage)
 	mux.HandleFunc("GET /api/guardian/modelos", s.guardianModelList)
 	mux.HandleFunc("POST /api/guardian/assessor", s.guardianAnalyze)
-	mux.HandleFunc("GET /api/atualizacao", updateStatus)
+	mux.HandleFunc("GET /api/atualizacao", s.updateStatus)
 	mux.HandleFunc("POST /api/atualizacao/pasta", s.openDownloads)
+	mux.HandleFunc("POST /api/atualizacao/instalar", s.installUpdate)
 	mux.HandleFunc("GET /media/kiara.webm", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "video/webm")
 		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
@@ -409,6 +410,12 @@ func open(url string) {
 	}
 }
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "-aplicar-atualizacao-validada" {
+		if err := runUpdate(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	base := os.Getenv("LOCALAPPDATA")
 	if base == "" {
 		base, _ = os.UserConfigDir()
@@ -434,7 +441,7 @@ func main() {
 		defer file.Close()
 		log.SetOutput(file)
 	}
-	s := &Studio{address: fmt.Sprintf("127.0.0.1:%d", *port), dir: *dir, mode: "auto", token: rand.Text(), captureID: rand.Text(), retry: make(chan struct{}, 1), quit: make(chan struct{}, 1), status: map[string]string{"engine": "Iniciando", "obs": "Aguardando", "youtube": "Aguardando o leitor", "voice": "Aguardando", "ocr": "Aguardando"}}
+	s := &Studio{address: fmt.Sprintf("127.0.0.1:%d", *port), dir: *dir, mode: "auto", manual: *manual, token: rand.Text(), captureID: rand.Text(), retry: make(chan struct{}, 1), quit: make(chan struct{}, 1), status: map[string]string{"engine": "Iniciando", "obs": "Aguardando", "youtube": "Aguardando o leitor", "voice": "Aguardando", "ocr": "Aguardando"}}
 	url := "http://" + s.address + "/"
 	ln, e := net.Listen("tcp4", s.address)
 	if e != nil {
@@ -474,6 +481,9 @@ func main() {
 	go s.observeGuardian(ctx)
 	srv := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 5 * time.Second}
 	go srv.Serve(ln)
+	if !*manual && runtime.GOOS == "windows" {
+		go removeCompletedUpdates()
+	}
 	log.Print("Kyara Studio ", version, " ", url)
 	if !*quiet {
 		open(url)

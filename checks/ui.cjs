@@ -126,14 +126,32 @@ async function test(){
   assert.match(await page.innerText('#guardian-ocr-out'),/1\/1 iguais/)
   assert.match(await page.innerText('#guardian-ocr-posicoes'),/3701/)
 
-  await page.locator('nav [data-go="atualizacao"]').click()
   await page.route('**/api/atualizacao',route=>route.fulfill({json:{
-   State:'disponivel',Latest:'3.1.0',Page:'https://github.com/weskleydosumare-bot/kyara-studio-3/releases/tag/v3.1.0'
+   State:'disponivel',Latest:'3.1.0',Automatic:true,Page:'https://github.com/weskleydosumare-bot/kyara-studio-3/releases/tag/v3.1.0'
   }}))
-  await page.locator('#atualizacao-verificar').click()
-  await page.locator('#atualizacao-status').getByText(/3.1.0/).waitFor()
   const sample=Buffer.from('MZarquivo usado apenas na conferência do painel')
   const checksum=createHash('sha256').update(sample).digest('hex')
+  const sha512=createHash('sha512').update(sample).digest('hex')
+  let officialInstall=false, localInstall=false
+  await page.route('**/api/atualizacao/instalar',route=>{
+   const request=route.request(), headers=request.headers()
+   if(headers['content-type']==='application/json'){
+    assert.deepEqual(request.postDataJSON(),{Version:'3.1.0'})
+    officialInstall=true
+   }else{
+    assert.equal(headers['content-type'],'application/octet-stream')
+    assert.equal(headers['x-kyara-sha512'],sha512)
+    assert.deepEqual(request.postDataBuffer(),sample)
+    localInstall=true
+   }
+   return route.fulfill({status:202,json:{Version:'3.1.0',SHA512:sha512}})
+  })
+  await page.locator('nav [data-go="atualizacao"]').click()
+  await page.locator('#atualizacao-status').getByText(/3.1.0/).waitFor()
+  page.once('dialog',dialog=>dialog.accept())
+  await page.locator('#atualizacao-instalar').click()
+  await page.locator('#atualizacao-status').getByText(/reiniciando com o mesmo perfil/).waitFor()
+  assert.equal(officialInstall,true)
   await page.locator('#atualizacao-exe').setInputFiles({name:'Kyara-Studio-3.exe',mimeType:'application/octet-stream',buffer:sample})
   assert.equal(await page.locator('#atualizacao-encerrar').isDisabled(),true)
   await page.locator('#atualizacao-hash').fill('f'.repeat(64))
@@ -147,6 +165,15 @@ async function test(){
   await page.waitForSelector('#atualizacao-encerrar:not([disabled])')
   await page.locator('#atualizacao-hash').fill('1'.repeat(64))
   assert.equal(await page.locator('#atualizacao-encerrar').isDisabled(),true)
+  await page.locator('#atualizacao-recibo').setInputFiles({name:'SHA512.txt',mimeType:'text/plain',buffer:Buffer.from(sha512+'  Kyara-Studio-3.exe\r\n')})
+  await page.waitForFunction(expected=>document.querySelector('#atualizacao-hash').value===expected,sha512)
+  await page.locator('#atualizacao-conferir').click()
+  await page.locator('#atualizacao-comprovacao').getByText(/SHA-512 conferido/).waitFor()
+  assert.equal(await page.locator('#atualizacao-encerrar').isEnabled(),true)
+  page.once('dialog',dialog=>dialog.accept())
+  await page.locator('#atualizacao-encerrar').click()
+  await page.locator('#atualizacao-comprovacao').getByText(/reiniciando com o mesmo perfil/).waitFor()
+  assert.equal(localInstall,true)
   console.log('Guardian, auditoria, exportação, ensaio e conferência da atualização OK')
   await page.locator('nav [data-go="ajustes"]').click()
   await page.waitForSelector('#channels a')

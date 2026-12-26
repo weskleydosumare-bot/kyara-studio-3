@@ -38,6 +38,9 @@ jobs:
             python "checks/${test}_test.py"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
+      - name: Validar a DLL de voz e a inferência Whisper com silêncio
+        working-directory: motor
+        run: python ../checks/validar_windows.py voz
       - name: Validar PaddleOCR nos seis canais e captura sem áudio
         env:
           PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK: "True"
@@ -52,6 +55,8 @@ jobs:
           python checks/ocr_test.py --real
       - name: Compilar o mesmo aplicativo da central
         run: go build -trimpath -buildvcs=false -ldflags="-s -w -H windowsgui" -o Kyara-Studio-3.exe .
+      - name: Testar a reabertura e a recuperação do executável no Windows
+        run: python checks/atualizacao_windows.py
       - name: Conferir mesa e transmissão no Chromium
         run: |
           npm install --no-save --no-package-lock playwright@1.56.1
