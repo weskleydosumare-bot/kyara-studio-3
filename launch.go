@@ -52,6 +52,8 @@ func (s *Studio) process(ctx context.Context, dir string, setup bool) error {
 		case e = <-done:
 			return e
 		case <-ctx.Done():
+			cancel()
+			<-done
 			return ctx.Err()
 		case <-s.retry:
 			if !setup {
@@ -68,6 +70,24 @@ func (s *Studio) process(ctx context.Context, dir string, setup bool) error {
 		}
 	}
 }
+
+func retryDelay(base time.Duration, attempts int) time.Duration {
+	return base << min(max(attempts-1, 0), 4)
+}
+
+// Ao aguardar a nova tentativa automática, o botão da central pode antecipá-la.
+func (s *Studio) waitRetry(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+	case <-s.retry:
+		return true
+	}
+	return false
+}
+
 func (s *Studio) supervise(ctx context.Context) {
 	dir := filepath.Join(s.dir, "motor")
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -91,23 +111,26 @@ func (s *Studio) supervise(ctx context.Context) {
 		}
 	}
 	ready := filepath.Join(dir, "pronto-3.0-look")
-	fails := 0
+	fails, setupFails := 0, 0
+	repaired := false
 	for ctx.Err() == nil {
 		_, a := os.Stat(ready)
 		_, b := os.Stat(filepath.Join(dir, "venv", "Scripts", "python.exe"))
 		if a != nil || b != nil {
 			s.set("engine", "Preparando componentes")
 			if e := s.process(ctx, dir, true); e != nil {
-				log.Print(e)
-				stage, _ := os.ReadFile(filepath.Join(dir, "etapa.txt"))
-				s.set("engine", "Falha · "+strings.TrimSpace(string(stage)))
-				select {
-				case <-ctx.Done():
+				if ctx.Err() != nil {
 					return
-				case <-s.retry:
-					continue
 				}
+				log.Print(e)
+				setupFails++
+				delay := retryDelay(15*time.Second, setupFails)
+				stage, _ := os.ReadFile(filepath.Join(dir, "etapa.txt"))
+				s.set("engine", fmt.Sprintf("Falha · %s · nova tentativa em %s", strings.TrimSpace(string(stage)), delay))
+				s.waitRetry(ctx, delay)
+				continue
 			}
+			setupFails = 0
 		}
 		s.set("engine", "Carregando leitor")
 		start := time.Now()
@@ -121,24 +144,25 @@ func (s *Studio) supervise(ctx context.Context) {
 		}
 		if time.Since(start) > time.Minute {
 			fails = 0
+			repaired = false
 		}
 		fails++
-		if fails >= 3 {
-			s.set("engine", "Falha · use Reparar motor")
-			select {
-			case <-ctx.Done():
-				return
-			case <-s.retry:
-				os.Remove(ready)
-				fails = 0
-			}
-		} else {
+		delay := retryDelay(5*time.Second, fails)
+		if fails < 3 {
 			s.set("engine", "Reconectando leitor")
-			select {
-			case <-time.After(5 * time.Second):
-			case <-ctx.Done():
-				return
-			case <-s.retry:
+		} else {
+			s.set("engine", fmt.Sprintf("Falha no leitor · nova tentativa em %s", delay))
+		}
+		manual := s.waitRetry(ctx, delay)
+		if ctx.Err() != nil {
+			return
+		}
+		if (manual && fails >= 3) || (fails >= 5 && !repaired) {
+			if e := os.Remove(ready); e != nil && !os.IsNotExist(e) {
+				log.Print("Preparação do reparo: ", e)
+			} else {
+				repaired = true
+				fails = 0
 			}
 		}
 	}

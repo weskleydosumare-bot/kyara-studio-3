@@ -31,6 +31,30 @@ def with_federal_time(heading,slot):
 
 def animal(number): return ((int(number[-2:]) or 100)-1)//4+1
 
+
+def combine_rows(slot, readings):
+    """Preenche lacunas entre recortes da mesma tabela e descarta ambiguidades."""
+    result, ambiguous = {}, set()
+    message = 'Aguardando cabeçalho de '+slot['Name']
+    for rows, message in readings:
+        for prize, candidate in rows.items():
+            if prize in ambiguous:
+                continue
+            previous = result.get(prize)
+            if previous and previous[0] != candidate[0]:
+                del result[prize]
+                ambiguous.add(prize)
+            elif not previous or candidate[1] > previous[1]:
+                result[prize] = candidate
+        if len(result) == 7:
+            break
+    if result or ambiguous:
+        message = f"{slot['Name']} · {len(result)}/7"
+        if ambiguous:
+            message += ' · posições ambíguas'
+    return result, message
+
+
 class Board:
     def __init__(self):
         from paddleocr import TextRecognition
@@ -109,68 +133,78 @@ class Board:
     def read(self,frame,slot,crop=None,channel=None,announced=None):
         return self.read_all(frame,[slot],crop,channel,announced)[0]
 
-    def read_all(self,frame,slots,crop=None,channel=None,announced=None):
+    def read_all(self,frame,slots,crop=None,channel=None,announced=None,*,require_date=False):
         """Uma leitura por tabela, mesmo quando o vídeo alterna duas rodadas."""
         from channel import CHANNELS
         k=CHANNELS.index(channel or CHANNELS[0])
         if not slots:return []
         crops=[crop,None] if crop and any(crop) else [None]
         if k==5:
+            samples = []
             for area in crops:
                 values=self.scan_sixth(frame,area)
-                readings=[self.sixth(values,slot) for slot in slots]
-                if any(rows for rows,_ in readings):break
-            return readings
+                samples.append([self.sixth(values,slot) for slot in slots])
+                if any(len(rows)==7 for rows,_ in samples[-1]):break
+            return [combine_rows(slot, (sample[i] for sample in samples))
+                    for i,slot in enumerate(slots)]
         if any(s['Name']=='FEDERAL' for s in slots):
             readings=[]
             for slot in slots:
                 if slot['Name']!='FEDERAL':
-                    readings.append(self.read(frame,slot,crop,channel,announced))
+                    readings.extend(self.read_all(frame,[slot],crop,channel,announced,require_date=require_date))
                     continue
-                for area in crops:
-                    values=self.scan(frame,FEDERAL[k],area)
-                    reading=self.decode(values,slot,k,announced)
-                    if reading[0]:break
-                readings.append(reading)
+                readings.append(combine_rows(slot, (
+                    self.decode(self.scan(frame,FEDERAL[k],area),slot,k,announced,require_date=require_date)
+                    for area in crops)))
             return readings
         if k==2:
             # Felicidade alterna Rio e LOOK na mesma área e imprime a data à parte.
             # A tabela completa tem preferência sobre um recorte antigo que a corta.
+            samples = []
             for area in reversed(crops):
                 values=self.scan(frame,LAYOUTS[k],area,0,((291,41,339,51),))
-                readings=[self.decode(values,slot,k,announced) for slot in slots]
-                if any(rows for rows,_ in readings):break
-            return readings
+                samples.append([self.decode(values,slot,k,announced,require_date=require_date) for slot in slots])
+                if any(len(rows)==7 for rows,_ in samples[-1]):break
+            return [combine_rows(slot, (sample[i] for sample in samples))
+                    for i,slot in enumerate(slots)]
         readings=[]
         for slot in slots:
             look=slot['Name'].startswith('LOOK ')
-            layout=PAIRED[k] if look and k in PAIRED else LAYOUTS[k]
-            extra=()
-            if k==0:
-                if not look and len(slot['Name'])>2:
-                    layout=((77,14,171,27),*layout[1:])
-                extra=((335,13,377,27),(104,13,144,27)) if look else ((104,13,144,27),)
-            for area in crops:
-                values=self.scan(frame,layout,area,0,extra)
-                reading=self.decode(values,slot,k,announced)
-                if reading[0]:break
-            readings.append(reading)
+            primary=LAYOUTS[k]
+            if k==0 and len(slot['Name'])>2:
+                primary=((77,14,171,27),*primary[1:])
+            layouts=[PAIRED[k],primary] if look and k in PAIRED else [primary]
+            def attempts():
+                for layout in layouts:
+                    extra=()
+                    if k==0:
+                        extra=((335,13,377,27),(104,13,144,27)) if layout is PAIRED[0] else ((104,13,144,27),)
+                    for area in crops:
+                        values=self.scan(frame,layout,area,0,extra)
+                        yield self.decode(values,slot,k,announced,require_date=require_date)
+            readings.append(combine_rows(slot,attempts()))
         return readings
 
     @staticmethod
-    def decode(values,slot,k,announced=None):
+    def decode(values,slot,k,announced=None,*,require_date=False):
         from channel import parse,DATE,TIME
         from datetime import date
         heading,score=values[0]
         federal=slot['Name']=='FEDERAL'
+        context=announced and announced['Day']==slot['Day'] and announced['Time']==slot['Time']
         if federal and k in (0,2) and not DATE.search(heading):
-            if '/' in heading or not TIME.search(heading):return {},'Aguardando cabeçalho da Federal'
+            if require_date or not context or announced['Name']!='FEDERAL' or '/' in heading or not TIME.search(heading):
+                return {},'Aguardando cabeçalho da Federal'
             heading+=' '+date.fromisoformat(slot['Day']).strftime('%d/%m/%Y')
         if k==2 and not federal:
             stamp,conf=values[15]
-            if not DATE.fullmatch(stamp) or conf<.80 or DATE.search(heading):
+            dated=DATE.search(heading)
+            stamped=DATE.fullmatch(stamp) if conf>=.80 else None
+            if dated and stamped and parse('PT 12:00 '+dated[0])!=parse('PT 12:00 '+stamped[0]):
+                return {},'Datas divergentes'
+            if not dated and not stamped:
                 return {},'Aguardando data de '+slot['Name']
-            heading+=' '+stamp
+            if not dated:heading+=' '+stamp
         if k==0 and not federal:
             # No quadro sem relógio, só aceitar a sigla se o título datado
             # identificar a rodada e a coluna da esquerda também corresponder.
@@ -178,8 +212,7 @@ class Board:
                 short,conf=values[15]
                 primary,primary_conf=values[-1]
                 label='LOOK' if slot['Name'].startswith('LOOK ') else slot['Name']
-                if (not announced or min(conf,primary_conf)<.90 or
-                    announced['Day']!=slot['Day'] or announced['Time']!=slot['Time'] or
+                if (require_date or not context or min(conf,primary_conf)<.90 or
                     primary.upper()!=announced['Name'] or short.upper()!=label or
                     re.search(r'[0-9:/]',heading) or
                     (heading.strip(' -').upper() not in ('',label))):
@@ -187,8 +220,10 @@ class Board:
                 heading=short+' '+announced['Time']
                 score=conf
             if not DATE.search(heading):
+                if require_date or not context:return {},'Aguardando data de '+slot['Name']
                 heading+=' '+date.fromisoformat(slot['Day']).strftime('%d/%m/%Y')
-        if k==3 and re.search(r'\d\d/\d\d$',heading):heading+='/'+slot['Day'][:4]
+        if k==3 and not require_date and context and re.search(r'\d\d/\d\d$',heading):
+            heading+='/'+slot['Day'][:4]
         heading=with_federal_time(heading,slot)
         if federal and (len(DATE.findall(heading))!=1 or len(TIME.findall(heading))!=1):
             return {},'Aguardando cabeçalho da Federal'
@@ -199,6 +234,7 @@ class Board:
         for i in range(1,8):
             (n,c),(g,conf)=values[2*i-1:2*i+1]
             if i==6 and re.fullmatch(r'\d{1,2}\.?\d{3}',n):n=n.replace('.','')[-4:]
+            if i<=5 and re.fullmatch(r'\d{1,2}\.\d{3}',n):n=n.replace('.','')
             length=3 if i==7 else 4
             if slot['Name']=='FEDERAL' and i<=5 and len(n)==5:length=5
             if not re.fullmatch('[0-9]{'+str(length)+'}',n):continue
@@ -211,6 +247,7 @@ class Verify:
         self.audio=deque(maxlen=5)
         self.waiting=deque(maxlen=10)
         self.sent=set()
+        self.visual={}
 
     def admit(self,i,n,origin):
         if (i,n) not in self.sent:
@@ -218,12 +255,28 @@ class Verify:
             yield i,n,origin
 
     def video(self,rows,pts):
+        if not rows:
+            self.waiting.clear()
+        for prize in self.visual.keys()-rows.keys():
+            del self.visual[prize]
         for i,(n,c) in sorted(rows.items()):
             if c>=config.CONFIANCA_OCR_ALTA:
+                self.visual.pop(i,None)
                 yield from self.admit(i,n,'OCR')
             elif any(n in values and start-1.5<=pts<=start+4.5 for start,values in self.audio):
                 yield from self.admit(i,n,'OCR + voz')
-            else:self.waiting.append((pts,i,n))
+            else:
+                self.waiting.append((pts,i,n))
+                if c<.90:
+                    self.visual.pop(i,None)
+                    continue
+                previous,count,last=self.visual.get(i,('',0,pts))
+                if n!=previous or pts<last or pts-last>8:
+                    self.visual[i]=(n,1,pts)
+                elif pts-last>=.45:
+                    self.visual[i]=(n,count+1,pts)
+                    if count>=2:
+                        yield from self.admit(i,n,'OCR em 3 quadros')
 
     def speech(self,values,pts):
         self.audio.append((pts,values))

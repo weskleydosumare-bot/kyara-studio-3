@@ -63,3 +63,28 @@ with serve(on_socket,'127.0.0.1',0) as server:
     obs.close()
     server.shutdown()
 print('OBS v5 · criação, preservação de cena, troca, reconexão e deduplicação OK')
+
+
+from unittest.mock import patch
+
+def restart_when_obs_closes():
+    adapter=StudioOBS('http://127.0.0.1:18863')
+    info={'prefs':{'Running':True,'Launch':True,'Port':4455,'Source':'Texto_Resultado'},
+          'password':'','scene':'espera','text':''}
+    with patch('obsws_python.ReqClient',side_effect=ConnectionRefusedError), \
+         patch('obs_updater.abrir_obs') as launch, patch('obs_updater.time.monotonic') as now:
+        now.return_value=0
+        assert adapter.sync(info)=='Aguardando OBS · abertura automática'
+        now.return_value=5
+        adapter.sync(info)
+        assert launch.call_count==1
+        now.return_value=16
+        assert adapter.sync(info)=='Aguardando OBS · abertura automática'
+        assert launch.call_count==2
+        info['prefs']['Launch']=False
+        now.return_value=60
+        adapter.sync(info)
+        assert launch.call_count==2
+
+restart_when_obs_closes()
+print('OBS v5 · abertura automática retomada após queda, com intervalo e respeito à configuração')

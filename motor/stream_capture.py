@@ -98,29 +98,37 @@ def resolver(url, *, so_live=True):
         raise ErroCaptura("O YouTube não retornou formatos de vídeo compatíveis.") from erro
 
 
-def comando_ffmpeg(midia, *, apenas_video=False, tempo_real=False):
+def entrada_ffmpeg(entrada, local=False):
+    args = []
+    if not local:
+        args += ["-rw_timeout", "12000000"]
+        cabecalhos = "".join(
+            f"{nome}: {valor}\r\n"
+            for nome, valor in entrada.cabecalhos.items()
+            if re.fullmatch(r"[\w-]+", nome) and "\r" not in valor and "\n" not in valor
+        )
+        if cabecalhos:
+            args += ["-headers", cabecalhos]
+    return args + ["-i", entrada.url]
+
+
+def comando_ffmpeg(midia, *, apenas_video=False, com_audio=True, tempo_real=False):
     comando = [config.FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin"]
-    entradas = midia.entradas[:1] if apenas_video else midia.entradas
+    entradas = midia.entradas if com_audio and not apenas_video else midia.entradas[:1]
     for entrada in entradas:
-        if not midia.local:
-            comando += ["-rw_timeout", "12000000"]
-            cabecalhos = "".join(
-                f"{nome}: {valor}\r\n" for nome, valor in entrada.cabecalhos.items()
-                if re.fullmatch(r"[\w-]+", nome) and "\r" not in valor and "\n" not in valor
-            )
-            if cabecalhos:
-                comando += ["-headers", cabecalhos]
         if tempo_real and midia.local:
             comando += ["-re"]
-        comando += ["-i", entrada.url]
+        comando += entrada_ffmpeg(entrada, midia.local)
     comando += ["-map", "0:v:0", "-filter:v", f"fps={1 / config.INTERVALO_OCR}",
                 "-c:v", "rawvideo", "-pix_fmt", "bgr24", "-threads:v", "1"]
     if apenas_video:
         comando += ["-an", "-frames:v", "1"]
-    else:
+    elif com_audio:
         indice_audio = len(entradas) - 1
-        comando += ["-map", f"{indice_audio}:a:0", "-c:a", "pcm_s16le",
+        comando += ["-map", f"{indice_audio}:a:0?", "-c:a", "pcm_s16le",
                     "-ar", str(TAXA_AUDIO), "-ac", "1"]
+    else:
+        comando += ["-an"]
     return comando + ["-f", "nut", "-flush_packets", "1", "pipe:1"]
 
 
@@ -136,13 +144,13 @@ class FluxoAoVivo:
         return False
 
 
-def capturar(midia, parada, *, apenas_video=False, tempo_real=False):
+def capturar(midia, parada, *, apenas_video=False, com_audio=True, tempo_real=False):
     """Entrega quadros do PyAV. Fechar o iterador encerra também o FFmpeg."""
     import av
 
     try:
         processo = subprocess.Popen(
-            comando_ffmpeg(midia, apenas_video=apenas_video, tempo_real=tempo_real),
+            comando_ffmpeg(midia, apenas_video=apenas_video, com_audio=com_audio, tempo_real=tempo_real),
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
