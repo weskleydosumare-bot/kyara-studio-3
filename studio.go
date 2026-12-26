@@ -59,9 +59,9 @@ type Review struct {
 	Note   string
 }
 type Data struct {
-	Crops    map[string][4]float64 `json:",omitempty"`
 	Pending  []Review
 	Settings Preferences
+	Crops    map[string][4]float64 `json:",omitempty"`
 	Schedule []Slot
 	Results  []Result
 	Guesses  []Guess
@@ -70,25 +70,27 @@ type Studio struct {
 	guardian    guardianJournal
 	guardianOCR sync.Mutex
 	guardianAI  sync.Mutex
+	updateMu    sync.Mutex
+	manual      bool
+	updating    bool
 	autoAt      time.Time
 	archive     []PriorWinner
 	publicRanks map[string]PublicRanking
 	sync.Mutex
 	Data
 	dir, password, token, mode, address string
+	bootID, captureID                   string
 	status                              map[string]string
 	checked, pulse                      int64
-	selection                           uint64
-	reader                              string
 	last, conflict                      string
 	retry, quit                         chan struct{}
 }
 type State struct {
-	Selection  uint64
-	Reader     string
 	Delays     map[string]Ranking
 	VideoReady bool
 	Channels   []string
+	BootID     string
+	CaptureID  string
 	Data
 	Version, Day, Clock, Mode, Scene, Stage, Last, Conflict string
 	Now, Checked                                            int64
@@ -221,7 +223,7 @@ func (s *Studio) state(now time.Time) State {
 		s.mode = "auto"
 		s.autoAt = time.Time{}
 	}
-	z := State{Selection: s.selection, Reader: s.reader, Channels: channels, Version: version, Now: now.UnixMilli(), Clock: now.Format("15:04:05"), Day: day(now), Mode: s.mode, Scene: "espera", Stage: "Espera", Status: s.status, Last: s.last, Checked: s.checked, Conflict: s.conflict, Hits: []Hit{}}
+	z := State{Channels: channels, BootID: s.bootID, CaptureID: s.captureID, Version: version, Now: now.UnixMilli(), Clock: now.Format("15:04:05"), Day: day(now), Mode: s.mode, Scene: "espera", Stage: "Espera", Status: s.status, Last: s.last, Checked: s.checked, Conflict: s.conflict, Hits: []Hit{}}
 	z.Data = Data{Settings: s.Settings, Schedule: s.agenda(now), Results: []Result{}, Guesses: []Guess{}, Pending: []Review{}}
 	for _, q := range s.Pending {
 		if q.Result.Day == z.Day {

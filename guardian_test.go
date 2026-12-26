@@ -89,7 +89,7 @@ func TestGuardianFederal(t *testing.T) {
 func TestGuardianRotasLocais(t *testing.T) {
 	s := &Studio{Data: defaults(), address: "127.0.0.1:18863", dir: t.TempDir()}
 	h := s.routes()
-	for _, path := range []string{"/api/guardian/ocr", "/api/atualizacao/pasta"} {
+	for _, path := range []string{"/api/guardian/ocr", "/api/atualizacao/pasta", "/api/atualizacao/instalar"} {
 		r := httptest.NewRequest("POST", "http://"+s.address+path, nil)
 		r.Header.Set("Origin", "https://origem-externa.example")
 		w := httptest.NewRecorder()

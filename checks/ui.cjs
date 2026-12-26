@@ -41,7 +41,12 @@ async function test(){
   assert.equal(await page.locator('#noframe').isVisible(),true)
 
   // A prévia deve aparecer quando o motor começa a escrever quadros.
-  const frameFile=path.join(home,'motor','frame.jpg')
+  let reader=initial.Settings.Channel
+  await page.route('**/api/state',async route=>{
+   const response=await route.fetch(), data=await response.json()
+   return route.fulfill({response,json:{...data,Status:{...data.Status,reader}}})
+  })
+  const frameFile=path.join(home,'motor',`frame-${initial.CaptureID}.jpg`)
   fs.mkdirSync(path.dirname(frameFile),{recursive:true})
   const jpeg=Buffer.from(
    '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUGBgYFBgYGBwkIBgcJBwYGCA'+
@@ -59,10 +64,35 @@ async function test(){
   await page.reload()
   await page.waitForSelector('#video:not([hidden])')
   await page.locator('#health').getByText('Modo manual').waitFor()
+
+  // O navegador pode cancelar o recorte sem entregar pointerup.
+  const preview=page.locator('#frame')
+  const bounds=await preview.boundingBox()
+  await preview.evaluate(el=>el.addEventListener('pointerdown',event=>{
+   el.dataset.testPointer=event.pointerId
+  },{once:true}))
+  await page.mouse.move(bounds.x+bounds.width/4,bounds.y+bounds.height/4)
+  await page.mouse.down()
+  try{
+   await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2)
+   await page.waitForSelector('#box:not([hidden])')
+   const src=await page.locator('#video').getAttribute('src')
+   await preview.dispatchEvent('pointercancel',{pointerId:Number(await preview.getAttribute('data-test-pointer')),pointerType:'mouse'})
+   await page.waitForFunction(previous=>document.querySelector('#video').getAttribute('src')!==previous,src)
+   assert.equal(await page.locator('#box').isVisible(),false)
+   assert.equal(await page.locator('#crop').isDisabled(),true)
+  }finally{
+   await page.mouse.up()
+  }
+
+  reader=initial.Channels[1]
+  await page.locator('#crop-channel').getByText(/canal alternativo/).waitFor()
+  assert.equal(await page.locator('#crop').isDisabled(),true)
+  await page.unroute('**/api/state')
   fs.unlinkSync(frameFile)
   await page.waitForSelector('#noframe:not([hidden])')
   assert.deepEqual(errors,[])
-  console.log('Leitor da live abre e recarrega com e sem quadro')
+  console.log('Leitor da live recarrega com e sem quadro e volta após recorte cancelado')
   await page.locator('nav [data-go="guardian"]').click()
   await page.locator('#guardian-componentes').getByText('Modo manual').waitFor()
   await page.reload()
@@ -105,14 +135,32 @@ async function test(){
   assert.match(await page.innerText('#guardian-ocr-out'),/1\/1 iguais/)
   assert.match(await page.innerText('#guardian-ocr-posicoes'),/3701/)
 
-  await page.locator('nav [data-go="atualizacao"]').click()
   await page.route('**/api/atualizacao',route=>route.fulfill({json:{
-   State:'disponivel',Latest:'3.1.0',Page:'https://github.com/weskleydosumare-bot/kyara-studio-3/releases/tag/v3.1.0'
+   State:'disponivel',Latest:'3.1.0',Automatic:true,Page:'https://github.com/weskleydosumare-bot/kyara-studio-3/releases/tag/v3.1.0'
   }}))
-  await page.locator('#atualizacao-verificar').click()
-  await page.locator('#atualizacao-status').getByText(/3.1.0/).waitFor()
   const sample=Buffer.from('MZarquivo usado apenas na conferência do painel')
   const checksum=createHash('sha256').update(sample).digest('hex')
+  const sha512=createHash('sha512').update(sample).digest('hex')
+  let officialInstall=false, localInstall=false
+  await page.route('**/api/atualizacao/instalar',route=>{
+   const request=route.request(), headers=request.headers()
+   if(headers['content-type']==='application/json'){
+    assert.deepEqual(request.postDataJSON(),{Version:'3.1.0'})
+    officialInstall=true
+   }else{
+    assert.equal(headers['content-type'],'application/octet-stream')
+    assert.equal(headers['x-kyara-sha512'],sha512)
+    assert.deepEqual(request.postDataBuffer(),sample)
+    localInstall=true
+   }
+   return route.fulfill({status:202,json:{Version:'3.1.0',SHA512:sha512,BootID:initial.BootID}})
+  })
+  await page.locator('nav [data-go="atualizacao"]').click()
+  await page.locator('#atualizacao-status').getByText(/3.1.0/).waitFor()
+  page.once('dialog',dialog=>dialog.accept())
+  await page.locator('#atualizacao-instalar').click()
+  await page.locator('#atualizacao-status').getByText(/reiniciando com o mesmo perfil/).waitFor()
+  assert.equal(officialInstall,true)
   await page.locator('#atualizacao-exe').setInputFiles({name:'Kyara-Studio-3.exe',mimeType:'application/octet-stream',buffer:sample})
   assert.equal(await page.locator('#atualizacao-encerrar').isDisabled(),true)
   await page.locator('#atualizacao-hash').fill('f'.repeat(64))
@@ -126,29 +174,51 @@ async function test(){
   await page.waitForSelector('#atualizacao-encerrar:not([disabled])')
   await page.locator('#atualizacao-hash').fill('1'.repeat(64))
   assert.equal(await page.locator('#atualizacao-encerrar').isDisabled(),true)
+  await page.locator('#atualizacao-recibo').setInputFiles({name:'SHA512.txt',mimeType:'text/plain',buffer:Buffer.from(sha512+'  Kyara-Studio-3.exe\r\n')})
+  await page.waitForFunction(expected=>document.querySelector('#atualizacao-hash').value===expected,sha512)
+  await page.locator('#atualizacao-conferir').click()
+  await page.locator('#atualizacao-comprovacao').getByText(/SHA-512 conferido/).waitFor()
+  assert.equal(await page.locator('#atualizacao-encerrar').isEnabled(),true)
+  page.once('dialog',dialog=>dialog.accept())
+  await page.locator('#atualizacao-encerrar').click()
+  await page.locator('#atualizacao-comprovacao').getByText(/reiniciando com o mesmo perfil/).waitFor()
+  assert.equal(localInstall,true)
+  await page.route('**/api/state',async route=>{
+   const response=await route.fetch()
+   return route.fulfill({response,json:{...(await response.json()),BootID:'central-reaberta'}})
+  })
+  await page.waitForEvent('load')
+  await page.unroute('**/api/state')
+  assert.match(page.url(),/#atualizacao$/)
   console.log('Guardian, auditoria, exportação, ensaio e conferência da atualização OK')
   await page.locator('nav [data-go="ajustes"]').click()
   await page.waitForSelector('#channels a')
   assert.equal(await page.locator('#channels a').count(),6)
   assert.equal(await page.locator('#handle option').count(),6)
   assert.equal(await page.locator('#handle option').last().textContent(),'@palpitesdoxerifaojb')
-  const beforeSwitch=await (await fetch(base+'/api/state')).json()
-  await page.locator('#port').fill('4457')
-  await page.locator('#pwd').fill('rascunho-do-operador')
+  await page.locator('#port').fill('4499')
+  await page.locator('#source').fill('Ajuste em edição')
+  const change=page.waitForResponse(response=>response.url()===base+'/api/action'&&response.request().postDataJSON()?.Op==='channel')
   await page.locator('#handle').selectOption('@palpitesdoxerifaojb')
-  await page.locator('#channel-preference').getByText(/Preferência salva.*@palpitesdoxerifaojb/).waitFor()
-  const switched=await (await fetch(base+'/api/state')).json()
-  assert.equal(switched.Settings.Channel,'@palpitesdoxerifaojb')
-  assert.equal(switched.Selection,beforeSwitch.Selection+1)
-  assert.equal(switched.Settings.Port,beforeSwitch.Settings.Port)
-  assert.deepEqual(switched.Schedule,beforeSwitch.Schedule)
-  assert.equal(await page.locator('#port').inputValue(),'4457')
-  assert.equal(await page.locator('#pwd').inputValue(),'rascunho-do-operador')
-  assert.match(await page.locator('#channel').getAttribute('href'),/@palpitesdoxerifaojb\/live$/)
-  await page.locator('#handle').selectOption('@JB.palpites')
-  await page.locator('#channel-preference').getByText(/Preferência salva.*@JB.palpites/).waitFor()
-  console.log('Troca de preferência salva sem alterar agenda, porta ou senha em edição')
-
+  const changed=await (await change).json()
+  assert.equal(changed.Settings.Channel,'@palpitesdoxerifaojb')
+  assert.equal(changed.Settings.Port,initial.Settings.Port)
+  assert.equal(changed.Settings.Source,initial.Settings.Source)
+  assert.notEqual(changed.CaptureID,initial.CaptureID)
+  await page.locator('#live-channel').getByText('Atualizando canal').waitFor()
+  assert.equal(await page.locator('#port').inputValue(),'4499')
+  assert.equal(await page.locator('#source').inputValue(),'Ajuste em edição')
+  for(const channel of ['@BomPalpiteOficial','@JB.palpites','@palpitesdoxerifaojb']){
+   await page.locator('#handle').selectOption(channel)
+   await page.waitForFunction(expected=>{
+    const select=document.querySelector('#handle')
+    return !select.disabled&&select.value===expected
+   },channel)
+  }
+  assert.equal((await (await fetch(base+'/api/state')).json()).Settings.Channel,'@palpitesdoxerifaojb')
+  await page.reload()
+  await page.waitForFunction(()=>document.querySelector('#handle').value==='@palpitesdoxerifaojb')
+  console.log('Troca imediata de canal preserva os ajustes do OBS em edição')
   await page.locator('nav [data-go="mesa"]').click()
   await page.locator('[data-scene="resultados"]').click()
   await page.waitForSelector('[data-scene="resultados"].active')
@@ -188,6 +258,31 @@ async function test(){
   await page.goto(base+'/tv?ensaio=bingo')
   await page.waitForSelector('#win:not([hidden])')
   assert.match(await page.innerText('#win'),/1º prêmio/i)
+
+  // O OBS usa a mesma página de resultados, que deve se recuperar sem recarregar.
+  const liveRound={Name:'PT',Time:'14:20',Day:initial.Day,Source:'Canal'}
+  const live={...initial,Scene:'resultados',Stage:'Apuração',Focus:liveRound,Pair:null,
+   Results:[{...liveRound,Prize:1,Number:'4034',Group:9,Origin:'OCR',At:initial.Now}]}
+  const seventh={...liveRound,Prize:7,Number:'356',Group:14,Origin:'OCR',At:initial.Now+1}
+  await page.goto('about:blank')
+  let requests=0,stalled
+  const stallOnce=route=>{
+   requests++
+   if(requests===2){stalled=route;return}
+   return route.fulfill({json:requests===1?live:{...live,Results:[...live.Results,seventh]}})
+  }
+  await page.route('**/api/state',stallOnce)
+  try{
+   await page.goto(base+'/resultados')
+   await page.locator('#board').getByText('4034',{exact:true}).waitFor()
+   await page.locator('#board').getByText('356',{exact:true}).waitFor({timeout:10000})
+   assert.ok(requests>=3)
+  }finally{
+   if(stalled)await stalled.abort().catch(()=>{})
+   await page.unroute('**/api/state',stallOnce)
+  }
+  console.log('Placar recebe novo prêmio automaticamente após consulta travada')
+
   const guess={Kind:'Grupo',Value:'14',Slot:''}
   const one={Day:initial.Day,Name:'PTM',Time:'11:20',Prize:1,Group:11,Number:'5042',At:initial.Now}
   const two={...one,Prize:2,Group:14,Number:'7953'}

@@ -59,33 +59,29 @@ def url_da_live(url):
     return urlunsplit((parsed.scheme, parsed.netloc, path, parsed.query, ""))
 
 
-def youtube_query(command, timeout, cancelled=None):
-    """Encerra a consulta assim que a seleção à qual pertence deixa de valer."""
-    options = dict(creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0,
-                   text=True, encoding="utf-8", errors="replace")
-    if cancelled is None:
-        return subprocess.run(command, capture_output=True, timeout=timeout, **options)
-    if cancelled():
+def executar_consulta(comando, *, timeout, parada=None, **opcoes):
+    if parada is None:
+        return subprocess.run(comando, capture_output=True, timeout=timeout, **opcoes)
+    if parada.is_set():
         return None
-    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options) as child:
-        until = time.monotonic() + timeout
+    prazo = time.monotonic() + timeout
+    with subprocess.Popen(comando, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **opcoes) as processo:
         try:
-            while not cancelled():
-                remaining = until - time.monotonic()
-                if remaining <= 0:
-                    raise subprocess.TimeoutExpired(command, timeout)
+            while not parada.is_set():
+                restante = prazo - time.monotonic()
+                if restante <= 0:
+                    raise subprocess.TimeoutExpired(comando, timeout)
                 try:
-                    output, error = child.communicate(timeout=min(.2, remaining))
-                    return subprocess.CompletedProcess(command, child.returncode, output, error)
+                    saida, erro = processo.communicate(timeout=min(restante, 0.25))
                 except subprocess.TimeoutExpired:
                     continue
-            return None
+                return subprocess.CompletedProcess(comando, processo.returncode, saida, erro)
         finally:
-            if child.poll() is None:
-                child.kill()
+            if processo.poll() is None:
+                processo.kill()
 
 
-def resolver(url, *, so_live=True, cancelled=None):
+def resolver(url, *, so_live=True, parada=None):
     comando = [
         sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-playlist",
         "--no-warnings", "--skip-download", "--dump-single-json",
@@ -95,11 +91,12 @@ def resolver(url, *, so_live=True, cancelled=None):
         "--", url,
     ]
     try:
-        proc = youtube_query(comando, 30, cancelled)
-        if proc is None:
-            return None
+        proc = executar_consulta(comando, parada=parada, creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0,
+                                 text=True, encoding="utf-8", errors="replace", timeout=30)
     except subprocess.TimeoutExpired as erro:
         raise ErroCaptura("O YouTube demorou para responder.") from erro
+    if proc is None:
+        return None
     if proc.returncode:
         if so_live and SEM_LIVE.search(proc.stderr):
             return None
