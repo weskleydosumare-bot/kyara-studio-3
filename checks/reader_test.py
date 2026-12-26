@@ -71,6 +71,9 @@ for title,count in [('LOTERIA FEDERAL 23/12/2026',1),('LOTERIA FEDERAL 22/12/202
  ('LOOK-GO 18h20 23/12/2026',0),('FEDERAL 21:30 23/12/2026',0),('FEDERAL',0)]:
     reader.scan=lambda *a:[(title,.99),('0194',.99),('24',.99)]+[('',0)]*12
     assert len(reader.read(None,fed,None,CHANNELS[4])[0])==count
+reader.scan=lambda *a:[('FEDERAL 21:30 23/12/2026',.99),('0194',.99),('24',.99)]+[('',0)]*12
+rows,reason=reader.read(None,fed,None,CHANNELS[4])
+assert not rows and reason=='FEDERAL · quadro 21:30 · agenda 20:00'
 print('Federal com data sem hora, dia trocado, outra loteria e hora divergente OK')
 
 from board import OcrAudit
@@ -231,7 +234,7 @@ preferred_handoff()
 # Uma consulta pendente perde a vez na troca e o processo anterior é encerrado.
 from concurrent.futures import ThreadPoolExecutor
 import subprocess
-from stream_capture import executar_consulta
+from stream_capture import ErroCaptura,executar_consulta,resolver
 
 checks=iter((True,False))
 assert main.select_live({CHANNELS[0]:Future()},False,lambda:next(checks,False))==(None,0)
@@ -251,6 +254,26 @@ with ThreadPoolExecutor(max_workers=1) as pool, patch('stream_capture.subprocess
     assert job.result(timeout=4) is None
     assert processes[0].poll() is not None
 print('Retorno ao canal preferencial e cancelamento da consulta antiga OK')
+
+for message in (
+    'Este evento ao vivo começará em 91 minutos.',
+    'O canal não está ao vivo no momento.',
+    'Esta transmissão ao vivo foi encerrada.',
+    'This live event has ended.',
+):
+    reply=subprocess.CompletedProcess(['yt-dlp'],1,'',f'ERROR: [youtube] {message}')
+    with patch('stream_capture.executar_consulta',return_value=reply):
+        assert resolver('https://www.youtube.com/@PalpiteDoPeba/live') is None
+
+reply=subprocess.CompletedProcess(['yt-dlp'],1,'','ERROR: [youtube] Faça login para continuar.')
+with patch('stream_capture.executar_consulta',return_value=reply):
+    try:
+        resolver('https://www.youtube.com/@PalpiteDoPeba/live')
+    except ErroCaptura as error:
+        assert 'restringiu' in str(error)
+    else:
+        raise AssertionError('Uma restrição ficou escondida como ausência de live.')
+print('Avisos de live em português e inglês classificados sem ocultar restrições')
 
 # O segundo recorte da faixa de 900 x 506 precisa incluir a última coluna do ano.
 import types

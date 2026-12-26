@@ -52,7 +52,9 @@ def combine_rows(slot, readings):
     """Preenche lacunas entre recortes da mesma tabela e descarta ambiguidades."""
     result, ambiguous = {}, set()
     message = 'Aguardando cabeçalho de '+slot['Name']
-    for rows, message in readings:
+    for rows, detail in readings:
+        if not detail.startswith('Aguardando cabeçalho') or message.startswith('Aguardando cabeçalho'):
+            message = detail
         for prize, candidate in rows.items():
             if prize in ambiguous:
                 continue
@@ -244,8 +246,10 @@ class Board:
         if federal and (len(DATE.findall(heading))!=1 or len(TIME.findall(heading))!=1):
             return {},'Aguardando cabeçalho da Federal'
         header=parse(heading)
-        if not header or score<.80 or any(header[v]!=slot[v] for v in ('Name','Day','Time')):
+        if not header or score<.80 or any(header[v]!=slot[v] for v in ('Name','Day')):
             return {},'Aguardando cabeçalho de '+slot['Name']
+        if header['Time']!=slot['Time']:
+            return {},f"{slot['Name']} · quadro {header['Time']} · agenda {slot['Time']}"
         found={}
         for i in range(1,8):
             (n,c),(g,conf)=values[2*i-1:2*i+1]

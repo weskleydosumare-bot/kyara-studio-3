@@ -6,7 +6,7 @@ from urllib.request import Request,build_opener,ProxyHandler
 from urllib.error import HTTPError
 import config
 from channel import catalog,merge_catalogs,parse,live_slot,archived_frame,CHANNELS,DATE
-from stream_capture import resolver,capturar
+from stream_capture import ErroCaptura,resolver,capturar
 from obs_updater import StudioOBS
 from voice_runtime import preparar_voz
 from board import Board, Verify, OcrAudit
@@ -302,15 +302,15 @@ def feed(media,video,audio,stop,*,com_audio=True,finished=None,notify=None):
     if notify is None:notify=status
     try:
         import av,numpy as np
-        modes=(True,False) if com_audio and len(media.entradas)>1 else (com_audio,)
+        modes=(True,False) if com_audio else (False,)
         for use_audio in modes:
             buf=np.empty(0,dtype=np.int16)
             start=None
-            decoded=False
+            received_video=False
             try:
                 for f in capturar(media,stop,com_audio=use_audio):
-                    decoded=True
                     if isinstance(f,av.VideoFrame):
+                        received_video=True
                         if video.full():
                             try:video.get_nowait()
                             except queue.Empty:pass
@@ -324,14 +324,14 @@ def feed(media,video,audio,stop,*,com_audio=True,finished=None,notify=None):
                             if not audio.full():audio.put((buf[:48000].astype(np.float32)/32768,start))
                             start+=3
                             buf=buf[48000:]
-                return
             except Exception as ex:
-                log.warning("Fim da captura %s",type(ex).__name__)
+                log.warning("Fim da captura %s",str(ex) if isinstance(ex,ErroCaptura) else type(ex).__name__)
                 if stop.is_set():return
-                if use_audio and len(modes)>1 and not decoded:
-                    notify('voice','Áudio indisponível · leitura pela imagem')
-                    continue
-                notify('youtube','Falha de captura · nova tentativa')
+                if not use_audio or received_video:
+                    notify('youtube','Falha de captura · nova tentativa')
+                    return
+            if not use_audio or received_video or stop.is_set():return
+            notify('voice','Áudio indisponível · leitura pela imagem')
     finally:
         (finished if finished is not None else stop).set()
 
@@ -498,7 +498,7 @@ def live():
             return None,None,False
         except Exception as exc:
             if stop.is_set():return None,None,False
-            log.warning('Consulta %s %s',c,type(exc).__name__)
+            log.warning('Consulta %s · %s',c,str(exc) if isinstance(exc,ErroCaptura) else type(exc).__name__)
             return None,None,True
     with ThreadPoolExecutor(max_workers=3) as pool:
         while True:
