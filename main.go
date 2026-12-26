@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -25,6 +26,8 @@ import (
 var resources embed.FS
 
 type Action struct {
+	Selection                                             *uint64
+	Reader                                                string
 	Rank                                                  *PublicRanking
 	History                                               []PriorWinner
 	Note                                                  string
@@ -65,7 +68,7 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 	persist := false
 	var err error
 	if worker {
-		if a.Channel != "" && a.Channel != s.Settings.Channel {
+		if (a.Channel != "" && a.Channel != s.Settings.Channel) || (a.Selection != nil && *a.Selection != s.selection) {
 			http.Error(w, "Canal alterado.", 409)
 			return
 		}
@@ -82,6 +85,10 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 			s.status[a.Key] = a.Value
 			if a.Key == "youtube" {
 				s.checked = now.UnixMilli()
+				s.reader = ""
+				if slices.Contains(channels, a.Reader) {
+					s.reader = a.Reader
+				}
 			}
 		}
 		if a.Last != "" {
@@ -204,28 +211,24 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 			default:
 				err = errors.New("Cena desconhecida.")
 			}
+		case "channel":
+			err = s.preferChannel(a.Channel)
+		case "crop":
+			err = s.saveChannelCrop(a.Channel, a.Selection, a.Settings.Crop)
 		case "settings":
+			if a.Selection != nil && *a.Selection != s.selection {
+				err = errors.New("O canal mudou. Confira os ajustes atuais antes de salvar.")
+				break
+			}
 			v := a.Settings
 			v.Source = strings.TrimSpace(v.Source)
 			if !slices.Contains(channels, v.Channel) || v.Port < 1 || v.Port > 65535 || v.Source == "" || len(v.Source) > 80 || len(a.Password) > 512 {
 				err = errors.New("Revise o canal, a porta e a fonte de texto.")
 				break
 			}
-			c := v.Crop
-			if c != [4]float64{} && (c[0] < 0 || c[1] < 0 || c[2] < 0.03 || c[3] < 0.03 || c[0]+c[2] > 1.00001 || c[1]+c[3] > 1.00001) {
+			if !validCrop(v.Crop) {
 				err = errors.New("Recorte inválido.")
 				break
-			}
-			if v.Channel != s.Settings.Channel {
-				list := []Slot{}
-				for _, x := range s.Schedule {
-					if x.Source == "Manual" {
-						list = append(list, x)
-					}
-				}
-				s.Schedule = list
-				s.status["youtube"] = "Atualizando canal"
-				s.checked = 0
 			}
 			if v.Port != s.Settings.Port && a.Password == "" && s.password != "" {
 				err = errors.New("Informe a senha ao mudar de porta.")
@@ -259,10 +262,18 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 					break
 				}
 			}
+			previousChannel := s.Settings.Channel
+			if err = s.preferChannel(v.Channel); err != nil {
+				break
+			}
+			if previousChannel != v.Channel {
+				v.Crop = s.Settings.Crop
+			}
 			s.Settings = v
 			persist = true
 		case "power":
 			s.Settings.Running = !s.Settings.Running
+			s.markChannelChanged()
 			persist = true
 		case "retry":
 			select {
@@ -299,7 +310,7 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		json.NewEncoder(w).Encode(map[string]any{"prefs": s.Settings, "password": s.password, "scene": z.Scene, "latest": latest, "text": text, "day": z.Day, "slots": z.Schedule, "results": z.Results, "now": z.Now})
+		json.NewEncoder(w).Encode(map[string]any{"prefs": s.Settings, "selection": s.selection, "password": s.password, "scene": z.Scene, "latest": latest, "text": text, "day": z.Day, "slots": z.Schedule, "results": z.Results, "now": z.Now})
 	} else {
 		json.NewEncoder(w).Encode(z)
 	}
@@ -320,7 +331,19 @@ func (s *Studio) routes() http.Handler {
 		http.ServeFile(w, r, filepath.Join(s.dir, "media", "kiara.webm"))
 	})
 	mux.HandleFunc("/frame.jpg", func(w http.ResponseWriter, r *http.Request) {
-		p := filepath.Join(s.dir, "motor", "frame.jpg")
+		s.Lock()
+		selection, running := s.selection, s.Settings.Running
+		s.Unlock()
+		if !running {
+			http.NotFound(w, r)
+			return
+		}
+		if requested, ok := r.URL.Query()["selection"]; ok &&
+			(len(requested) != 1 || requested[0] != strconv.FormatUint(selection, 10)) {
+			http.NotFound(w, r)
+			return
+		}
+		p := filepath.Join(s.dir, "motor", previewFilename(selection))
 		if info, e := os.Stat(p); e != nil || time.Since(info.ModTime()) > time.Minute {
 			http.NotFound(w, r)
 			return

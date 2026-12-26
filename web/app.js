@@ -6,7 +6,7 @@ $('#mark').innerHTML=brand
 $('nav').innerHTML=Object.keys(tabs).map(k=>`<button data-go="${k}">${icon(k)}${tabs[k][0]}</button>`).join('')
 $('#animals').innerHTML=animals.map((a,i)=>i?`<button data-group="${pad(i)}">${face(i)}<b>${a}</b><span>${pad(i)}</span></button>`:'').join('')
 $('#prize').innerHTML=Array.from({length:7},(_,i)=>`<option value="${i+1}">${i+1}º prêmio</option>`).join('')
-let z,timer,crop,tab='mesa',lastRequest=0
+let z,timer,crop,point,tab='mesa',lastRequest=0,pendingActions=0,switchingChannel=false,savingPrefs=false
 function toast(t){clearTimeout(timer);$('#toast').textContent=t;$('#toast').hidden=false;timer=setTimeout(()=>$('#toast').hidden=true,4500)}
 function go(page){
  if(!Object.hasOwn(tabs,page))page='mesa'
@@ -21,13 +21,15 @@ function go(page){
 function settings(){
  const s=z.Settings
  options('#handle',z.Channels.map(c=>'<option>'+esc(c)+'</option>').join(''))
- $('#port').value=s.Port;$('#source').value=s.Source;$('#handle').value=s.Channel
+ $('#port').value=s.Port;$('#source').value=s.Source
  for(const id of ['Launch','Switch','Alert','Voice','Remember','Startup'])$('#'+id).checked=s[id]
 }
 async function send(Op,data={},message=''){
  let v=++lastRequest
+ pendingActions++
  try{let fresh=await state({Op,...data});if(v==lastRequest)render(fresh);if(message)toast(message);return true}
  catch(e){toast(e.message);return false}
+ finally{pendingActions--;if(!pendingActions)lastRequest++}
 }
 function options(id,contents){
  const el=$(id),v=el.value;html(el,contents)
@@ -41,8 +43,14 @@ function status(key,name,page){
  return `<button data-go="${page}" class="st ${style}"><span><i></i>${name}</span><b>${esc(t)}</b></button>`
 }
 function render(data){
- let init=!z;z=data
+ const init=!z, newFrameSource=init||z.Selection!==data.Selection||z.Reader!==data.Reader
+ z=data
  if(init)settings()
+ renderChannel()
+ if(newFrameSource){
+  clearChannelFrame()
+  if(tab==='leitor')image()
+ }
  renderMaintenance(data)
  $('#date').textContent=new Date(z.Now).toLocaleDateString('pt-BR',{weekday:'long',day:'numeric',month:'long',timeZone:'America/Fortaleza'})
  $('#clock').textContent=z.Clock+'  •  BRT'
@@ -91,8 +99,10 @@ function render(data){
 }
 async function poll(){
  const v=lastRequest
- try{const fresh=await state();if(v==lastRequest)render(fresh)}
- catch{$('#error').hidden=false;$('#error').textContent='Central desconectada. Abra a Kyara Studio para reconectar.'}
+ if(!pendingActions){
+  try{const fresh=await state();if(v===lastRequest&&!pendingActions)render(fresh)}
+  catch{if(v===lastRequest&&!pendingActions){$('#error').hidden=false;$('#error').textContent='Central desconectada. Abra a Kyara Studio para reconectar.'}}
+ }
  setTimeout(poll,1200)
 }
 const bet=value=>send('guess',{Guess:{Value:value,Kind:$('#kind').value,Slot:$('#bet-slot').value}},'Palpite salvo')
@@ -123,29 +133,95 @@ $('#kind').onchange=e=>{
 $('#number-form').onsubmit=async e=>{e.preventDefault();if(await bet($('#number').value))$('#number').value=''}
 $('#plan').onsubmit=e=>{e.preventDefault();send('slot',{Slot:{Day:$('#which').value,Time:$('#hour').value,Name:$('#name').value}},'Horário atualizado')}
 $('#publish').onsubmit=async e=>{e.preventDefault();if(await send('result',{Result:{Number:$('#value').value,Prize:+$('#prize').value},Replace:$('#replace').checked,Focus:$('#round').value},'Posição registrada')){$('#value').value='';$('#replace').checked=false}}
+function renderChannel(){
+ if(!z)return
+ const choice=$('#handle')
+ if(!switchingChannel)choice.value=z.Settings.Channel
+ choice.disabled=switchingChannel||savingPrefs
+ $('#prefs button[type=submit]').disabled=switchingChannel||savingPrefs
+ $('#channel-preference').textContent=switchingChannel ? 'Salvando a preferência…' :
+  'Preferência salva · '+z.Settings.Channel
+ $('#channel-reception').textContent=z.Reader ?
+  'Live em leitura · '+z.Reader+(z.Reader===z.Settings.Channel?'':' (canal alternativo)') :
+  z.Settings.Running?(z.Status.youtube||'Aguardando live da rodada'):'Leitor pausado'
+ $('#crop-channel').textContent=z.Reader && z.Reader!==z.Settings.Channel ?
+  'Quadro de '+z.Reader+' (canal alternativo). Aguarde o canal preferencial para ajustar o recorte.' :
+  'Recorte do canal '+z.Settings.Channel
+ updateCropControls()
+}
+
+$('#handle').onchange=async e=>{
+ const channel=e.currentTarget.value
+ if(!z||switchingChannel||savingPrefs||channel===z.Settings.Channel)return
+ switchingChannel=true
+ renderChannel()
+ try{await send('channel',{Channel:channel},'Canal preferencial salvo')}
+ finally{switchingChannel=false;renderChannel()}
+}
+
 $('#prefs').onsubmit=async e=>{
  e.preventDefault()
- const Settings={...z.Settings,Channel:$('#handle').value.trim().replace(/^https:\/\/(?:www\.)?youtube\.com\//,'').split('/')[0],Port:+$('#port').value,Source:$('#source').value}
- for(let k of ['Launch','Switch','Voice','Alert','Remember','Startup'])Settings[k]=$('#'+k).checked
- if(await send('settings',{Settings,Password:$('#pwd').value},'Configurações salvas'))$('#pwd').value=''
+ if(!z||switchingChannel||savingPrefs)return
+ const Settings={...z.Settings,Port:+$('#port').value,Source:$('#source').value}
+ for(const key of ['Launch','Switch','Voice','Alert','Remember','Startup'])Settings[key]=$('#'+key).checked
+ savingPrefs=true
+ renderChannel()
+ try{
+  if(await send('settings',{Selection:z.Selection,Settings,Password:$('#pwd').value},'Configurações salvas'))$('#pwd').value=''
+ }finally{savingPrefs=false;renderChannel()}
 }
 $('#sound').onclick=()=>new Audio('/bingo.wav').play().catch(()=>toast('Verifique a permissão de áudio'))
 $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(location.origin+'/tv');toast('Endereço copiado')}catch{prompt('Endereço da saída',location.origin+'/tv')}}
-let point
-function image(){if(!point)$('#video').src='/frame.jpg?'+Date.now()}
-$('#video').onload=()=>{$('#video').hidden=false;$('#noframe').hidden=true;box(crop||z?.Settings.Crop)}
-$('#video').onerror=()=>{$('#video').hidden=true;$('#noframe').hidden=false;$('#box').hidden=true}
+function canCrop(){
+ return Boolean(z&&z.Reader===z.Settings.Channel&&!$('#video').hidden&&!switchingChannel)
+}
+function updateCropControls(){
+ $('#crop').disabled=!canCrop()||!crop||crop[2]<.03||crop[3]<.03
+ $('#resetcrop').disabled=!z||switchingChannel
+}
+function clearChannelFrame(){
+ crop=null
+ point=null
+ $('#video').hidden=true
+ $('#video').removeAttribute('src')
+ $('#noframe').hidden=false
+ box()
+ updateCropControls()
+}
+function image(){
+ if(!point&&z)$('#video').src='/frame.jpg?selection='+z.Selection+'&t='+Date.now()
+}
+$('#video').onload=()=>{
+ $('#video').hidden=false
+ $('#noframe').hidden=true
+ box(canCrop()?(crop||z.Settings.Crop):null)
+ updateCropControls()
+}
+$('#video').onerror=()=>{
+ $('#video').hidden=true
+ $('#noframe').hidden=false
+ box()
+ updateCropControls()
+}
 function box(c){
  if(!c||!c[2]){$('#box').hidden=true;return}
  $('#box').hidden=false
  ;['left','top','width','height'].forEach((k,i)=>$('#box').style[k]=c[i]*100+'%')
 }
 function xy(e){let b=$('#frame').getBoundingClientRect();return [(e.clientX-b.left)/b.width,(e.clientY-b.top)/b.height].map(n=>Math.max(0,Math.min(1,n)))}
-$('#frame').onpointerdown=e=>{if($('#video').hidden)return;e.preventDefault();point=xy(e);$('#frame').setPointerCapture(e.pointerId)}
+$('#frame').onpointerdown=e=>{if(!canCrop())return;e.preventDefault();point=xy(e);$('#frame').setPointerCapture(e.pointerId)}
 $('#frame').onpointermove=e=>{if(!point)return;const [x,y]=point,[a,b]=xy(e);crop=[Math.min(x,a),Math.min(y,b),Math.abs(a-x),Math.abs(b-y)];box(crop)}
-$('#frame').onpointerup=()=>{point=null;$('#crop').disabled=!crop}
-$('#crop').onclick=()=>send('settings',{Settings:{...z.Settings,Crop:crop}},'Recorte atualizado')
-$('#resetcrop').onclick=()=>{crop=[0,0,0,0];box(crop);send('settings',{Settings:{...z.Settings,Crop:crop}},'Quadro completo')}
+$('#frame').onpointerup=$('#frame').onpointercancel=()=>{point=null;updateCropControls()}
+async function setCrop(next,label){
+ if(!z||switchingChannel)return
+ if(await send('crop',{Channel:z.Settings.Channel,Selection:z.Selection,Settings:{Crop:next}},label)){
+  crop=null
+  box(canCrop()?z.Settings.Crop:null)
+  updateCropControls()
+ }
+}
+$('#crop').onclick=()=>{if(canCrop()&&crop)setCrop(crop,'Recorte atualizado')}
+$('#resetcrop').onclick=()=>setCrop([0,0,0,0],'Quadro completo')
 // O endereço pode abrir direto no leitor. Inicialize os controles antes de pedir o primeiro quadro.
 window.onhashchange=()=>go(location.hash.slice(1))
 go(location.hash.slice(1))
