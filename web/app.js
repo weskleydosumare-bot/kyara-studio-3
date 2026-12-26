@@ -11,6 +11,7 @@ function toast(t){clearTimeout(timer);$('#toast').textContent=t;$('#toast').hidd
 function go(page){
  if(!Object.hasOwn(tabs,page))page='mesa'
  tab=page
+ if(page!='leitor')finishCrop(true)
  document.querySelectorAll('main>section').forEach(el=>el.hidden=el.id!=page)
  document.querySelectorAll('nav button').forEach(el=>el.classList.toggle('selected',el.dataset.go==page))
  $('#title').textContent=tabs[page][0];location.hash=page;window.scrollTo(0,0)
@@ -131,8 +132,9 @@ $('#prefs').onsubmit=async e=>{
 }
 $('#sound').onclick=()=>new Audio('/bingo.wav').play().catch(()=>toast('Verifique a permissão de áudio'))
 $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(location.origin+'/tv');toast('Endereço copiado')}catch{prompt('Endereço da saída',location.origin+'/tv')}}
-let point
-function image(){if(!point)$('#video').src='/frame.jpg?'+Date.now()}
+const frame=$('#frame')
+let drag
+function image(){if(!drag)$('#video').src='/frame.jpg?'+Date.now()}
 $('#video').onload=()=>{$('#video').hidden=false;$('#noframe').hidden=true;box(crop||z?.Settings.Crop)}
 $('#video').onerror=()=>{$('#video').hidden=true;$('#noframe').hidden=false;$('#box').hidden=true}
 function box(c){
@@ -140,10 +142,34 @@ function box(c){
  $('#box').hidden=false
  ;['left','top','width','height'].forEach((k,i)=>$('#box').style[k]=c[i]*100+'%')
 }
-function xy(e){let b=$('#frame').getBoundingClientRect();return [(e.clientX-b.left)/b.width,(e.clientY-b.top)/b.height].map(n=>Math.max(0,Math.min(1,n)))}
-$('#frame').onpointerdown=e=>{if($('#video').hidden)return;e.preventDefault();point=xy(e);$('#frame').setPointerCapture(e.pointerId)}
-$('#frame').onpointermove=e=>{if(!point)return;const [x,y]=point,[a,b]=xy(e);crop=[Math.min(x,a),Math.min(y,b),Math.abs(a-x),Math.abs(b-y)];box(crop)}
-$('#frame').onpointerup=()=>{point=null;$('#crop').disabled=!crop}
+function xy(e){let b=frame.getBoundingClientRect();return [(e.clientX-b.left)/b.width,(e.clientY-b.top)/b.height].map(n=>Math.max(0,Math.min(1,n)))}
+function finishCrop(cancelled){
+ if(!drag)return
+ const {pointer,previous}=drag
+ drag=null
+ if(frame.hasPointerCapture(pointer))frame.releasePointerCapture(pointer)
+ if(cancelled){
+  crop=previous
+  box(crop||z?.Settings.Crop)
+ }
+ $('#crop').disabled=!crop
+ if(tab=='leitor')image()
+}
+frame.onpointerdown=e=>{
+ if($('#video').hidden||drag||e.button!==0)return
+ e.preventDefault()
+ frame.setPointerCapture(e.pointerId)
+ drag={pointer:e.pointerId,start:xy(e),previous:crop}
+}
+frame.onpointermove=e=>{
+ if(e.pointerId!==drag?.pointer)return
+ const [x,y]=drag.start,[a,b]=xy(e)
+ crop=[Math.min(x,a),Math.min(y,b),Math.abs(a-x),Math.abs(b-y)]
+ box(crop)
+}
+frame.onpointerup=e=>{if(e.pointerId===drag?.pointer)finishCrop(false)}
+frame.onpointercancel=frame.onlostpointercapture=e=>{if(e.pointerId===drag?.pointer)finishCrop(true)}
+window.addEventListener('blur',()=>finishCrop(true))
 $('#crop').onclick=()=>send('settings',{Settings:{...z.Settings,Crop:crop}},'Recorte atualizado')
 $('#resetcrop').onclick=()=>{crop=[0,0,0,0];box(crop);send('settings',{Settings:{...z.Settings,Crop:crop}},'Quadro completo')}
 // O endereço pode abrir direto no leitor. Inicialize os controles antes de pedir o primeiro quadro.

@@ -59,10 +59,31 @@ async function test(){
   await page.reload()
   await page.waitForSelector('#video:not([hidden])')
   await page.locator('#health').getByText('Modo manual').waitFor()
+
+  // O navegador pode cancelar o recorte sem entregar pointerup.
+  const preview=page.locator('#frame')
+  const bounds=await preview.boundingBox()
+  await preview.evaluate(el=>el.addEventListener('pointerdown',event=>{
+   el.dataset.testPointer=event.pointerId
+  },{once:true}))
+  await page.mouse.move(bounds.x+bounds.width/4,bounds.y+bounds.height/4)
+  await page.mouse.down()
+  try{
+   await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2)
+   await page.waitForSelector('#box:not([hidden])')
+   const src=await page.locator('#video').getAttribute('src')
+   await preview.dispatchEvent('pointercancel',{pointerId:Number(await preview.getAttribute('data-test-pointer')),pointerType:'mouse'})
+   await page.waitForFunction(previous=>document.querySelector('#video').getAttribute('src')!==previous,src)
+   assert.equal(await page.locator('#box').isVisible(),false)
+   assert.equal(await page.locator('#crop').isDisabled(),true)
+  }finally{
+   await page.mouse.up()
+  }
+
   fs.unlinkSync(frameFile)
   await page.waitForSelector('#noframe:not([hidden])')
   assert.deepEqual(errors,[])
-  console.log('Leitor da live abre e recarrega com e sem quadro')
+  console.log('Leitor da live recarrega com e sem quadro e volta após recorte cancelado')
   await page.locator('nav [data-go="guardian"]').click()
   await page.locator('#guardian-componentes').getByText('Modo manual').waitFor()
   await page.reload()
@@ -171,6 +192,31 @@ async function test(){
   await page.goto(base+'/tv?ensaio=bingo')
   await page.waitForSelector('#win:not([hidden])')
   assert.match(await page.innerText('#win'),/1º prêmio/i)
+
+  // O OBS usa a mesma página de resultados, que deve se recuperar sem recarregar.
+  const liveRound={Name:'PT',Time:'14:20',Day:initial.Day,Source:'Canal'}
+  const live={...initial,Scene:'resultados',Stage:'Apuração',Focus:liveRound,Pair:null,
+   Results:[{...liveRound,Prize:1,Number:'4034',Group:9,Origin:'OCR',At:initial.Now}]}
+  const seventh={...liveRound,Prize:7,Number:'356',Group:14,Origin:'OCR',At:initial.Now+1}
+  await page.goto('about:blank')
+  let requests=0,stalled
+  const stallOnce=route=>{
+   requests++
+   if(requests===2){stalled=route;return}
+   return route.fulfill({json:requests===1?live:{...live,Results:[...live.Results,seventh]}})
+  }
+  await page.route('**/api/state',stallOnce)
+  try{
+   await page.goto(base+'/resultados')
+   await page.locator('#board').getByText('4034',{exact:true}).waitFor()
+   await page.locator('#board').getByText('356',{exact:true}).waitFor({timeout:10000})
+   assert.ok(requests>=3)
+  }finally{
+   if(stalled)await stalled.abort().catch(()=>{})
+   await page.unroute('**/api/state',stallOnce)
+  }
+  console.log('Placar recebe novo prêmio automaticamente após consulta travada')
+
   const guess={Kind:'Grupo',Value:'14',Slot:''}
   const one={Day:initial.Day,Name:'PTM',Time:'11:20',Prize:1,Group:11,Number:'5042',At:initial.Now}
   const two={...one,Prize:2,Group:14,Number:'7953'}
