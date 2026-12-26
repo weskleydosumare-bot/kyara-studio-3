@@ -65,15 +65,21 @@ func TestBingo(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := z.state(a.start())
-	if len(st.Results) != 2 || len(st.Hits) != 1 {
+	if len(st.Results) != 2 || len(st.Hits) != 4 {
 		t.Fatal(st.Hits)
 	}
+	bingos := 0
 	for _, h := range st.Hits {
-		if !h.Bingo || h.Result.Prize != 1 {
+		if h.Bingo {
+			bingos++
+			if h.Result.Prize != 1 || h.Guess.Value != "16" {
+				t.Fatal(h)
+			}
+		} else if h.Result.Prize != 2 || h.Guess.Kind == "Grupo" {
 			t.Fatal(h)
 		}
 	}
-	if st.Results[1].Group != 25 || len(z.state(a.start().AddDate(0, 0, 1)).Hits) > 0 {
+	if bingos != 1 || st.Results[1].Group != 25 || len(z.state(a.start().AddDate(0, 0, 1)).Hits) > 0 {
 		t.Fatal("virada")
 	}
 }

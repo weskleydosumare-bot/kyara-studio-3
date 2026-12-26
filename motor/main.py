@@ -273,16 +273,20 @@ def speak(inp,out,stop,*,notify=None):
     if notify is None:notify=report
     try:
         if whisper is None:whisper=voice()
+        generic=config.MODO_PLACAR
+        language=config.IDIOMA_AUDIO if generic else 'pt'
+        if generic:
+            from detector import resultados
+            pattern=re.compile(config.PADRAO,re.I)
         notify('voice','Ouvindo · 3 s')
         while not stop.is_set():
             try:block,pts=inp.get(timeout=.4)
             except queue.Empty:continue
             if not state['prefs']['Voice']:continue
-            seg,_=whisper.transcribe(block,language='pt',beam_size=2,vad_filter=True,condition_on_previous_text=False)
+            seg,_=whisper.transcribe(block,language=language,beam_size=2,vad_filter=True,condition_on_previous_text=False)
             text=normalizar(' '.join(x.text for x in seg))
-            if config.MODO_PLACAR:
-                from detector import resultados
-                out.put((set(resultados(text,re.compile(config.PADRAO,re.I),falado=True)),pts))
+            if generic:
+                out.put((set(resultados(text,pattern,falado=True)),pts))
                 continue
             text=EXTENSO.sub(lambda m:NUMEROS_PT[m.group()],text)
             text=re.sub(r'(?<=\d)[.,](?=\d{3}\b)','',text)

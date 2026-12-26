@@ -98,7 +98,15 @@ function render(data){
  options('#round',slots.map(opt).join(''))
  options('#which',`<option value="${z.Day}">Hoje</option><option value="${new Date(Date.parse(z.Day)+86400000).toISOString().slice(0,10)}">Amanhã</option>`)
  $('#gcount').textContent=z.Guesses.length
- html($('#picks'),z.Guesses.slice().reverse().map(g=>`<div class="listitem">${g.Kind=='Grupo'?face(g.Value):''}<div><b>${guess(g)}</b><p>${g.Kind} · ${esc(g.Slot)||'Dia todo'}</p></div><button class="delete" data-delete="${g.ID}" aria-label="Remover ${guess(g)}">×</button></div>`).join('')||empty('Nenhum palpite cadastrado hoje.'))
+ const otherHits=new Map()
+ for(const h of z.Hits){
+  if(h.Bingo)continue
+  const g=h.Guess,r=h.Result
+  const matches=otherHits.get(g.ID)||[]
+  matches.push(`<p>Acerto · ${esc(r.Name)} · ${r.Prize}º prêmio</p>`)
+  otherHits.set(g.ID,matches)
+ }
+ html($('#picks'),z.Guesses.slice().reverse().map(g=>`<div class="listitem">${g.Kind=='Grupo'?face(g.Value):''}<div><b>${guess(g)}</b><p>${g.Kind} · ${esc(g.Slot)||'Dia todo'}</p>${otherHits.get(g.ID)?.join('')||''}</div><button class="delete" data-delete="${g.ID}" aria-label="Remover ${guess(g)}">×</button></div>`).join('')||empty('Nenhum palpite cadastrado hoje.'))
  html($('#review'),z.Pending.map(({Result:r,Note:n})=>`<div class="listitem"><strong>${esc(n)}</strong><div>${r.Prize}º · ${esc(r.Number)}</div><button data-approve="${r.Prize}" data-key="${esc(key(r))}">Confirmar</button><button data-drop="${r.Prize}" data-key="${esc(key(r))}">Descartar</button></div>`).join(''))
  html($('#history'),z.Results.map(r=>`<div class="listitem">${face(r.Group)}<div><b>${esc(r.Name)} · ${r.Prize}º · ${r.Number}</b><p>${pad(r.Group)} · ${animals[r.Group]}</p></div><small>${esc(r.Origin)}</small></div>`).join('')||empty('Nenhum resultado lido ou cadastrado hoje.'))
  html($('#hits'),z.Hits.filter(h=>h.Bingo&&h.Result.Prize===1).map(({Guess:g,Result:r})=>`<div class="listitem">${face(r.Group)}<strong>★ BINGO</strong> ${g.Kind} · ${guess(g)}<small>${esc(r.Name)} · ${r.Prize}º · ${r.Number}</small></div>`).join('')||empty('Nenhum BINGO no 1º prêmio hoje.'))

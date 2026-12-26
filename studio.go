@@ -207,15 +207,17 @@ func group(n string) int {
 	return (x-1)/4 + 1
 }
 func match(g Guess, r Result) (bool, bool) {
-	if r.Prize != 1 || g.Day != r.Day || g.ID >= r.At || g.ID >= r.start().UnixMilli() || g.Slot != "" && g.Slot != r.Name {
+	if g.Day != r.Day || g.ID >= r.At || g.ID >= r.start().UnixMilli() || g.Slot != "" && g.Slot != r.Name {
 		return false, false
 	}
+	first := r.Prize == 1
 	if g.Kind == "Grupo" {
 		v, _ := strconv.Atoi(g.Value)
-		return v == r.Group, v == r.Group
+		hit := first && v == r.Group
+		return hit, hit
 	}
 	hit := strings.HasSuffix(r.Number, g.Value)
-	return hit, hit
+	return hit, hit && first
 }
 func (s *Studio) state(now time.Time) State {
 	now = now.In(zone)

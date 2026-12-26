@@ -270,3 +270,83 @@ def full_header():
     assert not Board.sixth(wrong+lines*3,fed)[0]
 full_header()
 print('Data inteira no sexto canal e rejeição de ano conflitante OK')
+
+from urllib.error import HTTPError
+import json
+import selecionar_area
+
+
+def selecionar_quadro_do_canal():
+    estado = {"Settings": {"Channel": CHANNELS[0], "Running": True, "Port": 4457},
+              "Status": {"reader": CHANNELS[0]}, "CaptureID": "captura-atual"}
+    with patch.object(selecionar_area.http, 'open', return_value=BytesIO(json.dumps(estado).encode())):
+        captura = selecionar_area.captura_central()
+    assert captura == 'captura-atual'
+    area = [.1, .2, .6, .7]
+    with patch.object(selecionar_area.http, 'open', return_value=BytesIO()) as enviar:
+        selecionar_area.aplicar_recorte(captura, area)
+        req = enviar.call_args.args[0]
+    assert req.full_url.endswith('/api/action') and req.get_header('Origin') == selecionar_area.CENTRAL
+    assert json.loads(req.data) == {"Op": "crop", "CaptureID": captura, "Settings": {"Crop": area}}
+    erro = HTTPError(req.full_url, 409, 'Canal alterado', {}, BytesIO(b'Canal alterado.'))
+    with patch.object(selecionar_area.http, 'open', side_effect=erro):
+        try:
+            selecionar_area.aplicar_recorte(captura, area)
+        except ValueError as ex:
+            assert 'Canal alterado' in str(ex)
+        else:
+            raise AssertionError('Recorte antigo aceito')
+    estado['Status']['reader'] = CHANNELS[1]
+    with patch.object(selecionar_area.http, 'open', return_value=BytesIO(json.dumps(estado).encode())):
+        try:
+            selecionar_area.captura_central()
+        except ValueError as ex:
+            assert 'preferencial' in str(ex)
+        else:
+            raise AssertionError('Recorte sobre canal alternativo aceito')
+
+
+selecionar_quadro_do_canal()
+print('Seletor protege o recorte contra uma troca de canal e preserva os ajustes do OBS')
+
+
+def placar_generico():
+    from detector import Deteccao
+
+    reader = CHANNELS[0]
+    snapshot = {'day': day, 'captureID': 'placar-ensaio',
+                'prefs': {'Running': True, 'Voice': True, 'Channel': reader}}
+    start = time.monotonic()
+    voice_ready = threading.Event()
+    sent = []
+
+    def feed(media, video, audio, end, *, finished, **kwargs):
+        assert voice_ready.wait(2)
+        for pts in (0, .80, 1.60):
+            video.put((None, pts, start + pts), timeout=2)
+        finished.set()
+
+    def speak(audio, words, end, **kwargs):
+        words.put(({'42'}, 0))
+        voice_ready.set()
+
+    def report(key, value, **kwargs):
+        if key == 'ocr' and 'Last' in kwargs:
+            sent.append(kwargs['Last'])
+
+    detections = [Deteccao('0042', 'ocr', 0, 0, .80),
+                  Deteccao('2 x 1', 'ocr', .80, .80, .99),
+                  Deteccao('2 x 1', 'ocr', 1.60, 1.60, .99)]
+    with patch.object(main.config, 'MODO_PLACAR', True), \
+         patch.object(main, 'state', snapshot), patch.object(main, 'placar', ''), \
+         patch.object(main, 'feed', feed), patch.object(main, 'speak', speak), \
+         patch.object(main, 'report', report), patch.object(main, 'save_preview'), \
+         patch('detector.LeitorOCR') as ocr:
+        ocr.return_value.ler.side_effect = [[d] for d in detections]
+        main.monitor(None, reader, None, reader, capture_id='placar-ensaio')
+        assert ocr.return_value.ler.call_count == 3
+    assert sent == ['0042', '2 x 1']
+
+
+placar_generico()
+print('Placar genérico confirma imagem com voz e OCR de alta confiança, sem repetir o envio')

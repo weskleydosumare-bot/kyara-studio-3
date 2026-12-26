@@ -283,10 +283,12 @@ async function test(){
   }
   console.log('Placar recebe novo prêmio automaticamente após consulta travada')
 
-  const guess={Kind:'Grupo',Value:'14',Slot:''}
+  const guess={ID:1,Kind:'Grupo',Value:'14',Slot:''}
+  const numeric={ID:2,Kind:'Dezena',Value:'53',Slot:''}
   const one={Day:initial.Day,Name:'PTM',Time:'11:20',Prize:1,Group:11,Number:'5042',At:initial.Now}
   const two={...one,Prize:2,Group:14,Number:'7953'}
-  const mock={...initial,Scene:'espera',Results:[two,one],Hits:[{Result:two,Guess:guess,Bingo:true}],Guesses:[guess]}
+  const mock={...initial,Scene:'espera',Results:[two,one],
+   Hits:[{Result:two,Guess:guess,Bingo:true},{Result:two,Guess:numeric,Bingo:false}],Guesses:[guess,numeric]}
   const delayed={Public:[12,16,22,24,17].map((Group,i)=>({Group,Days:[8,5,5,5,1][i]}))}
   mock.Delays={Rio:delayed,LOOK:delayed}
   await page.route('**/api/state',route=>route.fulfill({json:mock}))
@@ -299,9 +301,16 @@ async function test(){
   assert.match(await page.locator('.rank').first().innerText(),/Elefante.*8\s*dias/is)
   assert.match(await page.locator('.rank').last().innerText(),/Macaco.*1\s*dia$/is)
   await save('bicho-certo')
-  assert.doesNotMatch(await page.innerText('#waiting'),/Gato|Meus palpites|5042|7953/i)
+  assert.doesNotMatch(await page.innerText('#waiting'),/Gato|5042|7953/i)
+  assert.match(await page.innerText('#foot'),/Palpites\s+•\s+Gato$/)
   assert.doesNotMatch(await page.innerText('footer'),/BINGO|ACERTO/i)
   assert.equal(await page.locator('#win').isVisible(),false)
+  mock.Guesses=[]
+  await page.locator('#foot').getByText('Horário de Brasília').waitFor()
+  mock.Guesses=[guess,numeric]
+  await page.goto(base+'/#palpites')
+  await page.locator('#picks').getByText('Acerto · PTM · 2º prêmio').waitFor()
+  assert.doesNotMatch(await page.innerText('#picks'),/BINGO/i)
   assert.deepEqual(errors,[])
   console.log('Mesa automática, alternância, 1º prêmio, BINGO, 14 posições e três tamanhos OK')
   if(clip)console.log('WebM privado com reprodução contínua e repetição OK')
