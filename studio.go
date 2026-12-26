@@ -68,6 +68,7 @@ type Data struct {
 type Studio struct {
 	guardian    guardianJournal
 	guardianOCR sync.Mutex
+	guardianAI  sync.Mutex
 	autoAt      time.Time
 	archive     []PriorWinner
 	publicRanks map[string]PublicRanking

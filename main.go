@@ -310,6 +310,8 @@ func (s *Studio) routes() http.Handler {
 	mux.HandleFunc("GET /api/guardian", s.guardianStatus)
 	mux.HandleFunc("GET /api/guardian/auditoria", s.guardianAudit)
 	mux.HandleFunc("POST /api/guardian/ocr", s.guardianReadImage)
+	mux.HandleFunc("GET /api/guardian/modelos", s.guardianModelList)
+	mux.HandleFunc("POST /api/guardian/assessor", s.guardianAnalyze)
 	mux.HandleFunc("GET /api/atualizacao", updateStatus)
 	mux.HandleFunc("POST /api/atualizacao/pasta", s.openDownloads)
 	mux.HandleFunc("GET /media/kiara.webm", func(w http.ResponseWriter, r *http.Request) {

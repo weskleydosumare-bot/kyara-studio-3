@@ -1,3 +1,4 @@
+import './guardian_ai.js'
 import {$,esc,html,state} from './core.js'
 
 let selectedTab, latestReport, lastAudit, refreshPending
