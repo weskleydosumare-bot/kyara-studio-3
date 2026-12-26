@@ -16,8 +16,6 @@ function go(page){
  if(z&&page=='ajustes')settings()
  if(page=='leitor')image()
 }
-window.onhashchange=()=>go(location.hash.slice(1))
-go(location.hash.slice(1))
 function settings(){
  const s=z.Settings
  options('#handle',z.Channels.map(c=>'<option>'+esc(c)+'</option>').join(''))
@@ -94,7 +92,6 @@ async function poll(){
  catch{$('#error').hidden=false;$('#error').textContent='Central desconectada. Abra a Kyara Studio para reconectar.'}
  setTimeout(poll,1200)
 }
-poll()
 const bet=value=>send('guess',{Guess:{Value:value,Kind:$('#kind').value,Slot:$('#bet-slot').value}},'Palpite salvo')
 document.addEventListener('click',e=>{
  const b=e.target.closest('button');if(!b)return
@@ -146,4 +143,8 @@ $('#frame').onpointermove=e=>{if(!point)return;const [x,y]=point,[a,b]=xy(e);cro
 $('#frame').onpointerup=()=>{point=null;$('#crop').disabled=!crop}
 $('#crop').onclick=()=>send('settings',{Settings:{...z.Settings,Crop:crop}},'Recorte atualizado')
 $('#resetcrop').onclick=()=>{crop=[0,0,0,0];box(crop);send('settings',{Settings:{...z.Settings,Crop:crop}},'Quadro completo')}
+// O endereço pode abrir direto no leitor. Inicialize os controles antes de pedir o primeiro quadro.
+window.onhashchange=()=>go(location.hash.slice(1))
+go(location.hash.slice(1))
+poll()
 setInterval(()=>{if(tab=='leitor')image()},3000)
