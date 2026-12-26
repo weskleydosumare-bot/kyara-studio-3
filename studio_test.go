@@ -320,8 +320,11 @@ func TestTransferencia(t *testing.T) {
 		}
 	}
 	z := s.state(a.start().Add(2 * time.Minute))
-	if len(z.Results) != 14 || len(z.Hits) != 0 || z.Stage != "Concluída" || len(z.Channels) != 6 || z.Channels[5] != "@palpitesdoxerifaojb" {
+	if len(z.Results) != 14 || z.Stage != "Concluída" || len(z.Channels) != 6 || z.Channels[5] != "@palpitesdoxerifaojb" {
 		t.Fatal("placar")
+	}
+	if len(z.Hits) != 1 || z.Hits[0].Bingo || z.Hits[0].Result.Name != "LOOK 14" || z.Hits[0].Result.Prize != 6 {
+		t.Fatal(z.Hits)
 	}
 	if len(s.state(a.start().Add(45*time.Minute)).Results) != 14 {
 		t.Fatal("espera")
