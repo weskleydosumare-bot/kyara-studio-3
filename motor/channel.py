@@ -4,7 +4,11 @@ from collections import Counter, defaultdict
 import os,json, re, subprocess, sys
 ZONE=timezone(timedelta(hours=-3))
 CHANNELS=["@BomPalpiteOficial","@PalpiteDoPeba","@CanalFelicidadeJB","@FelipeJB123","@JB.palpites","@palpitesdoxerifaojb"]
-SLOT=re.compile(r'\b(FEDERAL|CORUJINHA|CORUJA|COR|PPT|PTM|PTV|PTN|PT|LOOK)\b',re.I)
+SLOT=re.compile(
+    r'\b(FEDERAL|CORUJINHA|CORUJA|COR|PPT|PTM|PTV|PTN|PT|LOOK)'
+    r'(?:\b|(?=\d{1,2}\s*[:h]\s*\d{2}(?!\d)))',
+    re.I,
+)
 TIME=re.compile(r'(?<!\d)(\d{1,2})\s*[:h]\s*(\d{2})h?\s*(AM|PM)?(?!\d)',re.I)
 DATE=re.compile(r'\b(\d{1,2})/(\d{1,2})/((?:20)?\d\d)\b')
 

@@ -59,6 +59,10 @@ assert parse('CORUJA-RJ e LOOK-GO 21:30 | 22/12/2026')['Name']=='COR'
 assert parse('LOTERIA FEDERAL AO VIVO - 20:00 23/12/2026')['Name']=='FEDERAL'
 assert parse('Corujinha Rio 21:30 – 22/12/2026')['Name']=='COR'
 assert parse('LOOK-GO 14h20 23/12/2026')['Name']=='LOOK 14'
+assert parse('PTN19:30 26/12/2026')['Time']=='19:30'
+assert parse('LOOK19h20 26/12/2026')['Name']=='LOOK 19'
+assert not parse('PTNABC19:30 26/12/2026')
+assert not parse('PTN1930 26/12/2026')
 assert merge_catalogs(dict(reversed(list(cats.items()))),day)[0]['Time']=='14:20'
 assert merge_catalogs({CHANNELS[4]:cats[CHANNELS[4]]},day)[0]['Time']=='14:15'
 assert merge_catalogs({c:cats[c] for c in (CHANNELS[4],CHANNELS[0])},day)[0]['Time']=='14:15'
@@ -75,6 +79,14 @@ reader.scan=lambda *a:[('FEDERAL 21:30 23/12/2026',.99),('0194',.99),('24',.99)]
 rows,reason=reader.read(None,fed,None,CHANNELS[4])
 assert not rows and reason=='FEDERAL · quadro 21:30 · agenda 20:00'
 print('Federal com data sem hora, dia trocado, outra loteria e hora divergente OK')
+
+ptn=dict(Name='PTN',Time='19:30',Day='2026-12-26')
+values=[('PTN19:30',.99),('3519',.99),('05',.99)]+[('',0)]*12
+assert Board.decode(values,ptn,0,ptn)[0]=={1:('3519',.99)}
+wrong_time=dict(ptn,Time='19:20')
+assert Board.decode(values,wrong_time,0,wrong_time)==({},'PTN · quadro 19:30 · agenda 19:20')
+assert not Board.decode(values,ptn,0,ptn,require_date=True)[0]
+print('Cabeçalho do PTN lido sem espaço, com conferência de data e hora')
 
 from board import OcrAudit
 ppt=dict(Day=day,Time="09:20",Name="PPT")
