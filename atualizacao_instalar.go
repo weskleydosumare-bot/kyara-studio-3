@@ -223,7 +223,7 @@ func (s *Studio) installUpdate(w http.ResponseWriter, r *http.Request) {
 	s.updating = true
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusAccepted)
-	json.NewEncoder(w).Encode(map[string]string{"Version": info.Latest, "SHA512": digest})
+	json.NewEncoder(w).Encode(map[string]string{"Version": info.Latest, "SHA512": digest, "BootID": s.bootID})
 	if flush, ok := w.(http.Flusher); ok {
 		flush.Flush()
 	}

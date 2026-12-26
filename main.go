@@ -441,7 +441,9 @@ func main() {
 		defer file.Close()
 		log.SetOutput(file)
 	}
-	s := &Studio{address: fmt.Sprintf("127.0.0.1:%d", *port), dir: *dir, mode: "auto", manual: *manual, token: rand.Text(), captureID: rand.Text(), retry: make(chan struct{}, 1), quit: make(chan struct{}, 1), status: map[string]string{"engine": "Iniciando", "obs": "Aguardando", "youtube": "Aguardando o leitor", "voice": "Aguardando", "ocr": "Aguardando"}}
+	s := &Studio{address: fmt.Sprintf("127.0.0.1:%d", *port), dir: *dir, mode: "auto", manual: *manual,
+		token: rand.Text(), bootID: rand.Text(), captureID: rand.Text(), retry: make(chan struct{}, 1), quit: make(chan struct{}, 1),
+		status: map[string]string{"engine": "Iniciando", "obs": "Aguardando", "youtube": "Aguardando o leitor", "voice": "Aguardando", "ocr": "Aguardando"}}
 	url := "http://" + s.address + "/"
 	ln, e := net.Listen("tcp4", s.address)
 	if e != nil {

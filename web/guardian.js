@@ -4,6 +4,7 @@ import {$,esc,html,state} from './core.js'
 let selectedTab, latestReport, lastAudit, refreshPending
 let receipt, fileChecked, verification = 0
 let updatePending=false, updateChecked=false, officialVersion=''
+let restartingBoot=''
 const timestamp = value => new Date(value).toLocaleString('pt-BR',{timeZone:'America/Fortaleza'})
 const placeholder = (text) => '<p class="empty">'+esc(text)+'</p>'
 
@@ -20,6 +21,11 @@ export function enterMaintenance(tab){
 }
 
 export function renderMaintenance(data){
+ if(restartingBoot && data.BootID && data.BootID!==restartingBoot){
+  restartingBoot=''
+  window.location.reload()
+  return
+ }
  $('#atualizacao-instalada').textContent=data.Version
  const channels=$('#guardian-canal'), previous=channels.value
  html(channels,data.Channels.map(channel=>'<option>'+esc(channel)+'</option>').join(''))
@@ -175,7 +181,8 @@ async function installUpdate(button,output,options){
  button.disabled=true
  output.textContent='Preparando a atualização e conferindo o SHA-512…'
  try{
-  await localRequest('/api/atualizacao/instalar',{method:'POST',signal:AbortSignal.timeout(100000),...options})
+  const update=await localRequest('/api/atualizacao/instalar',{method:'POST',signal:AbortSignal.timeout(100000),...options})
+  restartingBoot=update.BootID
   output.textContent='SHA-512 conferido. A Kyara está reiniciando com o mesmo perfil.'
  }catch(e){
   output.textContent=e.message

@@ -80,6 +80,7 @@ def applied(exe, *, broken):
             assert (status != 0) == broken, (status, (profile / "atualizacao.log").read_text(encoding="utf-8"))
             reopened = wait_until(lambda: request(base, "/api/state"), "A central não reabriu.")
             assert reopened["Version"] == state["Version"]
+            assert reopened["BootID"] != state["BootID"]
             assert reopened["Settings"]["Channel"] == "@JB.palpites"
             assert reopened["Settings"]["Port"] == 4457
             assert reopened["Status"]["engine"] == "Modo manual"

@@ -144,7 +144,7 @@ async function test(){
     assert.deepEqual(request.postDataBuffer(),sample)
     localInstall=true
    }
-   return route.fulfill({status:202,json:{Version:'3.1.0',SHA512:sha512}})
+   return route.fulfill({status:202,json:{Version:'3.1.0',SHA512:sha512,BootID:initial.BootID}})
   })
   await page.locator('nav [data-go="atualizacao"]').click()
   await page.locator('#atualizacao-status').getByText(/3.1.0/).waitFor()
@@ -174,6 +174,13 @@ async function test(){
   await page.locator('#atualizacao-encerrar').click()
   await page.locator('#atualizacao-comprovacao').getByText(/reiniciando com o mesmo perfil/).waitFor()
   assert.equal(localInstall,true)
+  await page.route('**/api/state',async route=>{
+   const response=await route.fetch()
+   return route.fulfill({response,json:{...(await response.json()),BootID:'central-reaberta'}})
+  })
+  await page.waitForEvent('load')
+  await page.unroute('**/api/state')
+  assert.match(page.url(),/#atualizacao$/)
   console.log('Guardian, auditoria, exportação, ensaio e conferência da atualização OK')
   await page.locator('nav [data-go="ajustes"]').click()
   await page.waitForSelector('#channels a')
