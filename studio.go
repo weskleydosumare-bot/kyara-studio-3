@@ -19,7 +19,7 @@ import (
 const version = "3.0.0"
 const handle = "@BomPalpiteOficial"
 
-var channels = []string{handle, "@PalpiteDoPeba", "@CanalFelicidadeJB", "@FelipeJB123", "@JB.palpites"}
+var channels = []string{handle, "@PalpiteDoPeba", "@CanalFelicidadeJB", "@FelipeJB123", "@JB.palpites", "@palpitesdoxerifaojb"}
 var zone = func() *time.Location {
 	z, e := time.LoadLocation("America/Fortaleza")
 	if e != nil {
@@ -66,8 +66,9 @@ type Data struct {
 	Guesses  []Guess
 }
 type Studio struct {
-	autoAt  time.Time
-	archive []PriorWinner
+	autoAt      time.Time
+	archive     []PriorWinner
+	publicRanks map[string]PublicRanking
 	sync.Mutex
 	Data
 	dir, password, token, mode, address string

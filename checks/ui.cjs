@@ -33,6 +33,12 @@ async function test(){
   page.on('pageerror',e=>errors.push(e.message))
   page.setDefaultTimeout(6000)
   await page.goto(base)
+  await page.locator('nav [data-go="ajustes"]').click()
+  await page.waitForSelector('#channels a')
+  assert.equal(await page.locator('#channels a').count(),6)
+  assert.equal(await page.locator('#handle option').count(),6)
+  assert.equal(await page.locator('#handle option').last().textContent(),'@palpitesdoxerifaojb')
+  await page.locator('nav [data-go="mesa"]').click()
   await page.locator('[data-scene="resultados"]').click()
   await page.waitForSelector('[data-scene="resultados"].active')
   assert.equal(await page.locator('dialog[open],#focus,#sel').count(),0)
@@ -43,6 +49,8 @@ async function test(){
   await page.waitForSelector('.rank')
   assert.equal(await page.locator('.rank').count(),5)
   assert.equal(await page.locator('.daily').count(),4)
+  assert.match(await page.innerText('#period'),/Base local/)
+  assert.doesNotMatch(await page.innerText('body'),/@palpitesdoxerifaojb/i)
   assert.equal(await page.locator('.next img').count(),0)
   if(clip){
    await page.waitForFunction(()=>document.querySelector('video').currentTime>.2)
@@ -73,11 +81,18 @@ async function test(){
   const one={Day:initial.Day,Name:'PTM',Time:'11:20',Prize:1,Group:11,Number:'5042',At:initial.Now}
   const two={...one,Prize:2,Group:14,Number:'7953'}
   const mock={...initial,Scene:'espera',Results:[two,one],Hits:[{Result:two,Guess:guess,Bingo:true}],Guesses:[guess]}
+  const delayed={Public:[12,16,22,24,17].map((Group,i)=>({Group,Days:[8,5,5,5,1][i]}))}
+  mock.Delays={Rio:delayed,LOOK:delayed}
   await page.route('**/api/state',route=>route.fulfill({json:mock}))
   await page.goto(base+'/tv')
   await page.waitForSelector('.daily')
   assert.equal(await page.locator('.daily').count(),1)
   assert.match(await page.innerText('#firsts'),/Cavalo/)
+  assert.match(await page.innerText('#period'),/Bicho Certo/)
+  assert.equal(await page.locator('.rank').count(),5)
+  assert.match(await page.locator('.rank').first().innerText(),/Elefante.*8\s*dias/is)
+  assert.match(await page.locator('.rank').last().innerText(),/Macaco.*1\s*dia$/is)
+  await save('bicho-certo')
   assert.doesNotMatch(await page.innerText('#waiting'),/Gato|Meus palpites|5042|7953/i)
   assert.doesNotMatch(await page.innerText('footer'),/BINGO|ACERTO/i)
   assert.equal(await page.locator('#win').isVisible(),false)

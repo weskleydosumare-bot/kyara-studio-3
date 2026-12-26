@@ -62,7 +62,7 @@ assert parse('LOOK-GO 14h20 23/12/2026')['Name']=='LOOK 14'
 assert merge_catalogs(dict(reversed(list(cats.items()))),day)[0]['Time']=='14:20'
 assert merge_catalogs({CHANNELS[4]:cats[CHANNELS[4]]},day)[0]['Time']=='14:15'
 assert merge_catalogs({c:cats[c] for c in (CHANNELS[4],CHANNELS[0])},day)[0]['Time']=='14:15'
-print('5 canais, data curta, Federal, LOOK, maioria, desempate e fonte única OK')
+print('6 canais, data curta, Federal, LOOK, maioria, desempate e fonte única OK')
 
 from board import Board
 reader=Board.__new__(Board)
@@ -116,3 +116,86 @@ records[0]['Number']='0001'
 assert '1 divergente' in audit.summary(records)
 assert 'portal' not in audit.summary([records[1]])
 print('Alternância no mesmo quadro, título datado, vinheta, recorte e auditoria independente OK')
+
+from channel import live_slot
+from concurrent.futures import Future
+assert len(CHANNELS)==len(set(CHANNELS))==6
+assert CHANNELS[-1]=='@palpitesdoxerifaojb'
+assert live_slot('Federal ao vivo 23/12/26','id',[fed],day)['Time']=='20:00'
+for wrong in ('FEDERAL 24/12/26','FEDERAL 23/12/26 e LOOK','FEDERAL','FEDERAL 23/12/26 21h'):
+    assert not live_slot(wrong,'id',[fed],day)
+numbers='3701 9844 7417 0704 9054 0720 822'.split()
+lines=[x for n in numbers for x in [(n,.99),(str(animal(n)),.99)]]
+reader=Board.__new__(Board)
+for ch in range(5):
+    title='LOTERIA FEDERAL 23/12/2026' if ch not in (0,2) else 'FEDERAL 20:00'
+    def federal_scan(frame,layout,area):
+        if ch==4:assert layout[0]==(32,37,212,54)
+        if ch==2:assert layout[0]==(126,6,368,32)
+        return [(title,.98)]+lines
+    reader.scan=federal_scan
+    rows,_=reader.read(None,fed,None,CHANNELS[ch],fed)
+    assert [n for i,n,o in Verify().video(rows,1)]==numbers
+    for title in ('FEDERAL 22/12/2026','FEDERAL 21:30 23/12/2026','LOOK 20:00'):
+        assert not reader.read(None,fed,None,CHANNELS[ch],fed)[0]
+title='PPT 09:20 23/12/26'
+sixth=[(title,.99),('',.1),('',.1)]+lines*3
+reader.scan_sixth=lambda frame,crop:sixth
+assert len(reader.read(None,ppt,None,CHANNELS[5])[0])==7
+sixth[17:19]=[('9999',.99),('25',.99)]
+assert 1 not in reader.read(None,ppt,None,CHANNELS[5])[0]
+sixth[1]=('LOOK 09:20 23/12/26',.99)
+assert not reader.read(None,ppt,None,CHANNELS[5])[0]
+sixth=[('FEDERAL 23/12/2026',.99),('',.1),('',.1)]+lines*3
+assert len(reader.read(None,fed,None,CHANNELS[5])[0])==7
+sat=dict(fed,Day='2026-12-26',Time='21:30')
+lk=dict(sat,Name='LOOK 21',Time='21:20')
+main.state={'day':sat['Day'],'slots':[sat,lk],'results':[]}
+start=main.slot_time(sat)
+assert not main.federal_due(start-601)
+assert main.federal_due(start-600) and main.federal_due(start+1799)
+assert not main.federal_due(start+1800)
+assert main.targets(sat,CHANNELS[4])==[sat,lk]
+jobs={}
+for ch,item in [(0,lk),(4,sat)]:
+    jobs[ch]=Future()
+    jobs[ch].set_result(('video',item,False))
+assert main.select_live(jobs,True)[0][1]==sat
+assert main.select_live(jobs,False)[0][1]==lk
+assert main.select_live({0:jobs[0]},True)[0][1]==lk
+main.state['results']=[dict(sat,Prize=i) for i in range(1,8)]
+assert not main.federal_due(start)
+print('Federal 7/7, horário simultâneo com a LOOK, reserva e sexto canal OK')
+
+# Uma live da LOOK já está em exibição quando começa a janela da Federal.
+from stream_capture import Midia
+from unittest.mock import patch
+import time
+
+def handoff():
+    observed=[]
+    active=threading.Event()
+    class EndTest(BaseException):pass
+    def resolve(url):
+        if CHANNELS[0] in url:return Midia('look',(),title='LOOK 21:20 26/12/26')
+        if active.is_set() and CHANNELS[4] in url:
+            return Midia('federal',(),title='Federal ao vivo 26/12/2026')
+    def play(media,preferred,item,reader,find):
+        observed.append((media.id,reader))
+        if media.id=='federal':raise EndTest
+        active.set()
+        deadline=time.monotonic()+3
+        while time.monotonic()<deadline:
+            next_live=find()
+            if next_live:return next_live
+            time.sleep(.01)
+        raise EndTest
+    main.state.update(results=[],prefs={'Running':True,'Channel':CHANNELS[0]})
+    with patch.object(main,'resolver',resolve),patch.object(main,'monitor',play), \
+         patch.object(main,'report',lambda *a,**kw:None), \
+         patch.object(main.time,'time',lambda:start-(60 if active.is_set() else 650)):
+        try:main.live()
+        except EndTest:pass
+    assert observed==[('look',CHANNELS[0]),('federal',CHANNELS[4])]
+handoff()
+print('Troca automática da LOOK em andamento para a Federal OK')

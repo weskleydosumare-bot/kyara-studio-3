@@ -124,3 +124,72 @@ def monitor(state, report):
                 LOG.warning("Histórico indisponível %s", type(exc).__name__)
                 due = time.monotonic() + 300
         time.sleep(4)
+
+
+# A lista de atrasados nunca alimenta a apuração nem confirma um prêmio.
+PUBLIC = {"Rio": ("rj", "PT Rio de Janeiro"), "LOOK": ("lk", "Look Goiás")}
+RANK_URL = "https://bichocerto.com/estatisticas/atrasados/grupo/"
+
+
+def read_ranking(body, region):
+    root = html.fromstring(body.decode("utf-8"))
+    cards = root.xpath("//*[@id='div_display']")
+    if len(cards) != 1:
+        raise ValueError("Painel de atrasados ausente")
+    card = cards[0]
+    labels = card.xpath("./div[contains(@class,'card-body')]/div")
+    if (len(labels) < 3 or look.text(labels[0]) != PUBLIC[region][1]
+            or look.text(labels[1]) != "1º Prêmio no Geral"
+            or "OS GRUPOS MAIS ATRASADOS" not in look.text(card)):
+        raise ValueError("Praça ou modalidade diferente")
+    top = []
+    seen = set()
+    for position, row in enumerate(labels[2].xpath(".//tr")[:5], 1):
+        match = re.match(r"^(\d+)º\s+[^0-9]*?(\d{1,2})\s+-\s+.+? atrasado há (\d+) dias?\b", look.text(row))
+        if not match:
+            raise ValueError("Linha de atrasados incompleta")
+        rank, group, days = map(int, match.groups())
+        if (rank != position or not 1 <= group <= 25 or group in seen
+                or days > 36500 or top and days > top[-1]["Days"]):
+            raise ValueError("Ordem ou grupo inválido")
+        top.append({"Group": group, "Days": days})
+        seen.add(group)
+    if len(top) != 5:
+        raise ValueError("Faltam posições no ranking")
+    return top
+
+
+def fetch_ranking(region):
+    from urllib.parse import urlencode
+    from urllib.request import Request, urlopen
+    code = PUBLIC[region][0]
+    body = urlencode(dict(l=code, e="all", et="Geral", p=1)).encode()
+    request = Request(RANK_URL + "load/", body, {
+        "X-Requested-With": "XMLHttpRequest", "Referer": RANK_URL + "?l=" + code,
+        "User-Agent": "Mozilla/5.0 (Kyara Studio 3; results)", "Cache-Control": "no-cache",
+    })
+    with urlopen(request, timeout=8) as response:
+        if response.headers.get_content_type() != "text/html":
+            raise ValueError("Resposta não reconhecida")
+        raw = response.read(200001)
+        if len(raw) > 200000:
+            raise ValueError("Resposta excedeu o limite")
+        return read_ranking(raw, region)
+
+
+def monitor_ranking(state, report, region):
+    due, previous = 0, None
+    while True:
+        current = state()
+        day = current["day"]
+        if current["prefs"]["Running"] and (day != previous or time.monotonic() >= due):
+            previous = day
+            try:
+                top = fetch_ranking(region)
+                if state()["prefs"]["Running"] and state()["day"] == day:
+                    report("rank" + region, "Bicho Certo", Rank={"Day": day, "Region": region, "Top": top})
+                due = time.monotonic() + 180
+            except Exception as exc:
+                LOG.warning("Atrasados %s %s", region, type(exc).__name__)
+                due = time.monotonic() + 60
+        time.sleep(3)

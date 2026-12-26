@@ -25,6 +25,7 @@ import (
 var resources embed.FS
 
 type Action struct {
+	Rank                                                  *PublicRanking
 	History                                               []PriorWinner
 	Note                                                  string
 	Op, Scene, Focus, Password, Key, Value, Last, Channel string
@@ -67,6 +68,12 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 		if a.Channel != "" && a.Channel != s.Settings.Channel {
 			http.Error(w, "Canal alterado.", 409)
 			return
+		}
+		if a.Rank != nil {
+			if a.Key != "rank"+a.Rank.Region || !s.acceptRanking(*a.Rank, now) {
+				http.Error(w, "Lista de atrasados inválida.", 400)
+				return
+			}
 		}
 		if a.History != nil && a.Key == "history" && len(a.History) <= 550 {
 			s.archive = a.History

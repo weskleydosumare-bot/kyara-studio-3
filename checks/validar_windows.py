@@ -23,7 +23,7 @@ def amostra():
           "pendentes", len(s["Pending"]), flush=True)
     if len(chaves) != len(s["Results"]):
         raise ValueError("Há registros duplicados")
-    if len(s.get("Channels", [])) != 5:
+    if len(s.get("Channels", [])) != 6:
         raise ValueError("Confira se a central atualizada está aberta")
     return st["engine"] == "Pronto" and st["obs"].startswith("Conectado") and st["obs"].find("GDI+") >= 0
 

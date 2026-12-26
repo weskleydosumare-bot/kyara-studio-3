@@ -4,7 +4,7 @@ from pathlib import Path
 from urllib.request import Request,build_opener,ProxyHandler
 from urllib.error import HTTPError
 import config
-from channel import catalog,merge_catalogs,parse,archived_frame,CHANNELS
+from channel import catalog,merge_catalogs,parse,live_slot,archived_frame,CHANNELS
 from stream_capture import resolver,capturar
 from obs_updater import StudioOBS
 from voice_runtime import preparar_voz
@@ -76,13 +76,13 @@ def refresh():
                 report('channel'+str(CHANNELS.index(c)),status,Channel=channel)
         if not watching(channel):continue
         result=merge_catalogs({c:catalogs[c] for c in ordered(channel) if c in catalogs},key[1])
-        response=report('agenda',f'{len(catalogs)}/5 canais consultados',Schedule=result,Channel=channel)
+        response=report('agenda',f'{len(catalogs)}/{len(CHANNELS)} canais consultados',Schedule=result,Channel=channel)
         if response:
             for slot in response['slots']:
                 if (slot['Day']==key[1] and slot['Video'] and not complete(slot)
                     and slot_time(slot)<time.time()-1200 and not historical.full()):
                     historical.put((channel,slot))
-        due=time.time()+(300 if len(catalogs)==5 else 60)
+        due=time.time()+(300 if len(catalogs)==len(CHANNELS) else 60)
 
 def store(channel,slot,prize,number,origin,msg):
     if not watching(channel):return
@@ -225,7 +225,27 @@ def slot_time(slot):
     from datetime import datetime
     return datetime.fromisoformat(slot['Day']+'T'+slot['Time']+':00-03:00').timestamp()
 
-def monitor(media,channel,slot,reader):
+def federal_due(now):
+    snapshot=state
+    return any(s['Day']==snapshot['day'] and s['Name']=='FEDERAL'
+               and -600<=now-slot_time(s)<1800 and not complete(s)
+               for s in snapshot['slots'])
+
+def select_live(jobs,prefer_federal):
+    # Mantém outra live útil como reserva. Nunca exige concordância entre canais.
+    fallback=None
+    errors=0
+    for reader,job in jobs.items():
+        media,slot,error=job.result()
+        errors+=int(error)
+        if not media:continue
+        if prefer_federal and slot['Name']!='FEDERAL':
+            if not fallback:fallback=(media,slot,reader)
+            continue
+        return (media,slot,reader),errors
+    return fallback,errors
+
+def monitor(media,channel,slot,reader,find_federal=None):
     import cv2
     import detector
     global placar
@@ -246,6 +266,9 @@ def monitor(media,channel,slot,reader):
         else:report('voice','Desativada')
         for t in tasks:t.start()
         while watching(channel) and not stop.is_set() and state['prefs']['Voice']==enabled:
+            if find_federal:
+                replacement=find_federal()
+                if replacement:return replacement
             try:frame,pts,at=video.get(timeout=.4)
             except queue.Empty:continue
             if time.monotonic()-at>8:continue
@@ -309,7 +332,7 @@ def live():
             media=resolver(url)
             if not media:return None,None,False
             if config.MODO_PLACAR:return media,None,False
-            slot=parse(media.title,media.id)
+            slot=live_slot(media.title,media.id,state['slots'],state['day'])
             if slot and slot['Day']==state['day'] and -3600<=time.time()-slot_time(slot)<5100:
                 if not any(a['Day']==slot['Day'] and not a['Name'].startswith('LOOK ') and
                     slot_time(slot)+1200<slot_time(a)<=time.time()+600 for a in state['slots']):
@@ -326,19 +349,36 @@ def live():
             candidates=[channel] if config.MODO_PLACAR else ordered(channel)
             errors=0
             try:
+                priority=not config.MODO_PLACAR and federal_due(time.time())
+                if priority:candidates=ordered(CHANNELS[4])
                 jobs={c:pool.submit(probe,c) for c in candidates}
-                for reader,job in jobs.items():
-                    media,slot,error=job.result()
-                    errors+=int(error)
-                    if not watching(channel):break
-                    if not media:continue
-                    for pending in jobs.values():pending.cancel()
-                    label='Placar' if config.MODO_PLACAR else slot['Name']
-                    report('youtube','Ao vivo · '+label+' · '+reader,Channel=channel)
-                    monitor(media,channel,slot,reader)
-                    break
-                else:
+                current,errors=select_live(jobs,priority)
+                for pending in jobs.values():pending.cancel()
+                if not current:
                     report('youtube','Falha na consulta' if errors==len(candidates) else 'Aguardando live da rodada')
+                # Enquanto a LOOK está no ar, procurar a Federal sem parar o áudio nem o OCR.
+                again=time.monotonic()+config.INTERVALO_LIVE if priority else 0
+                searches={}
+                def find_federal():
+                    nonlocal again
+                    if not federal_due(time.time()):return
+                    if not searches and time.monotonic()>=again:
+                        again=time.monotonic()+config.INTERVALO_LIVE
+                        searches.update({c:pool.submit(probe,c) for c in ordered(CHANNELS[4])})
+                    for c,job in list(searches.items()):
+                        if not job.done():continue
+                        del searches[c]
+                        source,item,_=job.result()
+                        if source and item['Name']=='FEDERAL':return source,item,c
+                try:
+                    while current and watching(channel):
+                        media,slot,reader=current
+                        label='Placar' if config.MODO_PLACAR else slot['Name']
+                        report('youtube','Ao vivo · '+label+' · '+reader,Channel=channel)
+                        current=monitor(media,channel,slot,reader,
+                            find_federal if slot and label!='FEDERAL' else None)
+                finally:
+                    for pending in searches.values():pending.cancel()
             except Exception as ex:
                 log.warning('Live %s',type(ex).__name__)
                 report('youtube','Falha na captura · nova tentativa')
@@ -373,6 +413,8 @@ def run():
     if not config.MODO_PLACAR:
         import look,rio,history
         threading.Thread(target=history.monitor,args=(lambda:state,report),daemon=True).start()
+        for region in history.PUBLIC:
+            threading.Thread(target=history.monitor_ranking,args=(lambda:state,report,region),daemon=True).start()
         threading.Thread(target=refresh,daemon=True).start()
         for k,module in [('look',look),('rio',rio)]:
             threading.Thread(target=portal_monitor,args=(k,module),daemon=True).start()
