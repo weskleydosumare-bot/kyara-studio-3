@@ -42,8 +42,18 @@ async function test(){
   // A prévia deve aparecer quando o motor começa a escrever quadros.
   const frameFile=path.join(home,'motor','frame.jpg')
   fs.mkdirSync(path.dirname(frameFile),{recursive:true})
-  fs.copyFileSync(path.resolve(__dirname,'../web/bichos/01.png'),frameFile)
-  await page.waitForSelector('#video:not([hidden])')
+  const jpeg=Buffer.from(
+   '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUGBgYFBgYGBwkIBgcJBwYGCA'+
+   'sICQoKCgoKBggLDAsKDAkKCgr/wAALCAAJABABAREA/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAA'+
+   'AgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3OD'+
+   'k6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLD'+
+   'xMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/9oACAEBAAA/APD6KKK//9k='
+  ,'base64')
+  fs.writeFileSync(frameFile,jpeg)
+  const response=await fetch(base+'/frame.jpg')
+  assert.equal(response.status,200)
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()),jpeg)
+  await page.waitForSelector('#video:not([hidden])',{timeout:10000})
   assert.equal(await page.locator('#noframe').isVisible(),false)
   await page.reload()
   await page.waitForSelector('#video:not([hidden])')
