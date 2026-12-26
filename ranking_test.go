@@ -9,14 +9,14 @@ import (
 	"time"
 )
 
-func TestApenasPrimeiro(t *testing.T) {
+func TestAcertosEBingoPorPosicao(t *testing.T) {
 	slot := Slot{Name: "LOOK 11", Time: "11:20", Day: "2026-12-23"}
 	at := slot.start().UnixMilli()
 	for kind, value := range map[string]string{"Grupo": "25", "Dezena": "00", "Centena": "100", "Milhar": "0100"} {
 		g := Guess{Kind: kind, Value: value, ID: at - 1, Day: slot.Day}
 		for i := 1; i <= 7; i++ {
 			r := Result{Slot: slot, Number: "0100", Group: 25, Prize: i, At: at}
-			if ok, b := match(g, r); ok != (i == 1) || b != ok {
+			if ok, b := match(g, r); ok != (i == 1 || kind != "Grupo") || b != (i == 1) {
 				t.Fatal(kind, i)
 			}
 		}

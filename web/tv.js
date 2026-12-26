@@ -112,8 +112,10 @@ function render(z){
  }else waiting(z)
  z.Hits=z.Hits.filter(h=>h.Bingo&&h.Result.Prize===1)
  $('#phase').textContent=on?'Resultados':'Em espera'
- const visible=z.Guesses.filter(g=>!g.Slot||[z.Focus,z.Pair].some(s=>s&&s.Name===g.Slot))
- $('#foot').textContent=on&&visible.length?'Palpites  •  '+cycle(visible,4).map(guess).join('   /   '):'Horário de Brasília'
+ const visible=on?z.Guesses.filter(g=>!g.Slot||[z.Focus,z.Pair].some(s=>s&&s.Name===g.Slot)):
+  z.Guesses.filter(g=>g.Kind==='Grupo')
+ const picks=[...new Set(visible.map(guess))]
+ $('#foot').textContent=picks.length?'Palpites  •  '+cycle(picks,4).join('   /   '):'Horário de Brasília'
  let h=cycle(z.Hits.filter(h=>!on || [z.Focus,z.Pair].some(a=>a&&key(a)==key(h.Result))),1,5000)[0]
  $('#hit').textContent=h?'BINGO • '+guess(h.Guess)+' · '+h.Result.Prize+'º':'KYARA  /  STUDIO'
  if(!requested&&(path=='/tv'||(on?z.Scene=='resultados':z.Scene=='espera')))bingo(z)

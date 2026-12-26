@@ -40,7 +40,7 @@ Com **Abrir OBS automaticamente** ativo, um OBS oficial extraído em `OBS PORTAT
 - O leitor tenta localizar uma live em ciclos de 15 segundos, sujeitos à latência do YouTube. O vídeo passa por FFmpeg, OpenCV e PaddleOCR. O faster-whisper processa blocos de três segundos.
 - O leitor confere o cabeçalho e o grupo. Uma leitura visual de alta confiança basta. Com confiança visual de pelo menos 90%, três quadros consistentes confirmam a posição mesmo sem áudio. Leituras abaixo desse patamar precisam da confirmação por voz. Uma live sem título identificado só fornece resultados quando o quadro permite conferir a data, a rodada e o horário aplicável.
 - Para Rio e LOOK, a primeira página válida pode preencher cada posição. Uma divergência com um prêmio salvo vai para revisão. As páginas são de terceiros, com disponibilidade e precisão variáveis. A Federal depende de uma imagem compatível. De dez minutos antes até trinta minutos depois da hora agendada, o leitor procura a Federal pendente mesmo quando outra live já está em andamento. Dá preferência ao canal que mostrou a Federal em 23/12. O horário do painel só completa o título sem hora de uma Federal identificada com a data correta.
-- Os palpites são locais. Grupo, dezena, centena e milhar dão BINGO exclusivamente no primeiro prêmio. Somente palpites registrados antes da rodada participam.
+- Os palpites são locais. Grupo, dezena, centena e milhar dão BINGO exclusivamente no primeiro prêmio. Os acertos numéricos nas demais posições aparecem em **Palpites**. Somente palpites registrados antes da rodada participam.
 
 ## Configuração e privacidade
 
@@ -48,11 +48,15 @@ O perfil padrão fica em `%LOCALAPPDATA%\KyaraStudio3`. Uma instalação prepara
 
 Para leitura de outro placar, edite o arquivo `motor\config.py` do perfil ativo. Defina `MODO_PLACAR = True`, ajuste `URL_LIVE`, `PADRAO` e `RECORTE = (X, Y, largura, altura)` e reinicie o leitor. Com `RECORTE = None`, execute `venv\Scripts\python.exe selecionar_area.py` na pasta do motor. O padrão inicial aceita, por exemplo, “Placar 2 x 1”. Para a leitura normal do Rio e da LOOK, mantenha o modo de placar genérico desativado e o quadro inteiro.
 
+Para escolher um recorte do canal preferencial com a central aberta, use **Leitor da live** ou execute `venv\Scripts\python.exe selecionar_area.py --aplicar` na pasta do motor. O seletor abre a imagem atual do leitor. Se o canal mudar durante a seleção, abra o seletor novamente para usar o novo quadro.
+
 ## Espera e apuração
 
 A central seleciona a rodada automaticamente dez minutos antes e volta à espera trinta minutos após o início. Rodadas do Rio e da LOOK com até dez minutos de diferença aparecem juntas quando ambas entram na janela. Os atalhos Espera e Resultados são temporários. A próxima preparação ativa o automático novamente. Fora da janela, Resultados mostra a última rodada publicada hoje ou, na ausência de resultados, a próxima. A consulta de uma rodada na agenda abre uma prévia separada.
 
 Na espera, a tela alterna a cada dez segundos entre os cinco grupos mais atrasados do Rio e da LOOK. A referência é o [Bicho Certo](https://bichocerto.com/atrasados/), modalidade 1º prêmio no geral, em dias corridos. Cada praça é consultada a cada três minutos. Uma falha gera nova tentativa em um minuto. Uma lista completa vale por até dez minutos e expira à meia-noite. Quando a referência está indisponível, a tela identifica a base local e conta rodadas desde a última aparição do grupo em primeiro lugar na mesma praça. O arquivo local cobre os 30 dias anteriores e a central inclui o dia atual. Os dados vêm de páginas públicas e podem ter lacunas. O sinal ≥ indica o limite inferior quando o grupo não apareceu na amostra de pelo menos 25 rodadas. A Federal fica fora dessa conta. A faixa inferior passa pelos primeiros colocados de hoje a cada oito segundos. A apuração mantém os sete prêmios completos.
+
+Se houver palpites de grupo registrados no dia, o rodapé da espera mostra os bichos cadastrados. Os vencedores de primeiro prêmio continuam na faixa de resultados de hoje.
 
 O vídeo opcional fica em `media/kiara.webm` dentro do perfil ativo, fora do Git e do executável. A reprodução é local, sem áudio e em repetição. Para preparar uma mídia própria com FFmpeg, abra o PowerShell no perfil e execute os comandos abaixo.
 

@@ -5,9 +5,55 @@ from contextlib import closing
 import json
 from pathlib import Path
 from threading import Event
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import Request, build_opener, ProxyHandler
 
 import config
 from stream_capture import Entrada, ErroCaptura, Midia, capturar, resolver
+
+CENTRAL = "http://127.0.0.1:18863"
+http = build_opener(ProxyHandler({}))
+
+
+def captura_central():
+    with http.open(CENTRAL + "/api/state", timeout=3) as resposta:
+        estado = json.load(resposta)
+    prefs = estado["Settings"]
+    captura = estado.get("CaptureID")
+    if not captura or not prefs["Running"] or estado["Status"].get("reader") != prefs["Channel"]:
+        raise ValueError("Aguarde a imagem do canal preferencial no Leitor da live.")
+    return captura
+
+
+def quadro_central(captura):
+    import cv2
+    import numpy as np
+
+    try:
+        with http.open(CENTRAL + "/frame.jpg?" + urlencode({"captura": captura}), timeout=3) as resposta:
+            imagem = cv2.imdecode(np.frombuffer(resposta.read(), dtype=np.uint8), cv2.IMREAD_COLOR)
+    except HTTPError as erro:
+        if erro.code == 404:
+            raise ValueError("A imagem do canal mudou ou ainda não chegou. Abra o seletor novamente.") from erro
+        raise
+    if imagem is None:
+        raise ValueError("Ainda não há um quadro válido do canal preferencial.")
+    return imagem
+
+
+def aplicar_recorte(captura, area):
+    dados = {"Op": "crop", "CaptureID": captura, "Settings": {"Crop": area}}
+    req = Request(CENTRAL + "/api/action", json.dumps(dados).encode(),
+                  {"Content-Type": "application/json", "Origin": CENTRAL})
+    try:
+        with http.open(req, timeout=3):
+            pass
+    except HTTPError as erro:
+        if erro.code == 409:
+            mensagem = erro.read().decode("utf-8", errors="replace").strip()
+            raise ValueError(mensagem or "O recorte não foi salvo. Abra o seletor novamente.") from erro
+        raise
 
 
 def obter_quadro(args):
@@ -40,7 +86,7 @@ def main():
     import cv2
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--aplicar", action="store_true", help="aplica a seleção na Kyara aberta")
+    parser.add_argument("--aplicar", action="store_true", help="usa a imagem do leitor e aplica a seleção na Kyara aberta")
     origem = parser.add_mutually_exclusive_group()
     origem.add_argument("--url", help="URL de live ou replay do YouTube")
     origem.add_argument("--imagem", type=Path, help="captura do vídeo inteiro, sem interface do navegador")
@@ -48,7 +94,9 @@ def main():
     args = parser.parse_args()
 
     try:
-        imagem = obter_quadro(args)
+        captura = captura_central() if args.aplicar else None
+        origem_explicita = args.url or args.imagem or args.arquivo
+        imagem = quadro_central(captura) if captura and not origem_explicita else obter_quadro(args)
         altura, largura = imagem.shape[:2]
         escala = min(1, 1100 / largura, 620 / altura)
         if escala < 1:
@@ -63,21 +111,14 @@ def main():
             print("Seleção cancelada.")
             return 0
         h, w = imagem.shape[:2]
+        area = [x / w, y / h, dx / w, dy / h]
         if args.aplicar:
-            from urllib.request import Request, build_opener, ProxyHandler
-            base = "http://127.0.0.1:18863"
-            http = build_opener(ProxyHandler({}))
-            with http.open(base + "/api/state", timeout=3) as r:
-                cfg = json.load(r)["Settings"]
-            cfg["Crop"] = [x / w, y / h, dx / w, dy / h]
-            req = Request(base + "/api/action", json.dumps({"Op":"settings","Settings":cfg}).encode(),
-                          {"Content-Type":"application/json", "Origin":base})
-            with http.open(req, timeout=3) as r:
-                print("Recorte aplicado na central.")
+            aplicar_recorte(captura, area)
+            print("Recorte aplicado na central.")
             return 0
         destino = Path(config.ARQUIVO_AREA)
         temporario = destino.with_suffix(".json.tmp")
-        temporario.write_text(json.dumps({"recorte": [x / w, y / h, dx / w, dy / h]}, indent=2) + "\n",
+        temporario.write_text(json.dumps({"recorte": area}, indent=2) + "\n",
                               encoding="utf-8")
         temporario.replace(destino)
         print(f"Área salva em {destino.name}.")
