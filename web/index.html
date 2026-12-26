@@ -15,12 +15,19 @@
 <div class="statuses" id="status"></div>
 <article class="try"><div><h2>Ensaio local</h2><p>Veja um exemplo sem enviar dados ao OBS ou ao histórico.</p></div><div class="buttons"><button data-try="espera">Espera</button><button data-try="resultados">Resultados</button><button data-try="bingo" class="gold">★ BINGO</button></div></article>
 </section>
-<section id="palpites" hidden><div class="layout"><article>
-<h2>Escolha o palpite</h2><div class="row field"><label>Rodada<select id="bet-slot"></select></label><label>Tipo<select id="kind"><option>Grupo</option><option>Dezena</option><option>Centena</option><option>Milhar</option></select></label></div>
+<section id="palpites" hidden><div class="pick-summary" aria-label="Resumo de hoje">
+<div><span>Cadastrados hoje</span><strong id="gcount">0</strong></div>
+<div><span>Acertos do 2º ao 7º</span><strong id="pick-hit-count">0</strong></div>
+<div><span>BINGO no 1º</span><strong id="pick-bingo-count">0</strong></div>
+</div><div class="layout"><article>
+<h2>Novo palpite</h2><div class="row field"><label>Rodada<select id="bet-slot"></select></label><label>Tipo<select id="kind"><option>Grupo</option><option>Dezena</option><option>Centena</option><option>Milhar</option></select></label></div>
 <div id="animals"></div>
-<form id="number-form" hidden><label>Número<input inputmode="numeric" id="number" required></label><button class="primary">Adicionar</button></form>
-<p>O palpite precisa ser registrado antes do horário da rodada. Só o 1º prêmio vale BINGO, para grupo, dezena, centena e milhar.</p>
-</article><article><h2>Meus palpites <span id="gcount"></span></h2><div id="picks"></div></article></div></section>
+<div class="buttons pick-submit" id="group-actions"><button class="primary" id="save-groups" disabled>Salvar seleção</button><button class="link" id="clear-groups" disabled>Limpar seleção</button></div>
+<form id="number-form" hidden><label>Número<input inputmode="numeric" id="number" autocomplete="off" required></label><button class="primary">Salvar palpite</button></form>
+<p>Para uma rodada específica, registre o palpite antes do horário. Com «Dia todo», ele vale para as rodadas que ainda vão começar.</p>
+</article><article><h2>Palpites de hoje</h2><div class="pick-filters">
+<label>Exibir<select id="pick-filter"><option value="all">Todos</option><option value="group">Grupos</option><option value="number">Numéricos</option><option value="hit">Com acertos</option><option value="bingo">Com BINGO</option></select></label>
+<label>Rodada<select id="pick-round-filter"></select></label></div><div id="picks"></div></article></div></section>
 <section id="agenda" hidden><div class="layout"><article><h2>Horários de divulgação</h2><p>A tela muda dez minutos antes de cada rodada e volta à espera trinta minutos após o horário previsto. O Rio segue os horários dos seis canais. A LOOK usa a grade de Goiás e os horários indicados nos títulos. Os horários sem anúncio aparecem como estimativa.</p><div id="list"></div></article>
 <article><h2>Ajustar uma rodada</h2><p>Use a mesma sigla do canal para substituir um horário. Ajustes manuais têm prioridade.</p>
 <form id="plan"><label>Dia<select id="which"></select></label><label>Sigla<input required maxlength="16" id="name" placeholder="Ex. PPT"></label><label>Divulgação<input id="hour" type="time" required></label><button class="primary">Salvar horário</button></form></article></div></section>
@@ -104,7 +111,17 @@
 <label class="check"><input type="checkbox" id="Switch">Alternar cenas da Kyara automaticamente</label>
 <label class="check"><input type="checkbox" id="Startup">Iniciar a Kyara com o Windows</label>
 <p>Ative o WebSocket no OBS. Ao conectar, a Kyara prepara e seleciona a cena adequada quando a troca automática está ligada. A Kyara não inicia a transmissão.</p><div id="obsstatus"></div><p id="media-status"></p>
-</article></div><button class="primary">Salvar configurações</button></form></section>
+</article></div><button class="primary">Salvar configurações</button></form>
+<article id="music-card"><h2>Música da espera</h2>
+<p>Adicione uma faixa do seu computador. Quando ativada, ela toca em repetição na espera do OBS e pausa durante os resultados.</p>
+<div class="music-controls">
+<form id="music-upload"><label>Arquivo MP3 ou WAV · até 48 MB<input id="music-file" type="file" accept=".mp3,.wav,audio/mpeg,audio/wav" required></label><button class="primary" type="submit">Adicionar faixa</button></form>
+<form id="music-options"><p id="music-track" aria-live="polite">Nenhuma faixa adicionada</p>
+<label class="check"><input type="checkbox" id="music-enabled" disabled>Tocar na espera do OBS</label>
+<label>Volume <output id="music-volume-label" for="music-volume">25%</output><input id="music-volume" type="range" min="0" max="100" value="25" disabled></label>
+<div class="buttons"><button class="primary" id="music-save" disabled>Salvar áudio</button><button type="button" id="music-listen" disabled>Ouvir aqui</button><button type="button" id="music-remove" disabled>Remover faixa</button></div>
+<audio id="music-preview" controls preload="none" hidden></audio>
+</form></div></article></section>
 </main>
 <dialog id="demo"><div class="row"><h2>Ensaio local</h2><button id="close">Fechar ×</button></div><div class="viewport"></div></dialog>
 <div role="status" id="toast" hidden></div><script type="module" src="/app.js"></script></body></html>

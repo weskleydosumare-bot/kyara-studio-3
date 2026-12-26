@@ -35,6 +35,8 @@ type Action struct {
 	ID                                                    int64
 	Settings                                              Preferences
 	Guess                                                 Guess
+	Guesses                                               []Guess
+	Music                                                 Music
 	Slot                                                  Slot
 	Schedule                                              []Slot
 	Result                                                Result
@@ -139,6 +141,22 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 		case "guess":
 			err = s.guess(a.Guess, now)
 			persist = err == nil
+		case "guesses":
+			err = s.addGuesses(a.Guesses, now)
+		case "music":
+			v := s.Music
+			if a.Music.Volume < 0 || a.Music.Volume > 100 || a.Music.Enabled && v.ID == "" {
+				err = errors.New("Confira a faixa e o volume da música.")
+				break
+			}
+			v.Volume, v.Enabled = a.Music.Volume, a.Music.Enabled
+			err = s.saveMusic(v)
+		case "remove-music":
+			v := s.Music
+			err = s.saveMusic(Music{Volume: v.Volume})
+			if err == nil && v.ID != "" {
+				_ = os.Remove(s.musicPath(v.ID))
+			}
 		case "remove":
 			for i, g := range s.Guesses {
 				if g.ID == a.ID {
@@ -379,6 +397,8 @@ func (s *Studio) routes() http.Handler {
 	mux.HandleFunc("GET /api/atualizacao", s.updateStatus)
 	mux.HandleFunc("POST /api/atualizacao/pasta", s.openDownloads)
 	mux.HandleFunc("POST /api/atualizacao/instalar", s.installUpdate)
+	mux.HandleFunc("POST /api/musica", s.uploadMusic)
+	mux.HandleFunc("GET /media/musica", s.serveMusic)
 	mux.HandleFunc("GET /media/kiara.webm", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "video/webm")
 		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")

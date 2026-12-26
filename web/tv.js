@@ -39,6 +39,26 @@ function trial(z){
 const player=$('#kiara')
 player.addEventListener('error',()=>{$('#portrait').hidden=true})
 player.addEventListener('playing',()=>{$('#portrait').hidden=false})
+const waitingAudio=$('#wait-music'), obsOutput=!!window.obsstudio&&!demo&&!requested
+let obsActive=true, audioAllowed=false, musicId='', track, startingAudio
+function syncWaitingAudio(){
+ if(!obsOutput)return
+ if(track?.ID!==musicId){
+  musicId=track?.ID||''
+  waitingAudio.pause()
+  if(musicId)waitingAudio.src=`/media/musica?faixa=${encodeURIComponent(musicId)}`
+  else {waitingAudio.removeAttribute('src');waitingAudio.load()}
+ }
+ if(!audioAllowed||!obsActive||!musicId||!track.Enabled){waitingAudio.pause();return}
+ waitingAudio.volume=Math.max(0,Math.min(1,Number(track.Volume)/100||0))
+ if(waitingAudio.paused&&!startingAudio){
+  startingAudio=waitingAudio.play().catch(()=>{}).finally(()=>{startingAudio=null})
+ }
+}
+window.addEventListener('obsSourceActiveChanged',event=>{
+ obsActive=event.detail?.active!==false
+ syncWaitingAudio()
+})
 function waiting(z){
  const next=z.Next
  const alongside=next&&z.Schedule.find(s=>s.Day===next.Day&&s.Time===next.Time&&s.Name.startsWith('LOOK ')!==next.Name.startsWith('LOOK '))
@@ -120,10 +140,13 @@ function render(z){
  $('#hit').textContent=h?'BINGO • '+guess(h.Guess)+' · '+h.Result.Prize+'º':'KYARA  /  STUDIO'
  if(!requested&&(path=='/tv'||(on?z.Scene=='resultados':z.Scene=='espera')))bingo(z)
  else $('#win').hidden=true
+ track=z.Music
+ audioAllowed=!on&&z.Scene==='espera'&&$('#win').hidden
+ syncWaitingAudio()
 }
 async function update(){
  try{let s=await state();render(demo?trial(s):review(s));previous=Date.now()}
- catch{if(Date.now()-previous>5000){$('#board').hidden=false;$('#waiting').hidden=true;html($('#board'),'Aguardando conexão com a central');player.pause();$('#win').hidden=true;$('#hit').textContent='';$('#clock').textContent=''}}
+ catch{if(Date.now()-previous>5000){$('#board').hidden=false;$('#waiting').hidden=true;html($('#board'),'Aguardando conexão com a central');player.pause();audioAllowed=false;syncWaitingAudio();$('#win').hidden=true;$('#hit').textContent='';$('#clock').textContent=''}}
  setTimeout(update,600)
 }
 update()

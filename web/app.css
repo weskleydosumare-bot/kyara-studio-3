@@ -85,6 +85,22 @@ input[type=checkbox]{width:17px;height:17px;margin:0;accent-color:var(--mint)}
 .listitem small{color:#bdcbe0;font-size:13px}
 .listitem button{font-size:12px;padding:4px 9px}
 .listitem button.delete{font-size:17px;line-height:1.2}
+.pick-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:16px}
+.pick-summary>div{padding:12px 16px;border:1px solid var(--line);border-radius:12px;background:var(--panel);display:grid;gap:2px}
+.pick-summary span{color:var(--dim);font-size:.86rem}
+.pick-summary strong{color:var(--mint);font-size:1.5rem;font-variant-numeric:tabular-nums}
+.pick-summary>div:last-child strong,.pick-item .pick-bingo{color:var(--gold)}
+#animals button[aria-pressed=true]{background:#16403f;border-color:var(--mint);box-shadow:inset 0 0 0 1px var(--mint)}
+#animals button:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+.pick-submit{margin-top:14px}
+.pick-filters,.music-controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-block:12px}
+.pick-item .pick-hit{color:var(--mint)}
+#music-card{margin-top:16px}
+.music-controls form{align-content:start;gap:12px}
+#music-track{overflow-wrap:anywhere;color:var(--text);margin:0}
+#music-volume{accent-color:var(--mint);padding:0}
+#music-preview{width:100%}
+@media(max-width:560px){.music-controls{grid-template-columns:1fr}.pick-summary>div{padding:8px 9px}}
 #prefs article{display:grid;gap:18px}
 #prefs p{margin:0}
 #prefs button,#prefs>.primary{justify-self:start}
