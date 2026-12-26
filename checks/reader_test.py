@@ -90,8 +90,9 @@ def scan(*args):
     calls.append(args[2])
     return plate("LOOK - 09:20",stamp)
 reader.scan=scan
-pair=reader.read_all(None,[ppt,look],[.01,.14,.98,.75],CHANNELS[2],ppt)
-assert calls==[None] and not pair[0][0] and 1 in pair[1][0]
+crop=[.01,.14,.98,.75]
+pair=reader.read_all(None,[ppt,look],crop,CHANNELS[2],ppt)
+assert calls==[None,crop] and not pair[0][0] and 1 in pair[1][0]
 for title,bad_day in [('PPT RIO - 09:20',stamp),('LOOK - 09:20','01/01/2000'),
                       ('LOOK - 11:20',stamp),('BOA SORTE - 09:20',stamp)]:
     assert not Board.decode(plate(title,bad_day),look,2,ppt)[0]

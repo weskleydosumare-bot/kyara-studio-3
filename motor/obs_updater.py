@@ -49,7 +49,7 @@ class StudioOBS:
         self.url=url
         self.client=None
         self.previous=None
-        self.opened=False
+        self.next_launch=0
         self.receipt=""
         self.checked=0
 
@@ -95,11 +95,8 @@ class StudioOBS:
         if not cfg['Running']:
             self.close()
             return 'Pausado'
-        if cfg['Launch'] and not self.opened:
-            self.opened=True
-            try: abrir_obs()
-            except OBSIndisponivel: return 'Abra o OBS Studio'
-        if not cfg['Launch']: self.opened=False
+        if not cfg['Launch']:
+            self.next_launch=0
         key=cfg['Port'],cfg['Source'],info['password']
         try:
             if not self.client or self.key!=key:
@@ -137,6 +134,13 @@ class StudioOBS:
             if 'no password provided' in str(ex):
                 self.close()
                 return 'Informe a senha em OBS e ajustes'
+            if isinstance(ex,ConnectionRefusedError) and cfg['Launch'] and time.monotonic()>=self.next_launch:
+                self.next_launch=time.monotonic()+15
+                try:abrir_obs()
+                except (OBSIndisponivel,OSError,subprocess.SubprocessError) as launch_error:
+                    LOG.warning('OBS: %s',type(launch_error).__name__)
+                self.close()
+                return 'Aguardando OBS · abertura automática'
             problem='Verifique as fontes do OBS' if self.client else 'Aguardando OBS · confira porta e senha'
             self.close()
             return problem

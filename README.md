@@ -36,7 +36,7 @@ O OBS recebe a saída gráfica em fontes Navegador. A fonte de texto GDI+ `Texto
 - A agenda consulta seis canais, incluindo o Xerifão como sexta opção no painel. A data e o horário vêm dos títulos quando disponíveis. Horários de reserva aparecem como estimativas. Os ajustes manuais têm prioridade.
 - A cena muda dez minutos antes do horário e volta à espera trinta minutos depois. A busca pelos prêmios pendentes do dia continua.
 - O leitor tenta localizar uma live em ciclos de 15 segundos, sujeitos à latência do YouTube. O vídeo passa por FFmpeg, OpenCV e PaddleOCR. O faster-whisper processa blocos de três segundos.
-- O leitor confere o cabeçalho e o grupo. Uma leitura visual de alta confiança basta. Leituras mais fracas dependem do áudio.
+- O leitor confere o cabeçalho e o grupo. Uma leitura visual de alta confiança basta. Com confiança visual de pelo menos 90%, três quadros consistentes confirmam a posição mesmo sem áudio. Leituras abaixo desse patamar precisam da confirmação por voz. Uma live sem título identificado só fornece resultados quando o quadro permite conferir a data, a rodada e o horário aplicável.
 - Para Rio e LOOK, a primeira página válida pode preencher cada posição. Uma divergência com um prêmio salvo vai para revisão. As páginas são de terceiros, com disponibilidade e precisão variáveis. A Federal depende de uma imagem compatível. De dez minutos antes até trinta minutos depois da hora agendada, o leitor procura a Federal pendente mesmo quando outra live já está em andamento. Dá preferência ao canal que mostrou a Federal em 23/12. O horário do painel só completa o título sem hora de uma Federal identificada com a data correta.
 - Os palpites são locais. Grupo, dezena, centena e milhar dão BINGO exclusivamente no primeiro prêmio. Somente palpites registrados antes da rodada participam.
 
@@ -61,9 +61,9 @@ ffmpeg -i video.mp4 -map 0:v:0 -an -vf "scale=624:768:force_original_aspect_rati
 
 ## Conferência da leitura
 
-Em **Leitor da live**, o campo **Última conferência do OCR** registra quantas posições distintas o leitor aceitou durante a captura. Para a mesma data, rodada e posição, a central compara a leitura com o número já publicado por um portal. Se o próprio OCR publicou primeiro, ele não conta como confirmação externa. A comparação é informativa e não bloqueia a publicação. Uma divergência segue para a revisão da central.
+Em **Leitor da live**, o campo **Última conferência do OCR** registra as posições aceitas na live ou na gravação. A central compara os resultados com os portais do Rio e da LOOK, inclusive quando o OCR publicou primeiro. Uma divergência fica em revisão e preserva o resultado exibido. O motor faz novas tentativas após falhas transitórias. Quando a opção de abrir o OBS está ativa, o leitor volta a tentar abri-lo quando a conexão local é recusada.
 
-No Canal Felicidade, o leitor identifica a data no quadro e distingue as tabelas do Rio e da LOOK quando se alternam no mesmo espaço. No Bom Palpite, quando falta o horário na tabela, o leitor exige um anúncio datado para a mesma rodada, o mesmo horário e o cabeçalho da praça. O recorte manual fica restrito ao canal preferencial. Quando o recorte não identifica o placar, o leitor também verifica o quadro completo.
+No Canal Felicidade, o leitor identifica a data no quadro e distingue as tabelas do Rio e da LOOK quando se alternam no mesmo espaço. No Bom Palpite, quando falta o horário na tabela, o leitor exige um anúncio datado para a mesma rodada, o mesmo horário e o cabeçalho da praça. O recorte manual fica restrito ao canal preferencial. Quando faltam posições, o leitor também verifica o quadro completo e ignora posições ambíguas.
 
 ## Testes
 
@@ -76,7 +76,10 @@ py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe checks\rio_test.py
 .\.venv\Scripts\python.exe checks\history_test.py
 .\.venv\Scripts\python.exe checks\reader_test.py
+.\.venv\Scripts\python.exe checks\ocr_test.py
 .\.venv\Scripts\python.exe checks\obs_test.py
 ```
 
 Os utilitários de validação da raiz usam o perfil instalado. `VALIDAR_WINDOWS_OBS.bat` confere conexão e estado da fonte. `VALIDAR_VOZ.bat` testa o modelo com silêncio. `VALIDAR_30_MINUTOS.bat` faz amostragens periódicas da central durante meia hora. Esses testes não confirmam a disponibilidade de fontes externas em sorteios futuros.
+
+O ensaio do OCR usa quadros sintéticos dos seis layouts e verifica a captura por FFmpeg de um vídeo sem áudio. Com o ambiente do leitor e o modelo de OCR disponíveis, execute `checks/ocr_test.py --real` para repetir as leituras com PaddleOCR. O GitHub Actions fornece o executável que passou pela homologação, acompanhado de `SHA512.txt`.

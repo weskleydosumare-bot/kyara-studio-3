@@ -109,6 +109,48 @@ func TestReview(t *testing.T) {
 		t.Fatal("correção", s.Results)
 	}
 }
+
+func TestOCRWorkerPublishesSevenPrizesAndReturnsOBSReceipt(t *testing.T) {
+	s := &Studio{
+		Data: defaults(), mode: "espera", dir: t.TempDir(),
+		address: "127.0.0.1:18863", token: "ensaio",
+	}
+	a := Slot{"FEDERAL", "00:00", day(time.Now()), "Canal", ""}
+	numbers := []string{"05412", "81234", "00001", "15934", "55492", "8013", "982"}
+	for i, number := range numbers {
+		payload, err := json.Marshal(Action{
+			Channel: handle,
+			Result:  Result{Slot: a, Prize: i + 1, Number: number, Origin: "OCR"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest("POST", "http://"+s.address+"/api/worker", strings.NewReader(string(payload)))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Kyara", s.token)
+		w := httptest.NewRecorder()
+		s.routes().ServeHTTP(w, r)
+		var receipt struct {
+			Text string `json:"text"`
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &receipt) != nil ||
+			!strings.HasSuffix(receipt.Text, number) {
+			t.Fatalf("posição %d ausente da saída do OBS: HTTP %d, texto %q", i+1, w.Code, receipt.Text)
+		}
+	}
+	saved := &Studio{dir: s.dir}
+	if err := saved.load(); err != nil {
+		t.Fatal(err)
+	}
+	if len(saved.Results) != 7 || len(saved.Pending) != 0 {
+		t.Fatal(saved.Results, saved.Pending)
+	}
+	for i, result := range saved.Results {
+		if result.Prize != i+1 || result.Number != numbers[i] || result.Origin != "OCR" {
+			t.Fatalf("resultado OCR diferente do original: %#v", result)
+		}
+	}
+}
 func TestLookPairAndBingo(t *testing.T) {
 	s := &Studio{Data: defaults(), mode: "auto"}
 	rio := Slot{"PTM", "11:20", "2026-12-23", "Canal", ""}
