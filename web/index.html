@@ -31,6 +31,7 @@
 <label class="check"><input type="checkbox" id="replace">Corrigir posição já publicada</label><button class="primary">Publicar resultado</button></form></article></div></section>
 <section id="acertos" hidden><article><h2>BINGO de hoje</h2><div id="hits"></div></article></section>
 <section id="leitor" hidden><div class="layout"><article><h2>Imagem da transmissão</h2><p>O leitor usa o quadro da transmissão. O recorte automático usa o vídeo inteiro. Ajuste apenas se houver bordas extras. A coleta do Rio e da LOOK aceita uma fonte válida por prêmio.</p>
+<p id="crop-channel" role="status"></p>
 <div id="frame"><img id="video" hidden alt="Quadro da live"><div id="box" hidden></div><span id="noframe">Aguardando imagem da transmissão</span></div>
 <div class="buttons"><button id="crop" class="primary" disabled>Aplicar recorte</button><button id="resetcrop">Restaurar padrão</button></div>
 </article><article><h2>Motor de captura</h2><div id="health"></div><button id="retry">Reiniciar leitor</button><p>O histórico de instalação fica em motor.log na pasta do perfil da Kyara.</p></article></div></section>
@@ -90,7 +91,7 @@
   </form>
  </article>
 </div></section>
-<section id="ajustes" hidden><form id="prefs"><div class="twocol"><article><h2>Canal e áudio</h2><label>Canal preferencial<select id="handle"></select></label><p>Agenda dos seis canais. Em caso de empate de horários, a preferência acima decide.</p><div id="channels"></div>
+<section id="ajustes" hidden><form id="prefs"><div class="twocol"><article><h2>Canal e áudio</h2><label>Canal preferencial<select id="handle" disabled></select></label><p id="channel-preference" role="status">Aguardando a configuração atual.</p><p id="channel-reception">Aguardando o leitor.</p><p>A escolha é salva na hora. A agenda mantém os seis canais e usa a preferência para desempatar horários.</p><div id="channels"></div>
 <label class="check"><input type="checkbox" id="Voice">Conferir voz em blocos de 3 segundos</label>
 <label class="check"><input type="checkbox" id="Alert">Tocar som de BINGO na saída</label><button type="button" id="sound">Ouvir alerta</button>
 <h2 class="spaced">Saída do programa</h2><p>Para usar uma fonte Navegador própria, copie a saída automática. Escolha a proporção 16:9 no OBS.</p>
@@ -103,7 +104,7 @@
 <label class="check"><input type="checkbox" id="Switch">Alternar cenas da Kyara automaticamente</label>
 <label class="check"><input type="checkbox" id="Startup">Iniciar a Kyara com o Windows</label>
 <p>Ative o WebSocket no OBS. Ao conectar, a Kyara prepara e seleciona a cena adequada quando a troca automática está ligada. A Kyara não inicia a transmissão.</p><div id="obsstatus"></div><p id="media-status"></p>
-</article></div><button class="primary">Salvar configurações</button></form></section>
+</article></div><button class="primary" type="submit">Salvar configurações</button></form></section>
 </main>
 <dialog id="demo"><div class="row"><h2>Ensaio local</h2><button id="close">Fechar ×</button></div><div class="viewport"></div></dialog>
 <div role="status" id="toast" hidden></div><script type="module" src="/app.js"></script></body></html>

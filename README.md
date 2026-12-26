@@ -33,6 +33,8 @@ A compilação incorpora a interface e o motor. Os arquivos BAT da raiz usam o e
 
 O OBS recebe a saída gráfica em fontes Navegador. A fonte de texto GDI+ `Texto_Resultado` recebe o prêmio mais recente. Ao criar essa fonte, a Kyara a mantém oculta para evitar sobreposição ao placar. A central não inicia uma transmissão pública.
 
+- Em **OBS e ajustes**, a escolha do canal preferencial é salva assim que o seletor muda. O painel identifica o canal em leitura, inclusive quando usa uma alternativa. A troca cancela as consultas de live da preferência anterior e mantém os horários e resultados publicados. O leitor volta ao preferencial quando ele transmite a mesma rodada, com prioridade para a Federal pendente.
+- Cada preferência guarda seu próprio recorte. O recorte só pode ser marcado no quadro do canal preferencial.
 - A agenda consulta seis canais, incluindo o Xerifão como sexta opção no painel. A data e o horário vêm dos títulos quando disponíveis. Horários de reserva aparecem como estimativas. Os ajustes manuais têm prioridade.
 - A cena muda dez minutos antes do horário e volta à espera trinta minutos depois. A busca pelos prêmios pendentes do dia continua.
 - O leitor tenta localizar uma live em ciclos de 15 segundos, sujeitos à latência do YouTube. O vídeo passa por FFmpeg, OpenCV e PaddleOCR. O faster-whisper processa blocos de três segundos.

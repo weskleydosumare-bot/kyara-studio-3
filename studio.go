@@ -59,6 +59,7 @@ type Review struct {
 	Note   string
 }
 type Data struct {
+	Crops    map[string][4]float64 `json:",omitempty"`
 	Pending  []Review
 	Settings Preferences
 	Schedule []Slot
@@ -77,10 +78,14 @@ type Studio struct {
 	dir, password, token, mode, address string
 	status                              map[string]string
 	checked, pulse                      int64
+	selection                           uint64
+	reader                              string
 	last, conflict                      string
 	retry, quit                         chan struct{}
 }
 type State struct {
+	Selection  uint64
+	Reader     string
 	Delays     map[string]Ranking
 	VideoReady bool
 	Channels   []string
@@ -216,7 +221,7 @@ func (s *Studio) state(now time.Time) State {
 		s.mode = "auto"
 		s.autoAt = time.Time{}
 	}
-	z := State{Channels: channels, Version: version, Now: now.UnixMilli(), Clock: now.Format("15:04:05"), Day: day(now), Mode: s.mode, Scene: "espera", Stage: "Espera", Status: s.status, Last: s.last, Checked: s.checked, Conflict: s.conflict, Hits: []Hit{}}
+	z := State{Selection: s.selection, Reader: s.reader, Channels: channels, Version: version, Now: now.UnixMilli(), Clock: now.Format("15:04:05"), Day: day(now), Mode: s.mode, Scene: "espera", Stage: "Espera", Status: s.status, Last: s.last, Checked: s.checked, Conflict: s.conflict, Hits: []Hit{}}
 	z.Data = Data{Settings: s.Settings, Schedule: s.agenda(now), Results: []Result{}, Guesses: []Guess{}, Pending: []Review{}}
 	for _, q := range s.Pending {
 		if q.Result.Day == z.Day {

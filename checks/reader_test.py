@@ -177,11 +177,11 @@ def handoff():
     observed=[]
     active=threading.Event()
     class EndTest(BaseException):pass
-    def resolve(url):
+    def resolve(url,*,cancelled=None):
         if CHANNELS[0] in url:return Midia('look',(),title='LOOK 21:20 26/12/26')
         if active.is_set() and CHANNELS[4] in url:
             return Midia('federal',(),title='Federal ao vivo 26/12/2026')
-    def play(media,preferred,item,reader,find):
+    def play(media,preferred,item,reader,find,selection=None):
         observed.append((media.id,reader))
         if media.id=='federal':raise EndTest
         active.set()
@@ -219,3 +219,71 @@ def full_header():
     assert not Board.sixth(wrong+lines*3,fed)[0]
 full_header()
 print('Data inteira no sexto canal e rejeição de ano conflitante OK')
+
+
+def switch_while_resolving():
+    entered=threading.Event()
+    cancelled=threading.Event()
+    observed=[]
+    class EndTest(BaseException):pass
+    a,b=CHANNELS[0],CHANNELS[5]
+    main.state={'day':lk['Day'],'slots':[lk],'results':[],
+                'prefs':{'Running':True,'Channel':a},'selection':0}
+    def resolve(url,*,cancelled=None):
+        if a in url and main.state['selection']==0:
+            entered.set()
+            limit=time.monotonic()+4
+            while not cancelled() and time.monotonic()<limit:time.sleep(.01)
+            if cancelled():released.set()
+            return None
+        if b in url and main.state['selection']==1:
+            return Midia('xerifao',(),title='LOOK 21:20 26/12/26')
+    def play(media,channel,item,reader,find,selection):
+        observed.append((channel,reader,selection,media.id))
+        raise EndTest
+    def steer():
+        if entered.wait(3):
+            main.state={**main.state,'prefs':{'Running':True,'Channel':b},'selection':1}
+    released=cancelled
+    operator=threading.Thread(target=steer,daemon=True)
+    operator.start()
+    with patch.object(main,'resolver',resolve),patch.object(main,'monitor',play), \
+         patch.object(main,'report',lambda *a,**kw:None), \
+         patch.object(main.time,'time',lambda:main.slot_time(lk)+20):
+        try:main.live()
+        except EndTest:pass
+    operator.join(timeout=2)
+    assert released.is_set() and observed==[(b,b,1,'xerifao')], observed
+switch_while_resolving()
+print('Troca durante consulta cancela a seleção anterior e abre o canal escolhido')
+
+
+def returns_to_preferred():
+    ready=threading.Event()
+    captures=[]
+    preferred,backup=CHANNELS[5],CHANNELS[0]
+    class EndTest(BaseException):pass
+    main.state={'day':lk['Day'],'slots':[lk],'results':[],
+                'prefs':{'Running':True,'Channel':preferred},'selection':8}
+    def resolve(url,*,cancelled=None):
+        if backup in url:return Midia('reserva',(),title='LOOK 21:20 26/12/26')
+        if preferred in url and ready.is_set():
+            return Midia('preferido',(),title='LOOK 21:20 26/12/26')
+    def play(media,channel,item,reader,find,selection):
+        captures.append((channel,reader,selection))
+        if reader==preferred:raise EndTest
+        ready.set()
+        until=time.monotonic()+3
+        while time.monotonic()<until:
+            replacement=find()
+            if replacement:return replacement
+            time.sleep(.01)
+        raise EndTest
+    with patch.object(main,'resolver',resolve),patch.object(main,'monitor',play), \
+         patch.object(main,'report',lambda *a,**kw:None), \
+         patch.object(main.time,'time',lambda:main.slot_time(lk)+20):
+        try:main.live()
+        except EndTest:pass
+    assert captures==[(preferred,backup,8),(preferred,preferred,8)],captures
+returns_to_preferred()
+print('O leitor volta do canal alternativo ao preferencial quando encontra a mesma rodada')

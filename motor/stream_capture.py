@@ -59,7 +59,33 @@ def url_da_live(url):
     return urlunsplit((parsed.scheme, parsed.netloc, path, parsed.query, ""))
 
 
-def resolver(url, *, so_live=True):
+def youtube_query(command, timeout, cancelled=None):
+    """Encerra a consulta assim que a seleção à qual pertence deixa de valer."""
+    options = dict(creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0,
+                   text=True, encoding="utf-8", errors="replace")
+    if cancelled is None:
+        return subprocess.run(command, capture_output=True, timeout=timeout, **options)
+    if cancelled():
+        return None
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options) as child:
+        until = time.monotonic() + timeout
+        try:
+            while not cancelled():
+                remaining = until - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(command, timeout)
+                try:
+                    output, error = child.communicate(timeout=min(.2, remaining))
+                    return subprocess.CompletedProcess(command, child.returncode, output, error)
+                except subprocess.TimeoutExpired:
+                    continue
+            return None
+        finally:
+            if child.poll() is None:
+                child.kill()
+
+
+def resolver(url, *, so_live=True, cancelled=None):
     comando = [
         sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-playlist",
         "--no-warnings", "--skip-download", "--dump-single-json",
@@ -69,8 +95,9 @@ def resolver(url, *, so_live=True):
         "--", url,
     ]
     try:
-        proc = subprocess.run(comando, capture_output=True,creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0, text=True, encoding="utf-8",
-                              errors="replace", timeout=30, check=False)
+        proc = youtube_query(comando, 30, cancelled)
+        if proc is None:
+            return None
     except subprocess.TimeoutExpired as erro:
         raise ErroCaptura("O YouTube demorou para responder.") from erro
     if proc.returncode:
