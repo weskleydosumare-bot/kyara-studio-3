@@ -307,6 +307,11 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 func (s *Studio) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/", s.handle)
+	mux.HandleFunc("GET /api/guardian", s.guardianStatus)
+	mux.HandleFunc("GET /api/guardian/auditoria", s.guardianAudit)
+	mux.HandleFunc("POST /api/guardian/ocr", s.guardianReadImage)
+	mux.HandleFunc("GET /api/atualizacao", updateStatus)
+	mux.HandleFunc("POST /api/atualizacao/pasta", s.openDownloads)
 	mux.HandleFunc("GET /media/kiara.webm", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "video/webm")
 		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
@@ -406,6 +411,8 @@ func main() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	s.guardian.load(filepath.Join(s.dir, "guardian-estados.json"))
+	go s.observeGuardian(ctx)
 	srv := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 5 * time.Second}
 	go srv.Serve(ln)
 	log.Print("Kyara Studio ", version, " ", url)

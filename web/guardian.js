@@ -1,0 +1,242 @@
+import {$,esc,html,state} from './core.js'
+
+let selectedTab, latestReport, lastAudit, refreshPending
+let receipt, fileChecked, verification = 0
+const timestamp = value => new Date(value).toLocaleString('pt-BR',{timeZone:'America/Fortaleza'})
+const placeholder = (text) => '<p class="empty">'+esc(text)+'</p>'
+
+async function localRequest(path, options={}){
+ const response = await fetch(path,{cache:'no-store',...options})
+ if (!response.ok) throw Error((await response.text()).trim() || 'A central não concluiu a solicitação.')
+ return response.status===204 ? null : response.json()
+}
+
+export function enterMaintenance(tab){
+ selectedTab=tab
+ if (tab==='guardian') refreshGuardian()
+}
+
+export function renderMaintenance(data){
+ $('#atualizacao-instalada').textContent=data.Version
+ const channels=$('#guardian-canal'), previous=channels.value
+ html(channels,data.Channels.map(channel=>'<option>'+esc(channel)+'</option>').join(''))
+ channels.value=previous || data.Settings.Channel
+ const rounds=['FEDERAL','LOOK','PPT','PTM','PT','PTV','PTN','COR']
+ html($('#guardian-rodada'),rounds.map(name=>'<option>'+name+'</option>').join(''))
+ $('#guardian-data').defaultValue=data.Day
+ if (!$('#guardian-data').value) $('#guardian-data').value=data.Day
+ if (!$('#guardian-hora').value) {
+  const federal=data.Schedule.find(slot=>slot.Day===data.Day && slot.Name==='FEDERAL')
+  if (federal) $('#guardian-hora').value=federal.Time
+ }
+}
+
+function componentRows(items){
+ return items.map(({Label,State,Detail})=>{
+  const tone=State==='Ativo' ? 'active' : State==='Atenção' ? 'attention' : ''
+  return `<div class="guardian-row"><div><b>${esc(Label)}</b><small>${esc(Detail)}</small></div><span class="guardian-pill ${tone}">${esc(State)}</span></div>`
+ }).join('')
+}
+
+function renderGuardian(report){
+ const federal=report.Federal
+ $('#guardian-federal-total').textContent=federal.Prizes+'/7'
+ $('#guardian-federal-hora').textContent=federal.Time ?
+  federal.Time+(federal.Source.startsWith('Estimativa')?' · estimativa':'') : 'Sem horário na agenda'
+ $('#guardian-federal-leitura').textContent=federal.Prizes
+  ? federal.OCR+'/7 publicados pelo OCR ao vivo'+(federal.Archive?' · '+federal.Archive+' de gravação':'')
+  : federal.Time ? 'Aguardando a publicação da Federal.' : 'Aguardando o próximo anúncio.'
+ const bar=$('#guardian-federal-meter')
+ bar.setAttribute('aria-valuenow',federal.Prizes)
+ html(bar,Array.from({length:7},(_,i)=>'<span'+(i<federal.Prizes?' class="filled"':'')+'></span>').join(''))
+ $('#guardian-ultima').textContent=report.OCRCheck || 'Aguardando uma leitura do dia.'
+ $('#guardian-pendentes').textContent=report.Pending ? report.Pending+' resultados aguardam revisão.' : 'Nenhum resultado aguardando revisão.'
+ html($('#guardian-componentes'),componentRows(report.Components))
+ html($('#guardian-canais'),componentRows(report.Channels))
+ $('#guardian-journal-status').hidden=report.JournalOK
+ $('#guardian-journal-status').textContent='O diário local está indisponível. O estado atual continua acima.'
+ html($('#guardian-diario'),(report.Events||[]).slice(-18).reverse().map(event=>
+  `<div class="guardian-row"><div><b>${esc(event.Label)}</b><small>${esc(timestamp(event.At))}</small></div><span>${esc(event.State)}</span></div>`
+ ).join('')||placeholder('Aguardando o primeiro registro.'))
+ $('#guardian-conexao').textContent='Consultado às '+timestamp(report.At)+'.'
+ $('#guardian-export').disabled=false
+}
+
+async function refreshGuardian(){
+ if (refreshPending) return refreshPending
+ refreshPending=(async()=>{
+  try {
+   latestReport=await localRequest('/api/guardian')
+   renderGuardian(latestReport)
+  } catch(e) {
+   $('#guardian-conexao').textContent=e.message
+  } finally {
+   refreshPending=null
+  }
+ })()
+ return refreshPending
+}
+
+$('#guardian-refresh').onclick=refreshGuardian
+setInterval(()=>{if(selectedTab==='guardian')refreshGuardian()},5000)
+$('#guardian-audit').onclick=async e=>{
+ const button=e.currentTarget, output=$('#guardian-audit-out')
+ button.disabled=true
+ output.textContent='Conferindo os arquivos do motor…'
+ try {
+  lastAudit=await localRequest('/api/guardian/auditoria')
+  const missing=lastAudit.Missing||[], changed=lastAudit.Different||[]
+  output.textContent=lastAudit.Equal+' de '+lastAudit.Checked+' arquivos conferem com o executável.'
+   +(missing.length?' Ausentes · '+missing.join(', ')+'.':'')
+   +(changed.length?' Diferentes · '+changed.join(', ')+'.':'')
+   +' O config.py é personalizável.'
+ }catch(e){output.textContent=e.message}
+ finally{button.disabled=false}
+}
+
+$('#guardian-export').onclick=()=>{
+ if (!latestReport) return
+ const file=new Blob([JSON.stringify({status:latestReport,auditoria:lastAudit||null},null,2)],{type:'application/json'})
+ const url=URL.createObjectURL(file)
+ const link=document.createElement('a')
+ link.href=url
+ link.download='KYARA-GUARDIAN.json'
+ link.click()
+ setTimeout(()=>URL.revokeObjectURL(url),1000)
+}
+
+$('#guardian-lab').onsubmit=async e=>{
+ e.preventDefault()
+ const button=$('#guardian-testar'), output=$('#guardian-ocr-out'), positions=$('#guardian-ocr-posicoes')
+ const sample=$('#guardian-amostra').files[0]
+ const expected=$('#guardian-gabarito').value.trim().split(/[\s,]+/).filter(Boolean)
+ positions.replaceChildren()
+ if (!sample || sample.size>8*1024*1024) {output.textContent='Escolha uma imagem JPEG ou PNG de até 8 MB.';return}
+ if (expected.length>7 || expected.some(n=>!/^\d{3,5}$/.test(n))) {output.textContent='Informe até sete números em ordem, com os zeros à esquerda.';return}
+ const query=new URLSearchParams({
+  canal:$('#guardian-canal').value,rodada:$('#guardian-rodada').value,
+  data:$('#guardian-data').value,hora:$('#guardian-hora').value
+ })
+ button.disabled=true
+ output.textContent='Lendo a imagem com o PaddleOCR…'
+ try {
+  const result=await localRequest('/api/guardian/ocr?'+query,{method:'POST',body:sample,signal:AbortSignal.timeout(90000)})
+  const rows=new Map(result.rows.map(row=>[row.prize,row]))
+  const count=expected.filter((number,i)=>rows.get(i+1)?.number===number).length
+  output.textContent=result.message+(expected.length?' · '+count+'/'+expected.length+' iguais ao gabarito':'')
+  for(let i=1;i<=7;i++){
+   const row=rows.get(i), correct=expected[i-1]
+   const detail=row ? (correct ? (row.number===correct?'Igual ao gabarito':'Diverge · esperado '+correct) : (row.accepted?'Alta confiança':'Precisa de confirmação'))+
+    ' · '+Math.round(row.confidence*100)+'%' : 'Sem leitura'
+   const line=document.createElement('div')
+   line.className='guardian-row'
+   const label=document.createElement('b'), value=document.createElement('small')
+   label.textContent=i+'º · '+(row?.number||'—')
+   value.textContent=detail
+   line.append(label,value)
+   positions.append(line)
+  }
+ }catch(e){output.textContent=e.message}
+ finally{button.disabled=false}
+}
+
+$('#atualizacao-verificar').onclick=async e=>{
+ const button=e.currentTarget, output=$('#atualizacao-status')
+ button.disabled=true
+ output.textContent='Consultando o GitHub…'
+ try {
+  const info=await localRequest('/api/atualizacao',{signal:AbortSignal.timeout(10000)})
+  const labels={
+   'disponivel':'Atualização disponível. Versão '+info.Latest+'.',
+   'em-dia':'A Kyara já está na última versão publicada.',
+   'instalada-mais-recente':'A sua instalação é mais recente que a versão publicada.',
+   'sem-publicacao':'Nenhuma versão para download foi publicada no GitHub.'
+  }
+  output.textContent=labels[info.State] || 'O GitHub não informou uma atualização.'
+  $('#atualizacao-github').href=info.Page
+ }catch(e){output.textContent=e.message}
+ finally{button.disabled=false}
+}
+
+const approval=$('#atualizacao-comprovacao')
+const hashInput=$('#atualizacao-hash')
+const exeInput=$('#atualizacao-exe')
+const endUpdate=$('#atualizacao-encerrar')
+const hashPattern=/^[0-9a-f]{64}$/i
+const expectedName='Kyara-Studio-3.exe'
+const updateLimit=96*1024*1024
+
+function invalidateVerification(){
+ fileChecked=null
+ verification++
+ endUpdate.disabled=true
+ approval.textContent=''
+}
+
+exeInput.onchange=invalidateVerification
+hashInput.oninput=()=>{
+ receipt=null
+ $('#atualizacao-recibo').value=''
+ invalidateVerification()
+}
+$('#atualizacao-recibo').onchange=async e=>{
+ const field=e.currentTarget, sample=field.files[0]
+ invalidateVerification()
+ receipt=null
+ hashInput.value=''
+ if(!sample)return
+ try {
+  if(sample.size>1048576)throw Error()
+  const proof=JSON.parse(await sample.text())
+  if(field.files[0]!==sample)return
+  const spec=proof.instalador?.nome===expectedName ? proof.instalador : proof.central
+  if(proof.projeto!=='kyara-studio-3' || spec?.nome!==expectedName || !hashPattern.test(spec.sha256) ||
+    !Number.isSafeInteger(spec.bytes) || spec.bytes<=0 || spec.bytes>updateLimit)throw Error()
+  receipt=spec
+  hashInput.value=spec.sha256
+  approval.textContent='Comprovante lido. Confira o executável da mesma entrega.'
+ }catch{
+  if(field.files[0]===sample)approval.textContent='O comprovante deve ser da Kyara Studio 3. Você também pode informar o SHA-256 da entrega.'
+ }
+}
+
+$('#atualizacao-conferencia').onsubmit=async e=>{
+ e.preventDefault()
+ invalidateVerification()
+ const generation=verification, file=exeInput.files[0], expected=hashInput.value.trim().toLowerCase()
+ if(!file || file.name.toLowerCase()!==expectedName.toLowerCase() || file.size>updateLimit){
+  approval.textContent='Escolha o executável Kyara-Studio-3.exe de até 96 MB.';return
+ }
+ if(!hashPattern.test(expected)){approval.textContent='Informe os 64 caracteres do SHA-256.';return}
+ if(receipt && file.size!==receipt.bytes){approval.textContent='O tamanho do executável diverge do comprovante.';return}
+ const button=$('#atualizacao-conferir')
+ button.disabled=true
+ approval.textContent='Conferindo o executável no computador…'
+ try {
+  const data=await file.arrayBuffer(), signature=new Uint8Array(data,0,2)
+  if(signature[0]!==77 || signature[1]!==90)throw Error('O arquivo selecionado não é um executável Windows.')
+  const digest=await crypto.subtle.digest('SHA-256',data)
+  const actual=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('')
+  if(generation!==verification)return
+  if(actual!==expected){approval.textContent='O SHA-256 diverge da entrega. Selecione o executável correto.';return}
+  fileChecked={file,expected}
+  endUpdate.disabled=false
+  approval.textContent='SHA-256 conferido. Encerre a central quando puder interromper a saída.'
+ }catch(e){if(generation===verification)approval.textContent=e.message || 'A conferência do executável falhou.'}
+ finally{button.disabled=false}
+}
+$('#atualizacao-downloads').onclick=async()=>{
+ try {
+  await localRequest('/api/atualizacao/pasta',{method:'POST',headers:{'Content-Type':'application/json'},body:'{"abrir":true}'})
+ } catch(e) {approval.textContent=e.message}
+}
+endUpdate.onclick=async()=>{
+ if (!fileChecked || fileChecked.file!==exeInput.files[0] ||
+     fileChecked.expected!==hashInput.value.trim().toLowerCase()) return
+ if(!confirm('Encerrar a Kyara para atualizar? A coleta e a saída do OBS ficam em pausa até você reabrir a central.'))return
+ endUpdate.disabled=true
+ try{
+  await state({Op:'quit'})
+  approval.textContent='Central encerrada. Coloque o executável conferido na pasta da Kyara e abra-o dessa pasta.'
+ }catch(e){endUpdate.disabled=false;approval.textContent=e.message}
+}

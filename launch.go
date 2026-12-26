@@ -13,6 +13,10 @@ import (
 )
 
 func (s *Studio) set(key, value string) { s.Lock(); s.status[key] = value; s.Unlock() }
+func motorEnvironment() []string {
+	return append(os.Environ(), "PYTHONUTF8=1", "PYTHONIOENCODING=utf-8", "PYTHONNOUSERSITE=1", "PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK=True", "HF_HUB_DISABLE_SYMLINKS_WARNING=1")
+}
+
 func (s *Studio) process(ctx context.Context, dir string, setup bool) error {
 	child, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -27,7 +31,7 @@ func (s *Studio) process(ctx context.Context, dir string, setup bool) error {
 		s.Unlock()
 	}
 	hide(cmd)
-	cmd.Env = append(os.Environ(), "PYTHONUTF8=1", "PYTHONIOENCODING=utf-8", "PYTHONNOUSERSITE=1", "PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK=True", "HF_HUB_DISABLE_SYMLINKS_WARNING=1")
+	cmd.Env = motorEnvironment()
 	cmd.Dir = dir
 	if !setup {
 		ext := []string{filepath.Join(os.Getenv("LOCALAPPDATA"), "Microsoft", "WinGet", "Links"), filepath.Join(os.Getenv("ProgramFiles"), "WinGet", "Links"), filepath.Join(os.Getenv("USERPROFILE"), ".deno", "bin")}

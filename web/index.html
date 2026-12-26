@@ -34,6 +34,53 @@
 <div id="frame"><img id="video" hidden alt="Quadro da live"><div id="box" hidden></div><span id="noframe">Aguardando imagem da transmissão</span></div>
 <div class="buttons"><button id="crop" class="primary" disabled>Aplicar recorte</button><button id="resetcrop">Restaurar padrão</button></div>
 </article><article><h2>Motor de captura</h2><div id="health"></div><button id="retry">Reiniciar leitor</button><p>O histórico de instalação fica em motor.log na pasta do perfil da Kyara.</p></article></div></section>
+<section id="guardian" hidden>
+<div class="guardian-top">
+  <article class="guardian-federal"><div class="row"><h2>Federal de hoje</h2><span id="guardian-federal-hora"></span></div>
+  <div class="guardian-total"><strong id="guardian-federal-total">0/7</strong><span>prêmios publicados</span></div>
+  <p id="guardian-federal-leitura"></p>
+  <div class="guardian-meter" id="guardian-federal-meter" role="meter" aria-label="Prêmios publicados da Federal" aria-valuemin="0" aria-valuemax="7" aria-valuenow="0"></div></article>
+  <article><h2>Última conferência do OCR</h2><p id="guardian-ultima" role="status">Carregando o estado do leitor…</p>
+   <p id="guardian-pendentes"></p><div class="buttons"><button type="button" data-go="leitor">Abrir leitor</button><button type="button" data-go="resultados">Revisar resultados</button></div></article>
+</div>
+<div class="guardian-columns">
+  <div class="guardian-stack">
+   <article><div class="row"><h2>Componentes monitorados</h2><button type="button" class="link" id="guardian-refresh">Atualizar estado</button></div>
+    <div id="guardian-componentes" class="guardian-list"></div><p id="guardian-conexao" role="status"></p></article>
+   <article><h2>Seis canais do YouTube</h2><div id="guardian-canais" class="guardian-list"></div></article>
+  </div>
+  <div class="guardian-stack">
+   <article><h2>Diagnóstico local</h2><p>Confira os arquivos do motor e as mudanças recentes de estado.</p>
+    <div class="buttons"><button type="button" class="primary" id="guardian-audit">Auditar arquivos</button><button type="button" id="guardian-export" disabled>Baixar diagnóstico</button></div>
+    <p id="guardian-audit-out" role="status"></p>
+    <h3 class="guardian-sub">Diário do Guardian</h3><p id="guardian-journal-status" hidden></p><div id="guardian-diario" class="guardian-list guardian-history"></div></article>
+   <article><h2>Laboratório de OCR</h2><p>Leia uma captura da live com o PaddleOCR. Os números do ensaio ficam fora do placar e do OBS.</p>
+    <form id="guardian-lab">
+     <label>Canal da captura<select id="guardian-canal" required></select></label>
+     <div class="row field"><label>Rodada<select id="guardian-rodada" required></select></label><label>Data<input id="guardian-data" type="date" required></label><label>Horário<input id="guardian-hora" type="time" required></label></div>
+     <label>Imagem JPEG ou PNG<input id="guardian-amostra" type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" required></label>
+     <label>Gabarito opcional<input id="guardian-gabarito" type="text" maxlength="55" placeholder="Números em ordem, separados por espaços"></label>
+     <button type="submit" class="primary" id="guardian-testar">Executar teste local</button>
+     <p id="guardian-ocr-out" role="status"></p><div id="guardian-ocr-posicoes" class="guardian-list"></div>
+    </form>
+   </article>
+  </div>
+</div>
+</section>
+<section id="atualizacao" hidden><div class="guardian-columns">
+ <article><h2>Atualizações oficiais</h2><p>Versão instalada <strong id="atualizacao-instalada">3.0.0</strong></p>
+  <div class="buttons"><button type="button" class="primary" id="atualizacao-verificar">Verificar atualizações</button><a id="atualizacao-github" href="https://github.com/weskleydosumare-bot/kyara-studio-3/releases" target="_blank" rel="noreferrer">Abrir versões no GitHub</a></div>
+  <p id="atualizacao-status" role="status"></p></article>
+ <article><h2>Conferir uma atualização recebida</h2><p>Use o executável e o SHA-256 da mesma entrega. O perfil mantém seus resultados e ajustes.</p>
+  <form id="atualizacao-conferencia">
+   <label>Comprovante da entrega (opcional)<input type="file" id="atualizacao-recibo" accept=".json,application/json"></label>
+   <label>SHA-256 da entrega<input id="atualizacao-hash" type="text" maxlength="64" autocomplete="off" spellcheck="false" required></label>
+   <label>Executável Kyara-Studio-3.exe<input id="atualizacao-exe" type="file" accept=".exe" required></label>
+   <div class="buttons"><button type="submit" class="primary" id="atualizacao-conferir">Conferir executável</button><button type="button" id="atualizacao-downloads">Abrir Downloads</button><button type="button" id="atualizacao-encerrar" disabled>Encerrar para atualizar</button></div>
+   <p id="atualizacao-comprovacao" role="status"></p>
+  </form>
+ </article>
+</div></section>
 <section id="ajustes" hidden><form id="prefs"><div class="twocol"><article><h2>Canal e áudio</h2><label>Canal preferencial<select id="handle"></select></label><p>Agenda dos seis canais. Em caso de empate de horários, a preferência acima decide.</p><div id="channels"></div>
 <label class="check"><input type="checkbox" id="Voice">Conferir voz em blocos de 3 segundos</label>
 <label class="check"><input type="checkbox" id="Alert">Tocar som de BINGO na saída</label><button type="button" id="sound">Ouvir alerta</button>
