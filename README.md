@@ -33,11 +33,11 @@ A compilação incorpora a interface e o motor. Os arquivos BAT da raiz usam o e
 
 O OBS recebe a saída gráfica em fontes Navegador. A fonte de texto GDI+ `Texto_Resultado` recebe o prêmio mais recente. Ao criar essa fonte, a Kyara a mantém oculta para evitar sobreposição ao placar. A central não inicia uma transmissão pública.
 
-- A agenda consulta cinco canais. A data e o horário vêm dos títulos quando disponíveis. Horários de reserva aparecem como estimativas. Os ajustes manuais têm prioridade.
+- A agenda consulta seis canais, incluindo o Xerifão como sexta opção no painel. A data e o horário vêm dos títulos quando disponíveis. Horários de reserva aparecem como estimativas. Os ajustes manuais têm prioridade.
 - A cena muda dez minutos antes do horário e volta à espera trinta minutos depois. A busca pelos prêmios pendentes do dia continua.
 - O leitor tenta localizar uma live em ciclos de 15 segundos, sujeitos à latência do YouTube. O vídeo passa por FFmpeg, OpenCV e PaddleOCR. O faster-whisper processa blocos de três segundos.
 - O leitor confere o cabeçalho e o grupo. Uma leitura visual de alta confiança basta. Leituras mais fracas dependem do áudio.
-- Para Rio e LOOK, a primeira página válida pode preencher cada posição. Uma divergência com um prêmio salvo vai para revisão. As páginas são de terceiros, com disponibilidade e precisão variáveis. A Federal depende de uma imagem compatível.
+- Para Rio e LOOK, a primeira página válida pode preencher cada posição. Uma divergência com um prêmio salvo vai para revisão. As páginas são de terceiros, com disponibilidade e precisão variáveis. A Federal depende de uma imagem compatível. De dez minutos antes até trinta minutos depois da hora agendada, o leitor procura a Federal pendente mesmo quando outra live já está em andamento. Dá preferência ao canal que mostrou a Federal em 23/12. O horário do painel só completa o título sem hora de uma Federal identificada com a data correta.
 - Os palpites são locais. Grupo, dezena, centena e milhar dão BINGO exclusivamente no primeiro prêmio. Somente palpites registrados antes da rodada participam.
 
 ## Configuração e privacidade
@@ -50,7 +50,7 @@ Para leitura de outro placar, edite o arquivo `motor\config.py` do perfil ativo.
 
 A central seleciona a rodada automaticamente dez minutos antes e volta à espera trinta minutos após o início. Rodadas do Rio e da LOOK com até dez minutos de diferença aparecem juntas quando ambas entram na janela. Os atalhos Espera e Resultados são temporários. A próxima preparação ativa o automático novamente. Fora da janela, Resultados mostra a última rodada publicada hoje ou, na ausência de resultados, a próxima. A consulta de uma rodada na agenda abre uma prévia separada.
 
-Na espera, a tela alterna a cada dez segundos entre os cinco grupos mais atrasados do Rio e da LOOK. O atraso é a quantidade de primeiros prêmios observados desde a última aparição do grupo na mesma praça. O arquivo local cobre os 30 dias anteriores e a central inclui o dia atual. Os dados vêm de páginas públicas e podem ter lacunas. O sinal ≥ indica o limite inferior quando o grupo não apareceu na amostra de pelo menos 25 rodadas. A Federal fica fora dessa conta. A faixa inferior passa pelos primeiros colocados de hoje a cada oito segundos. A apuração mantém os sete prêmios completos.
+Na espera, a tela alterna a cada dez segundos entre os cinco grupos mais atrasados do Rio e da LOOK. A referência é o [Bicho Certo](https://bichocerto.com/atrasados/), modalidade 1º prêmio no geral, em dias corridos. Cada praça é consultada a cada três minutos. Uma falha gera nova tentativa em um minuto. Uma lista completa vale por até dez minutos e expira à meia-noite. Quando a referência está indisponível, a tela identifica a base local e conta rodadas desde a última aparição do grupo em primeiro lugar na mesma praça. O arquivo local cobre os 30 dias anteriores e a central inclui o dia atual. Os dados vêm de páginas públicas e podem ter lacunas. O sinal ≥ indica o limite inferior quando o grupo não apareceu na amostra de pelo menos 25 rodadas. A Federal fica fora dessa conta. A faixa inferior passa pelos primeiros colocados de hoje a cada oito segundos. A apuração mantém os sete prêmios completos.
 
 O vídeo opcional fica em `media/kiara.webm` dentro do perfil ativo, fora do Git e do executável. A reprodução é local, sem áudio e em repetição. Para preparar uma mídia própria com FFmpeg, abra o PowerShell no perfil e execute os comandos abaixo.
 

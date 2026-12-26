@@ -15,6 +15,20 @@ PAIRED={
   4: ((266,38,450,53),(307,355),(362,386),[73,98,123,148,173,198,225],10)
 }
 
+# Recortes da Federal de 23/12. Independem dos novos layouts de Rio e LOOK.
+FEDERAL={
+    **LAYOUTS,
+    0: ((77,14,171,27),*LAYOUTS[0][1:]),
+    2: ((126,6,368,32),(151,209),(212,243),[76,100,123,146,169,190,207],9),
+    4: ((32,37,212,54),*LAYOUTS[4][1:]),
+}
+
+def with_federal_time(heading,slot):
+    if slot['Name']=='FEDERAL' and re.fullmatch(
+            r'\s*(?:LOTERIA\s+)?FEDERAL\s+\d{1,2}/\d{1,2}/(?:20)?\d\d\s*',heading,re.I):
+        return heading+' '+slot['Time']
+    return heading
+
 def animal(number): return ((int(number[-2:]) or 100)-1)//4+1
 
 class Board:
@@ -28,13 +42,17 @@ class Board:
             self.reader=self.load(False)
         self.lock=threading.Lock()
 
-    def scan(self,frame,layout,crop=None,dy=0,extra=()):
-        import cv2
+    @staticmethod
+    def cropped(frame,crop):
         if crop and any(crop):
             x,y,w,h=crop
             H,W=frame.shape[:2]
             frame=frame[round(y*H):round((y+h)*H),round(x*W):round((x+w)*W)]
-        im=cv2.resize(frame,(1440,810),interpolation=cv2.INTER_CUBIC)
+        return frame
+
+    def scan(self,frame,layout,crop=None,dy=0,extra=()):
+        import cv2
+        im=cv2.resize(self.cropped(frame,crop),(1440,810),interpolation=cv2.INTER_CUBIC)
         (a,b,c,d),n,g,centers,r=layout
         boxes=[im[b*3:d*3,a*3:c*3]]
         for y in centers:
@@ -42,14 +60,49 @@ class Board:
                 boxes.append(im[(y+dy-r)*3:(y+dy+r)*3,l*3:u*3])
         for x1,y1,x2,y2 in extra:
             boxes.append(im[y1*3:y2*3,x1*3:x2*3])
+        return self.predict(boxes,len(boxes))
+
+    def predict(self,boxes,batch_size):
         with self.lock:
-            try:out=list(self.reader.predict(boxes,batch_size=len(boxes)))
+            try:out=list(self.reader.predict(boxes,batch_size=batch_size))
             except (RuntimeError,ValueError,NotImplementedError):
                 if not self.fast:raise
                 self.fast=False
                 self.reader=self.load(False)
-                out=list(self.reader.predict(boxes,batch_size=len(boxes)))
+                out=list(self.reader.predict(boxes,batch_size=batch_size))
         return [(x['rec_text'].strip(),round(float(x['rec_score']),4)) for x in out]
+
+    def scan_sixth(self,frame,crop):
+        import cv2
+        im=cv2.resize(self.cropped(frame,crop),(900,506),interpolation=cv2.INTER_CUBIC)
+        boxes=[im[87:119,55:409],im[87:119,95:362],im[98:130,55:409]]
+        for offset in (0,5,10):
+            for row in range(7):
+                mid=164+round(row*49.5)+offset
+                boxes.extend([im[mid-20:mid+20,84:208],im[mid-20:mid+20,217:260]])
+        return self.predict(boxes,15)
+
+    @staticmethod
+    def sixth(values,slot):
+        from channel import parse
+        heads=[]
+        for title,score in values[:3]:
+            if score<.86:continue
+            title=with_federal_time(title,slot)
+            parsed=parse(title)
+            if not parsed:continue
+            if any(parsed[v]!=slot[v] for v in ('Day','Time','Name')):
+                return {},'Cabeçalhos divergentes'
+            heads.append((title,score))
+        if not heads:return {},'Aguardando cabeçalho de '+slot['Name']
+        variants={}
+        for start in (3,17,31):
+            rows,_=Board.decode([heads[0]]+values[start:start+14],slot,5)
+            for i,(n,conf) in rows.items():
+                scores=variants.setdefault(i,{})
+                scores[n]=max(conf,scores.get(n,0))
+        rows={i:next(iter(scores.items())) for i,scores in variants.items() if len(scores)==1}
+        return rows,f"{slot['Name']} · {len(rows)}/7"
 
     def read(self,frame,slot,crop=None,channel=None,announced=None):
         return self.read_all(frame,[slot],crop,channel,announced)[0]
@@ -60,6 +113,24 @@ class Board:
         k=CHANNELS.index(channel or CHANNELS[0])
         if not slots:return []
         crops=[crop,None] if crop and any(crop) else [None]
+        if k==5:
+            for area in crops:
+                values=self.scan_sixth(frame,area)
+                readings=[self.sixth(values,slot) for slot in slots]
+                if any(rows for rows,_ in readings):break
+            return readings
+        if any(s['Name']=='FEDERAL' for s in slots):
+            readings=[]
+            for slot in slots:
+                if slot['Name']!='FEDERAL':
+                    readings.append(self.read(frame,slot,crop,channel,announced))
+                    continue
+                for area in crops:
+                    values=self.scan(frame,FEDERAL[k],area)
+                    reading=self.decode(values,slot,k,announced)
+                    if reading[0]:break
+                readings.append(reading)
+            return readings
         if k==2:
             # Felicidade alterna Rio e LOOK na mesma área e imprime a data à parte.
             # A tabela completa tem preferência sobre um recorte antigo que a corta.
@@ -77,8 +148,6 @@ class Board:
                 if not look and len(slot['Name'])>2:
                     layout=((77,14,171,27),*layout[1:])
                 extra=((335,13,377,27),(104,13,144,27)) if look else ((104,13,144,27),)
-            if k==4 and slot['Name']=='FEDERAL':
-                layout=((32,37,212,54),*layout[1:])
             for area in crops:
                 values=self.scan(frame,layout,area,0,extra)
                 reading=self.decode(values,slot,k,announced)
@@ -91,12 +160,16 @@ class Board:
         from channel import parse,DATE,TIME
         from datetime import date
         heading,score=values[0]
-        if k==2:
+        federal=slot['Name']=='FEDERAL'
+        if federal and k in (0,2) and not DATE.search(heading):
+            if '/' in heading or not TIME.search(heading):return {},'Aguardando cabeçalho da Federal'
+            heading+=' '+date.fromisoformat(slot['Day']).strftime('%d/%m/%Y')
+        if k==2 and not federal:
             stamp,conf=values[15]
             if not DATE.fullmatch(stamp) or conf<.80 or DATE.search(heading):
                 return {},'Aguardando data de '+slot['Name']
             heading+=' '+stamp
-        if k==0:
+        if k==0 and not federal:
             # No quadro sem relógio, só aceitar a sigla se o título datado
             # identificar a rodada e a coluna da esquerda também corresponder.
             if not TIME.search(heading) and not DATE.search(heading):
@@ -114,10 +187,9 @@ class Board:
             if not DATE.search(heading):
                 heading+=' '+date.fromisoformat(slot['Day']).strftime('%d/%m/%Y')
         if k==3 and re.search(r'\d\d/\d\d$',heading):heading+='/'+slot['Day'][:4]
-        if slot['Name']=='FEDERAL' and re.fullmatch(
-            r'\s*(?:LOTERIA\s+)?FEDERAL\s+\d{1,2}/\d{1,2}/(?:20)?\d\d\s*',heading,re.I):
-            # O dia impresso precisa coincidir. O horário vem do anúncio datado.
-            heading+=' '+slot['Time']
+        heading=with_federal_time(heading,slot)
+        if federal and (len(DATE.findall(heading))!=1 or len(TIME.findall(heading))!=1):
+            return {},'Aguardando cabeçalho da Federal'
         header=parse(heading)
         if not header or score<.80 or any(header[v]!=slot[v] for v in ('Name','Day','Time')):
             return {},'Aguardando cabeçalho de '+slot['Name']

@@ -168,7 +168,7 @@ func TestTransferencia(t *testing.T) {
 		}
 	}
 	z := s.state(a.start().Add(2 * time.Minute))
-	if len(z.Results) != 14 || len(z.Hits) != 0 || z.Stage != "Concluída" || len(z.Channels) != 5 {
+	if len(z.Results) != 14 || len(z.Hits) != 0 || z.Stage != "Concluída" || len(z.Channels) != 6 || z.Channels[5] != "@palpitesdoxerifaojb" {
 		t.Fatal("placar")
 	}
 	if len(s.state(a.start().Add(45*time.Minute)).Results) != 14 {

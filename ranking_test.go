@@ -109,3 +109,37 @@ func TestMidiaLocal(t *testing.T) {
 		}
 	}
 }
+
+func TestListaPublica(t *testing.T) {
+	s := &Studio{Data: defaults(), mode: "auto"}
+	now := time.Date(2026, 12, 26, 23, 58, 0, 0, zone)
+	top := []PublicDelay{{12, 8}, {16, 5}, {22, 5}, {24, 5}, {17, 4}}
+	rank := PublicRanking{Region: "LOOK", Day: day(now), Top: top}
+	if !s.acceptRanking(rank, now) {
+		t.Fatal("recusou empate")
+	}
+	for _, wrong := range []PublicRanking{
+		{Day: day(now), Region: "Federal", Top: top},
+		{Day: "2026-12-25", Region: "LOOK", Top: top},
+		{Day: day(now), Region: "LOOK", Top: top[:4]},
+		{Day: day(now), Region: "LOOK", Top: append([]PublicDelay{{12, 1}}, top[1:]...)},
+		{Day: day(now), Region: "LOOK", Top: append([]PublicDelay{{22, 8}}, top[1:]...)},
+		{Day: day(now), Region: "LOOK", Top: append([]PublicDelay{{26, 8}}, top[1:]...)},
+	} {
+		if s.acceptRanking(wrong, now) {
+			t.Fatal(wrong)
+		}
+	}
+	z := s.state(now)
+	if len(z.Delays["Rio"].Public) != 0 || len(z.Results)+len(z.Hits) != 0 ||
+		len(z.Delays["LOOK"].Public) != 5 || z.Delays["LOOK"].Public[1] != top[1] {
+		t.Fatal(z.Delays)
+	}
+	if len(s.rankings(now.Add(2 * time.Minute))["LOOK"].Public) != 0 {
+		t.Fatal("dia anterior")
+	}
+	now = now.Add(-time.Hour)
+	if !s.acceptRanking(rank, now) || len(s.rankings(now.Add(10 * time.Minute))["LOOK"].Public) != 0 {
+		t.Fatal("lista expirada")
+	}
+}

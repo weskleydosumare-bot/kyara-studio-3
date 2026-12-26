@@ -14,9 +14,39 @@ type Delay struct {
 	Group, Draws int
 	AtLeast      bool
 }
+type PublicDelay struct{ Group, Days int }
+type PublicRanking struct {
+	Region, Day string
+	Top         []PublicDelay
+	received    time.Time
+}
+
+// O prazo de validade é medido na central, independentemente do relógio da fonte.
+func (s *Studio) acceptRanking(p PublicRanking, now time.Time) bool {
+	if p.Day != day(now) || (p.Region != "Rio" && p.Region != "LOOK") || len(p.Top) != 5 {
+		return false
+	}
+	seen := [26]bool{}
+	previous := 36500
+	for _, item := range p.Top {
+		if item.Group < 1 || item.Group > 25 || seen[item.Group] || item.Days < 0 || item.Days > previous {
+			return false
+		}
+		seen[item.Group] = true
+		previous = item.Days
+	}
+	if s.publicRanks == nil {
+		s.publicRanks = make(map[string]PublicRanking)
+	}
+	p.received = now
+	s.publicRanks[p.Region] = p
+	return true
+}
+
 type Ranking struct {
-	Total int
-	Top   []Delay
+	Public []PublicDelay `json:",omitempty"`
+	Total  int
+	Top    []Delay
 }
 
 var order = map[string]string{
@@ -82,7 +112,11 @@ func (s *Studio) rankings(now time.Time) map[string]Ranking {
 		for i := len(delays) - 1; i >= 0 && len(top) < 5; i-- {
 			top = append(top, delays[i])
 		}
-		out[region] = Ranking{len(rs), top}
+		ranking := Ranking{Total: len(rs), Top: top}
+		if p, ok := s.publicRanks[region]; ok && p.Day == today && !now.Before(p.received) && now.Sub(p.received) < 10*time.Minute {
+			ranking.Public = p.Top
+		}
+		out[region] = ranking
 	}
 	return out
 }

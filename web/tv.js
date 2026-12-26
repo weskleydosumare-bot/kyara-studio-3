@@ -58,10 +58,15 @@ function waiting(z){
  const region=Math.floor(z.Now/10000)%2?'LOOK':'Rio'
  const rank=z.Delays?.[region]
  $('#region').textContent=region
- $('#period').textContent=rank?.Total?'1º prêmio  ·  '+rank.Total+' rodadas consultadas':'1º prêmio'
- html($('#ranking'),rank?.Top?.length===5?rank.Top.map((r,i)=>
-  `<div class="rank"><small>${i+1}º</small>${face(r.Group)}<b>${animals[r.Group]}</b><span>${r.AtLeast?'≥ ':''}${r.Draws} <small>${r.Draws===1?'rodada':'rodadas'}</small></span></div>`
- ).join(''):'<div class="empty">Aguardando histórico suficiente</div>')
+ const publicList=rank?.Public?.length===5
+ const rows=publicList?rank.Public:rank?.Top
+ $('#period').textContent=publicList?'Bicho Certo · 1º prêmio · dias corridos':
+  rank?.Total?'Base local · 1º prêmio · '+rank.Total+' rodadas':'1º prêmio'
+ html($('#ranking'),rows?.length===5?rows.map((r,i)=>{
+  const value=publicList?r.Days:r.Draws
+  const unit=publicList?'dia':'rodada'
+  return `<div class="rank"><small>${i+1}º</small>${face(r.Group)}<b>${animals[r.Group]}</b><span>${r.AtLeast?'≥ ':''}${value} <small>${unit}${value===1?'':'s'}</small></span></div>`
+ }).join(''):'<div class="empty">Aguardando histórico suficiente</div>')
  const winners=z.Results.filter(r=>r.Prize===1&&r.Day===z.Day)
  const pages=Math.max(1,Math.ceil(winners.length/4))
  const offset=Math.floor(z.Now/8000)%pages*4

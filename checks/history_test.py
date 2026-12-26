@@ -34,3 +34,22 @@ def run():
 
 if __name__=='__main__':
     run()
+
+def ranking(region,groups,mode="1º Prêmio no Geral"):
+    rows = ''.join(f'<tr><td>{i}º 🐘 {g:02d} - Grupo atrasado há {d} dias</td></tr>'
+                   for i,(g,d) in enumerate(groups,1))
+    return (f'<div id="div_display">OS GRUPOS MAIS ATRASADOS<div class="card-body"><div>{region}</div>'
+            f'<div>{mode}</div><div><table>{rows}</table></div></div></div>').encode()
+
+groups = [(12,8),(16,5),(22,5),(24,5),(17,4)]
+region = "Look Goiás"
+assert history.read_ranking(ranking(region,groups),"LOOK")==[dict(Group=g,Days=d) for g,d in groups]
+for bad in [ranking("PT Rio de Janeiro",groups),ranking(region,groups,"1º ao 5º"),
+            ranking(region,groups[:4]),ranking(region,groups[:4]+[(12,4)]),
+            ranking(region,groups[:4]+[(17,6)])]:
+    try:
+        history.read_ranking(bad,"LOOK")
+    except ValueError:
+        continue
+    raise AssertionError("ranking incorreto")
+print("Bicho Certo, praça, modalidade, ordem, empate e amostra parcial OK")
