@@ -120,3 +120,33 @@ dialog .row{margin-bottom:14px}
 @media(min-width:901px){#schedule{max-height:clamp(340px,31vw,520px);overflow:auto;scrollbar-width:thin}.slot{min-height:36px;padding:4px 8px}}
 
 a.slot{color:inherit;text-decoration:none}a.slot:hover{background:#12304a;border-radius:8px}a.slot small.full:after{content:" ↗"}
+
+/* Supervisão e atualização usam os mesmos cartões e controles da central. */
+.guardian-top,.guardian-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+.guardian-top{margin-bottom:16px;align-items:stretch}
+.guardian-stack{display:grid;gap:16px;min-width:0}
+.guardian-federal{background:linear-gradient(125deg,#113448,var(--panel) 74%)}
+.guardian-federal #guardian-federal-hora{color:var(--mint);font-weight:650;text-align:right}
+.guardian-total{display:flex;flex-wrap:wrap;gap:10px;align-items:baseline;color:var(--dim)}
+.guardian-total strong{font-size:2.55rem;font-variant-numeric:tabular-nums;color:var(--text);line-height:1.2}
+.guardian-meter{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;margin:16px 0 3px}
+.guardian-meter span{height:5px;background:#29485c;border-radius:8px}
+.guardian-meter .filled{background:var(--mint)}
+.guardian-list{margin-top:9px}
+.guardian-row{display:flex;gap:12px;justify-content:space-between;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
+.guardian-row:last-child{border:0}
+.guardian-row b,.guardian-row small{display:block;overflow-wrap:anywhere}
+.guardian-row b{font-weight:600}
+.guardian-row small{margin-top:3px}
+.guardian-pill{white-space:nowrap;text-align:center;min-width:7ch;padding:4px 8px;border-radius:6px;background:#24344a;color:var(--dim);font-size:.82rem}
+.guardian-pill.active{background:#113b39;color:var(--mint)}
+.guardian-pill.attention{background:#3d3030;color:var(--gold)}
+.guardian-sub{margin:16px 0 0;font-size:1rem}
+.guardian-history{max-height:260px;overflow:auto}
+#guardian-lab .field{align-items:end}
+#guardian-lab .field label{min-width:0}
+#atualizacao .buttons{flex-wrap:wrap;justify-content:flex-start}
+#atualizacao input[type=file],#guardian input[type=file]{max-width:100%}
+#guardian-ultima,#guardian-conexao,#guardian-ocr-out,#atualizacao-status,#atualizacao-comprovacao{overflow-wrap:anywhere}
+@media(max-width:950px){.guardian-top,.guardian-columns{grid-template-columns:1fr}}
+@media(max-width:430px){#guardian-lab .field{display:grid;grid-template-columns:1fr 1fr}#guardian-lab .field label:first-child{grid-column:span 2}}

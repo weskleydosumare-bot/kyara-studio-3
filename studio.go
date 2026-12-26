@@ -66,6 +66,8 @@ type Data struct {
 	Guesses  []Guess
 }
 type Studio struct {
+	guardian    guardianJournal
+	guardianOCR sync.Mutex
 	autoAt      time.Time
 	archive     []PriorWinner
 	publicRanks map[string]PublicRanking

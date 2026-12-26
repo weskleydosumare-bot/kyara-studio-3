@@ -65,6 +65,14 @@ Em **Leitor da live**, o campo **Última conferência do OCR** registra as posi�
 
 No Canal Felicidade, o leitor identifica a data no quadro e distingue as tabelas do Rio e da LOOK quando se alternam no mesmo espaço. No Bom Palpite, quando falta o horário na tabela, o leitor exige um anúncio datado para a mesma rodada, o mesmo horário e o cabeçalho da praça. O recorte manual fica restrito ao canal preferencial. Quando faltam posições, o leitor também verifica o quadro completo e ignora posições ambíguas.
 
+## Kyara Guardian e atualização
+
+Em **Kyara Guardian**, confira o motor, OBS, OCR, voz, portais e os seis canais. A Federal mostra os prêmios publicados no dia e quantos vieram de OCR ao vivo ou de gravação. O diário do perfil registra transições de estado. **Auditar arquivos** compara os módulos do motor com o conteúdo incorporado no executável. O arquivo personalizável de configuração fica fora dessa conferência. **Baixar diagnóstico** exporta estado e auditoria em JSON.
+
+O **Laboratório de OCR** lê uma imagem PNG ou JPEG local com o mesmo PaddleOCR da captura. Informe o canal, a rodada, a data, o horário e, se tiver, o gabarito. O ensaio fica fora dos resultados e do OBS.
+
+Em **Atualização**, consulte as versões estáveis da página oficial do GitHub ou abra Downloads. Para conferir uma entrega recebida, selecione `Kyara-Studio-3.exe` e informe o SHA-256 da mesma entrega, por texto ou pelo comprovante JSON do projeto `kyara-studio-3`. A conferência ocorre no navegador local. Após conferir, use **Encerrar para atualizar** quando puder interromper a saída. Coloque o executável conferido na pasta da instalação existente e abra-o dessa pasta. O perfil local é mantido.
+
 ## Testes
 
 Para os testes Python em desenvolvimento, use um ambiente virtual separado com Python 3.11. O servidor de ensaio do OBS usa o pacote de desenvolvimento websockets.
