@@ -33,8 +33,8 @@ A compilação incorpora a interface e o motor. Os arquivos BAT da raiz usam o e
 
 O OBS recebe a saída gráfica em fontes Navegador. A fonte de texto GDI+ `Texto_Resultado` recebe o prêmio mais recente. Ao criar essa fonte, a Kyara a mantém oculta para evitar sobreposição ao placar. A central não inicia uma transmissão pública.
 
-- Em **OBS e ajustes**, a escolha do canal preferencial é salva assim que o seletor muda. O painel identifica o canal em leitura, inclusive quando usa uma alternativa. A troca cancela as consultas de live da preferência anterior e mantém os horários e resultados publicados. O leitor volta ao preferencial quando ele transmite a mesma rodada, com prioridade para a Federal pendente.
-- Cada preferência guarda seu próprio recorte. O recorte só pode ser marcado no quadro do canal preferencial.
+Com **Abrir OBS automaticamente** ativo, um OBS oficial extraído em `OBS PORTATIL` dentro do perfil da Kyara tem abertura própria. A central mantém a porta do WebSocket configurada em **OBS e ajustes** e abre essa cópia também quando outro OBS está em execução. Um caminho diferente indicado em `OBS_EXECUTAVEL` continua tendo preferência.
+
 - A agenda consulta seis canais, incluindo o Xerifão como sexta opção no painel. A data e o horário vêm dos títulos quando disponíveis. Horários de reserva aparecem como estimativas. Os ajustes manuais têm prioridade.
 - A cena muda dez minutos antes do horário e volta à espera trinta minutos depois. A busca pelos prêmios pendentes do dia continua.
 - O leitor tenta localizar uma live em ciclos de 15 segundos, sujeitos à latência do YouTube. O vídeo passa por FFmpeg, OpenCV e PaddleOCR. O faster-whisper processa blocos de três segundos.
@@ -75,7 +75,9 @@ Em **KIARA GUARDIAN AI**, consulte os modelos já instalados no Ollama local e e
 
 O **Laboratório de OCR** lê uma imagem PNG ou JPEG local com o mesmo PaddleOCR da captura. Informe o canal, a rodada, a data, o horário e, se tiver, o gabarito. O ensaio fica fora dos resultados e do OBS.
 
-Em **Atualização**, consulte as versões estáveis da página oficial do GitHub ou abra Downloads. Para conferir uma entrega recebida, selecione `Kyara-Studio-3.exe` e informe o SHA-256 da mesma entrega, por texto ou pelo comprovante JSON do projeto `kyara-studio-3`. A conferência ocorre no navegador local. Após conferir, use **Encerrar para atualizar** quando puder interromper a saída. Coloque o executável conferido na pasta da instalação existente e abra-o dessa pasta. O perfil local é mantido.
+Em **Atualização**, a Kyara consulta as versões estáveis do GitHub. **Baixar e instalar** fica disponível no Windows quando a publicação oficial inclui `Kyara-Studio-3-Windows.zip` com o executável, `SHA512.txt` e o resumo SHA-256 do ZIP registrado no GitHub. O instalador confere o ZIP e o SHA-512 do executável, mantém uma cópia da versão anterior e reabre a central com o mesmo perfil. Faça a instalação durante uma pausa da apuração.
+
+Para uma entrega do GitHub Actions, selecione `Kyara-Studio-3.exe` e o `SHA512.txt` do mesmo ZIP. A tela confere o executável no navegador e libera **Instalar e reabrir**. A conferência antiga por SHA-256 continua disponível para entregas em formato legado.
 
 ## Testes
 

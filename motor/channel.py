@@ -74,11 +74,12 @@ def schedule(entries,today):
                 direct.setdefault((d,name),dict(Name=name,Time=t,Day=str(d),Video='',Source='Estimativa · histórico'))
     return list(direct.values())
 
-def catalog(channel,cancelled=None):
-    from stream_capture import youtube_query
-    result=youtube_query([sys.executable,'-m','yt_dlp','--ignore-config','--no-warnings','--flat-playlist',
+def catalog(channel, *, parada=None):
+    from stream_capture import executar_consulta
+    result=executar_consulta([sys.executable,'-m','yt_dlp','--ignore-config','--no-warnings','--flat-playlist',
         '--playlist-end','120','--dump-single-json','--socket-timeout','8','--extractor-retries','0',
-        '--extractor-args','youtube:lang=pt','--','https://www.youtube.com/'+channel+'/streams'],40,cancelled)
+        '--extractor-args','youtube:lang=pt','--','https://www.youtube.com/'+channel+'/streams'],
+        parada=parada,creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0,timeout=40)
     if result is None:return []
     result.check_returncode()
     return [e for e in json.loads(result.stdout)['entries'] if e]

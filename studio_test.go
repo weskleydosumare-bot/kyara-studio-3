@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -149,6 +151,108 @@ func TestOCRWorkerPublishesSevenPrizesAndReturnsOBSReceipt(t *testing.T) {
 		if result.Prize != i+1 || result.Number != numbers[i] || result.Origin != "OCR" {
 			t.Fatalf("resultado OCR diferente do original: %#v", result)
 		}
+	}
+}
+
+func TestChannelSwitchKeepsDataAndRejectsRetiredCapture(t *testing.T) {
+	s := &Studio{Data: defaults(), dir: t.TempDir(), address: "127.0.0.1:18863", token: "ensaio",
+		captureID: "primeira-captura", password: "local", status: map[string]string{"reader": handle, "youtube": "Ao vivo"}}
+	s.Settings.Port = 4457
+	s.Settings.Crop = [4]float64{.1, .1, .8, .8}
+	day := day(time.Now())
+	announced := Slot{"PT", "14:20", day, "Canal · " + handle, "anuncio"}
+	manual := Slot{"PTV", "16:20", day, "Manual", ""}
+	s.Schedule = []Slot{announced, manual}
+	s.Results = []Result{{Slot: announced, Prize: 7, Number: "356", Origin: "OCR"}}
+	if err := os.MkdirAll(filepath.Dir(s.previewPath()), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.previewPath(), []byte("quadro anterior"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	original := s.Settings
+	firstID := s.captureID
+	router := s.routes()
+	post := func(path string, a Action) *httptest.ResponseRecorder {
+		t.Helper()
+		body, err := json.Marshal(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest("POST", "http://"+s.address+path, strings.NewReader(string(body)))
+		r.Header.Set("Origin", "http://"+s.address)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Kyara", s.token)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		return w
+	}
+	frame := func(id string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("GET", "http://"+s.address+"/frame.jpg?captura="+id, nil))
+		return w
+	}
+	other := channels[1]
+	invalid := original
+	invalid.Port, invalid.Channel = 4458, other
+	if w := post("/api/action", Action{Op: "settings", Settings: invalid}); w.Code != 409 ||
+		s.Settings != original || s.captureID != firstID || len(s.Schedule) != 2 || s.status["youtube"] != "Ao vivo" {
+		t.Fatalf("ajuste recusado afetou a captura ou a agenda: %d, %s", w.Code, w.Body)
+	}
+	if w := post("/api/action", Action{Op: "channel", Channel: other}); w.Code != 200 {
+		t.Fatalf("troca recusada: %d, %s", w.Code, w.Body)
+	}
+	updated := original
+	updated.Channel, updated.Crop = other, [4]float64{}
+	if s.Settings != updated || s.captureID == firstID || s.password != "local" ||
+		len(s.Schedule) != 2 || s.Schedule[0] != announced || s.Schedule[1] != manual ||
+		len(s.Results) != 1 || s.Results[0].Number != "356" || s.status["reader"] != "" {
+		t.Fatal("a troca não preservou a agenda, os resultados e as preferências independentes")
+	}
+	if frame(firstID).Code != 404 || frame(s.captureID).Code != 404 {
+		t.Fatal("quadro antigo disponível após a troca")
+	}
+	if err := os.WriteFile(s.previewPath(), []byte("quadro novo"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if w := frame(s.captureID); w.Code != 200 || w.Body.String() != "quadro novo" {
+		t.Fatal("quadro da captura nova ausente", w.Code, w.Body)
+	}
+	if w := post("/api/action", Action{Op: "crop", CaptureID: firstID, Settings: original}); w.Code != 409 {
+		t.Fatal("aceitou recorte de quadro anterior", w.Code)
+	}
+	fallback := Action{Channel: other, CaptureID: s.captureID, Key: "youtube", Value: "Ao vivo", Reader: handle}
+	if w := post("/api/worker", fallback); w.Code != 200 {
+		t.Fatal("canal alternativo recusado", w.Code, w.Body)
+	}
+	if w := post("/api/action", Action{Op: "crop", CaptureID: s.captureID, Settings: original}); w.Code != 409 {
+		t.Fatal("aceitou aplicar o recorte do preferencial sobre o alternativo", w.Code)
+	}
+	fallback.Reader = other
+	if w := post("/api/worker", fallback); w.Code != 200 {
+		t.Fatal("retorno ao preferencial recusado", w.Code, w.Body)
+	}
+	updated.Crop = [4]float64{.2, .2, .5, .5}
+	if w := post("/api/action", Action{Op: "crop", CaptureID: s.captureID, Settings: updated}); w.Code != 200 {
+		t.Fatal("recorte do próprio canal recusado", w.Code, w.Body)
+	}
+	saved := &Studio{dir: s.dir}
+	if err := saved.load(); err != nil || saved.Settings != updated || saved.Crops[handle] != original.Crop || len(saved.Schedule) != 2 {
+		t.Fatal("preferência ou agenda não persistiu", err)
+	}
+	if w := post("/api/action", Action{Op: "channel", Channel: handle}); w.Code != 200 {
+		t.Fatalf("retorno ao canal original falhou: %d, %s", w.Code, w.Body)
+	}
+	if s.Settings.Crop != original.Crop || s.Crops[other] != updated.Crop {
+		t.Fatal("recortes dos canais não foram preservados")
+	}
+	stale := Action{Channel: handle, CaptureID: firstID, Key: "youtube", Value: "Ao vivo antigo", Reader: handle}
+	if w := post("/api/worker", stale); w.Code != 409 || s.status["youtube"] != "Atualizando canal" {
+		t.Fatal("resposta de captura anterior venceu a troca A-B-A", w.Code, s.status)
+	}
+	stale.CaptureID, stale.Value = s.captureID, "Ao vivo novo"
+	if w := post("/api/worker", stale); w.Code != 200 || s.status["reader"] != handle {
+		t.Fatal("captura atual não atualizou o canal em uso", w.Code, s.status)
 	}
 }
 func TestLookPairAndBingo(t *testing.T) {

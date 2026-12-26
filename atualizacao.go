@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,11 +21,28 @@ const (
 	updateRepo     = "weskleydosumare-bot/kyara-studio-3"
 	updateReleases = "https://github.com/" + updateRepo + "/releases"
 	updateAPI      = "https://api.github.com/repos/" + updateRepo + "/releases/latest"
+	updatePackage  = "Kyara-Studio-3-Windows.zip"
+	updateExe      = "Kyara-Studio-3.exe"
+	updateLimit    = 96 << 20
 )
 
 type updateInfo struct {
 	Installed, Latest, Page string
 	State                   string
+	Automatic               bool
+	asset                   releaseAsset
+}
+
+type releaseAsset struct {
+	Name   string `json:"name"`
+	URL    string `json:"browser_download_url"`
+	Digest string `json:"digest"`
+	Size   int64  `json:"size"`
+}
+
+func validDigest(value string, bytes int) bool {
+	_, err := hex.DecodeString(value)
+	return len(value) == 2*bytes && err == nil
 }
 
 func versionParts(tag string) ([3]int, bool) {
@@ -76,9 +94,10 @@ func checkRelease(ctx context.Context, client updateHTTP, installed string) (upd
 		return info, fmt.Errorf("GitHub HTTP %d", r.StatusCode)
 	}
 	var release struct {
-		Tag        string `json:"tag_name"`
-		Draft      bool   `json:"draft"`
-		Prerelease bool   `json:"prerelease"`
+		Tag        string         `json:"tag_name"`
+		Draft      bool           `json:"draft"`
+		Prerelease bool           `json:"prerelease"`
+		Assets     []releaseAsset `json:"assets"`
 	}
 	data, err := readLimited(r.Body, 1<<20)
 	if err != nil {
@@ -105,21 +124,35 @@ func checkRelease(ctx context.Context, client updateHTTP, installed string) (upd
 			break
 		}
 	}
+	if info.State == "disponivel" {
+		expectedURL := updateReleases + "/download/" + release.Tag + "/" + updatePackage
+		for _, asset := range release.Assets {
+			if asset.Name == updatePackage && asset.URL == expectedURL && asset.Size > 0 && asset.Size <= updateLimit &&
+				strings.HasPrefix(asset.Digest, "sha256:") && validDigest(strings.TrimPrefix(asset.Digest, "sha256:"), 32) {
+				info.asset, info.Automatic = asset, true
+				break
+			}
+		}
+	}
 	return info, nil
 }
 
-func updateStatus(w http.ResponseWriter, r *http.Request) {
-	client := &http.Client{
+func releaseClient() *http.Client {
+	return &http.Client{
 		Timeout: 8 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
-	info, err := checkRelease(r.Context(), client, version)
+}
+
+func (s *Studio) updateStatus(w http.ResponseWriter, r *http.Request) {
+	info, err := checkRelease(r.Context(), releaseClient(), version)
 	if err != nil {
 		http.Error(w, "Não foi possível consultar as atualizações oficiais agora.", http.StatusBadGateway)
 		return
 	}
+	info.Automatic = info.Automatic && runtime.GOOS == "windows" && !s.manual
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	json.NewEncoder(w).Encode(info)
 }

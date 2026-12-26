@@ -16,9 +16,29 @@ class OBSIndisponivel(RuntimeError):
     pass
 
 
+def abrir_obs_portatil(executavel):
+    executavel = executavel.resolve()
+    processos = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+         "[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
+         "Get-CimInstance Win32_Process -Filter \"Name = 'obs64.exe'\" -ErrorAction Stop | "
+         "ForEach-Object { $_.ExecutablePath }"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
+        creationflags=subprocess.CREATE_NO_WINDOW, timeout=8,
+    )
+    if any(Path(caminho) == executavel for caminho in processos.stdout.splitlines() if caminho):
+        return
+    subprocess.Popen([str(executavel), "--portable", "--multi"], cwd=executavel.parent)
+
+
 def abrir_obs():
     if os.name != "nt":
         raise OBSIndisponivel("--abrir-obs está disponível no Windows.")
+    portatil = config.PASTA.parent / "OBS PORTATIL" / "bin" / "64bit" / "obs64.exe"
+    configurado = Path(config.OBS_EXECUTAVEL) if config.OBS_EXECUTAVEL else None
+    if portatil.is_file() and (configurado is None or configurado.resolve() == portatil.resolve()):
+        abrir_obs_portatil(portatil)
+        return
     em_execucao = subprocess.run(
         ["tasklist", "/FI", "IMAGENAME eq obs64.exe", "/FO", "CSV", "/NH"],
         capture_output=True, check=False, creationflags=subprocess.CREATE_NO_WINDOW, timeout=8,
@@ -31,8 +51,8 @@ def abrir_obs():
         Path(base) / "obs-studio" / "bin" / "64bit" / "obs64.exe"
         for base in diretorios if base
     ]
-    if config.OBS_EXECUTAVEL:
-        caminhos = [Path(config.OBS_EXECUTAVEL)]
+    if configurado is not None:
+        caminhos = [configurado]
     for caminho in caminhos:
         if caminho.is_file():
             try:

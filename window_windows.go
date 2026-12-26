@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"os"
 	"os/exec"
 	"runtime"
 	"syscall"
@@ -9,6 +11,32 @@ import (
 
 func hide(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
+}
+
+func startUpdateHelper(cmd *exec.Cmd) error {
+	// Mantém o aplicador fora do grupo da central que está prestes a encerrar.
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000 | 0x01000000 | 0x00000200}
+	return cmd.Start()
+}
+
+func waitUpdateParent(pid int, ready string) error {
+	const synchronize = 0x00100000
+	parent, err := syscall.OpenProcess(synchronize, false, uint32(pid))
+	if err != nil {
+		return err
+	}
+	defer syscall.CloseHandle(parent)
+	if err := os.WriteFile(ready, nil, 0600); err != nil {
+		return err
+	}
+	state, err := syscall.WaitForSingleObject(parent, 45000)
+	if err != nil {
+		return err
+	}
+	if state != syscall.WAIT_OBJECT_0 {
+		return errors.New("a central não encerrou a tempo para atualizar")
+	}
+	return nil
 }
 
 // DPAPI protege somente a senha informada no formulário deste perfil.

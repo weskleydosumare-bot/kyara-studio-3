@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -17,7 +18,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -26,12 +26,11 @@ import (
 var resources embed.FS
 
 type Action struct {
-	Selection                                             *uint64
-	Reader                                                string
 	Rank                                                  *PublicRanking
 	History                                               []PriorWinner
 	Note                                                  string
 	Op, Scene, Focus, Password, Key, Value, Last, Channel string
+	CaptureID, Reader                                     string
 	Reset, Replace                                        bool
 	ID                                                    int64
 	Settings                                              Preferences
@@ -65,10 +64,14 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Dados inválidos.", 400)
 		return
 	}
+	if a.CaptureID != "" && a.CaptureID != s.captureID {
+		http.Error(w, "Canal alterado.", 409)
+		return
+	}
 	persist := false
 	var err error
 	if worker {
-		if (a.Channel != "" && a.Channel != s.Settings.Channel) || (a.Selection != nil && *a.Selection != s.selection) {
+		if a.Channel != "" && a.Channel != s.Settings.Channel {
 			http.Error(w, "Canal alterado.", 409)
 			return
 		}
@@ -85,10 +88,7 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 			s.status[a.Key] = a.Value
 			if a.Key == "youtube" {
 				s.checked = now.UnixMilli()
-				s.reader = ""
-				if slices.Contains(channels, a.Reader) {
-					s.reader = a.Reader
-				}
+				s.status["reader"] = a.Reader
 			}
 		}
 		if a.Last != "" {
@@ -212,15 +212,35 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 				err = errors.New("Cena desconhecida.")
 			}
 		case "channel":
-			err = s.preferChannel(a.Channel)
-		case "crop":
-			err = s.saveChannelCrop(a.Channel, a.Selection, a.Settings.Crop)
-		case "settings":
-			if a.Selection != nil && *a.Selection != s.selection {
-				err = errors.New("O canal mudou. Confira os ajustes atuais antes de salvar.")
+			if !slices.Contains(channels, a.Channel) {
+				err = errors.New("Selecione um canal da lista.")
 				break
 			}
+			v := s.Settings
+			v.Channel = a.Channel
+			err = s.savePreferences(v)
+		case "crop":
+			if a.CaptureID != s.captureID {
+				err = errors.New("O canal mudou. Selecione o recorte no novo quadro.")
+				break
+			}
+			if !validCrop(a.Settings.Crop) {
+				err = errors.New("Recorte inválido.")
+				break
+			}
+			if a.Settings.Crop != [4]float64{} && (!s.Settings.Running || s.status["reader"] != s.Settings.Channel) {
+				err = errors.New("Aguarde a imagem do canal preferencial para ajustar o recorte.")
+				break
+			}
+			v := s.Settings
+			v.Crop = a.Settings.Crop
+			err = s.savePreferences(v)
+		case "settings":
 			v := a.Settings
+			if v.Channel == "" {
+				v.Channel, v.Crop = s.Settings.Channel, s.Settings.Crop
+				v.Running = s.Settings.Running
+			}
 			v.Source = strings.TrimSpace(v.Source)
 			if !slices.Contains(channels, v.Channel) || v.Port < 1 || v.Port > 65535 || v.Source == "" || len(v.Source) > 80 || len(a.Password) > 512 {
 				err = errors.New("Revise o canal, a porta e a fonte de texto.")
@@ -262,18 +282,9 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 					break
 				}
 			}
-			previousChannel := s.Settings.Channel
-			if err = s.preferChannel(v.Channel); err != nil {
-				break
-			}
-			if previousChannel != v.Channel {
-				v.Crop = s.Settings.Crop
-			}
-			s.Settings = v
-			persist = true
+			err = s.savePreferences(v)
 		case "power":
 			s.Settings.Running = !s.Settings.Running
-			s.markChannelChanged()
 			persist = true
 		case "retry":
 			select {
@@ -310,11 +321,53 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		json.NewEncoder(w).Encode(map[string]any{"prefs": s.Settings, "selection": s.selection, "password": s.password, "scene": z.Scene, "latest": latest, "text": text, "day": z.Day, "slots": z.Schedule, "results": z.Results, "now": z.Now})
+		json.NewEncoder(w).Encode(map[string]any{"prefs": s.Settings, "captureID": s.captureID, "password": s.password, "scene": z.Scene, "latest": latest, "text": text, "day": z.Day, "slots": z.Schedule, "results": z.Results, "now": z.Now})
 	} else {
 		json.NewEncoder(w).Encode(z)
 	}
 }
+func validCrop(c [4]float64) bool {
+	return c == [4]float64{} || c[0] >= 0 && c[1] >= 0 && c[2] >= 0.03 && c[3] >= 0.03 && c[0]+c[2] <= 1.00001 && c[1]+c[3] <= 1.00001
+}
+
+func (s *Studio) savePreferences(v Preferences) error {
+	previous, previousCrops := s.Settings, s.Crops
+	channelChanged := v.Channel != previous.Channel
+	if channelChanged {
+		s.Crops = maps.Clone(previousCrops)
+		if s.Crops == nil {
+			s.Crops = make(map[string][4]float64)
+		}
+		s.Crops[previous.Channel] = previous.Crop
+		v.Crop = s.Crops[v.Channel]
+		if !validCrop(v.Crop) {
+			v.Crop = [4]float64{}
+		}
+	}
+	s.Settings = v
+	if err := s.save(); err != nil {
+		s.Settings, s.Crops = previous, previousCrops
+		return errors.New("Não foi possível gravar os dados no perfil do Windows.")
+	}
+	if channelChanged {
+		oldFrame := s.previewPath()
+		s.captureID = rand.Text()
+		s.status["youtube"] = "Atualizando canal"
+		delete(s.status, "reader")
+		s.status["ocr"] = "Aguardando quadro do canal"
+		delete(s.status, "ocrCheck")
+		s.status["voice"] = "Em espera"
+		s.status["agenda"] = "Atualizando agenda"
+		s.checked = 0
+		_ = os.Remove(oldFrame)
+	}
+	return nil
+}
+
+func (s *Studio) previewPath() string {
+	return filepath.Join(s.dir, "motor", "frame-"+s.captureID+".jpg")
+}
+
 func (s *Studio) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/", s.handle)
@@ -323,8 +376,9 @@ func (s *Studio) routes() http.Handler {
 	mux.HandleFunc("POST /api/guardian/ocr", s.guardianReadImage)
 	mux.HandleFunc("GET /api/guardian/modelos", s.guardianModelList)
 	mux.HandleFunc("POST /api/guardian/assessor", s.guardianAnalyze)
-	mux.HandleFunc("GET /api/atualizacao", updateStatus)
+	mux.HandleFunc("GET /api/atualizacao", s.updateStatus)
 	mux.HandleFunc("POST /api/atualizacao/pasta", s.openDownloads)
+	mux.HandleFunc("POST /api/atualizacao/instalar", s.installUpdate)
 	mux.HandleFunc("GET /media/kiara.webm", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "video/webm")
 		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
@@ -332,18 +386,12 @@ func (s *Studio) routes() http.Handler {
 	})
 	mux.HandleFunc("/frame.jpg", func(w http.ResponseWriter, r *http.Request) {
 		s.Lock()
-		selection, running := s.selection, s.Settings.Running
+		capture, p := s.captureID, s.previewPath()
 		s.Unlock()
-		if !running {
+		if requested := r.URL.Query().Get("captura"); requested != "" && requested != capture {
 			http.NotFound(w, r)
 			return
 		}
-		if requested, ok := r.URL.Query()["selection"]; ok &&
-			(len(requested) != 1 || requested[0] != strconv.FormatUint(selection, 10)) {
-			http.NotFound(w, r)
-			return
-		}
-		p := filepath.Join(s.dir, "motor", previewFilename(selection))
 		if info, e := os.Stat(p); e != nil || time.Since(info.ModTime()) > time.Minute {
 			http.NotFound(w, r)
 			return
@@ -375,6 +423,12 @@ func open(url string) {
 	}
 }
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "-aplicar-atualizacao-validada" {
+		if err := runUpdate(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	base := os.Getenv("LOCALAPPDATA")
 	if base == "" {
 		base, _ = os.UserConfigDir()
@@ -400,7 +454,9 @@ func main() {
 		defer file.Close()
 		log.SetOutput(file)
 	}
-	s := &Studio{address: fmt.Sprintf("127.0.0.1:%d", *port), dir: *dir, mode: "auto", token: rand.Text(), retry: make(chan struct{}, 1), quit: make(chan struct{}, 1), status: map[string]string{"engine": "Iniciando", "obs": "Aguardando", "youtube": "Aguardando o leitor", "voice": "Aguardando", "ocr": "Aguardando"}}
+	s := &Studio{address: fmt.Sprintf("127.0.0.1:%d", *port), dir: *dir, mode: "auto", manual: *manual,
+		token: rand.Text(), bootID: rand.Text(), captureID: rand.Text(), retry: make(chan struct{}, 1), quit: make(chan struct{}, 1),
+		status: map[string]string{"engine": "Iniciando", "obs": "Aguardando", "youtube": "Aguardando o leitor", "voice": "Aguardando", "ocr": "Aguardando"}}
 	url := "http://" + s.address + "/"
 	ln, e := net.Listen("tcp4", s.address)
 	if e != nil {
@@ -440,6 +496,9 @@ func main() {
 	go s.observeGuardian(ctx)
 	srv := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 5 * time.Second}
 	go srv.Serve(ln)
+	if !*manual && runtime.GOOS == "windows" {
+		go removeCompletedUpdates()
+	}
 	log.Print("Kyara Studio ", version, " ", url)
 	if !*quiet {
 		open(url)

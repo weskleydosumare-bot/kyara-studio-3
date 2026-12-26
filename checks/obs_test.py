@@ -66,6 +66,9 @@ print('OBS v5 · criação, preservação de cena, troca, reconexão e deduplica
 
 
 from unittest.mock import patch
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import obs_updater
 
 def restart_when_obs_closes():
     adapter=StudioOBS('http://127.0.0.1:18863')
@@ -88,3 +91,29 @@ def restart_when_obs_closes():
 
 restart_when_obs_closes()
 print('OBS v5 · abertura automática retomada após queda, com intervalo e respeito à configuração')
+
+
+def abrir_a_copia_portatil():
+    with TemporaryDirectory() as base:
+        perfil = Path(base)
+        portatil = perfil / "OBS PORTATIL" / "bin" / "64bit" / "obs64.exe"
+        portatil.parent.mkdir(parents=True)
+        portatil.touch()
+        outro_obs = perfil / "outro OBS" / "obs64.exe"
+        with patch.object(obs_updater.config, "PASTA", perfil / "motor"), \
+             patch.object(obs_updater.config, "OBS_EXECUTAVEL", ""), \
+             patch.object(obs_updater, "os", SimpleNamespace(name="nt")), \
+             patch.object(obs_updater.subprocess, "CREATE_NO_WINDOW", 0, create=True), \
+             patch("obs_updater.subprocess.run") as processos, \
+             patch("obs_updater.subprocess.Popen") as abrir:
+            processos.return_value.stdout = str(outro_obs) + "\n"
+            obs_updater.abrir_obs()
+            abrir.assert_called_once_with([str(portatil.resolve()), "--portable", "--multi"], cwd=portatil.resolve().parent)
+            abrir.reset_mock()
+            processos.return_value.stdout += str(portatil.resolve()) + "\n"
+            obs_updater.abrir_obs()
+            abrir.assert_not_called()
+
+
+abrir_a_copia_portatil()
+print("OBS Portátil · abre com outro OBS em execução e preserva a instância portátil existente")
