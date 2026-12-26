@@ -30,22 +30,26 @@ jobs:
       - name: Testar as regras da central
         run: go test -count=1 -v ./...
       - run: go vet ./...
-      - name: Testar histórico, leitor e OBS simulado
+      - name: Preparar motor e testar histórico, leitor e OBS simulado
         run: |
-          python -m pip install "numpy>=1.26,<3" "lxml>=5,<7" "obsws-python>=1.8,<2" "websockets>=14,<17" "opencv-contrib-python>=4.10,<5" "av>=15,<18"
+          python -m pip install -r motor/requirements.txt "websockets>=14,<17"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           foreach ($test in "look","rio","history","reader","obs") {
             python "checks/${test}_test.py"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
-      - name: Conferir OCR dos seis canais e captura sem áudio
+      - name: Validar PaddleOCR nos seis canais e captura sem áudio
+        env:
+          PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK: "True"
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
         run: |
           if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
             choco install ffmpeg --yes --no-progress
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             $env:PATH = "C:\ProgramData\chocolatey\bin;" + $env:PATH
           }
-          python checks/ocr_test.py
+          python checks/ocr_test.py --real
       - name: Compilar o mesmo aplicativo da central
         run: go build -trimpath -buildvcs=false -ldflags="-s -w -H windowsgui" -o Kyara-Studio-3.exe .
       - name: Conferir mesa e transmissão no Chromium

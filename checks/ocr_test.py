@@ -239,6 +239,9 @@ def native(model_dir):
                 rows,msg=reader.read(image,slot,channel=channel,announced=slot)
                 actual=[rows[i][0] for i in sorted(rows)]
                 assert actual==list(expected), (channel,slot['Name'],msg,actual)
+                check=Verify()
+                accepted=[value for pts in (0,1,2) for _,value,_ in check.video(rows,pts)]
+                assert len(accepted)==7 and set(accepted)==set(expected), (channel,slot['Name'],rows)
                 print(f'{channel} · {slot["Name"]} · 7/7 OCR nativo',flush=True)
         image,_,_=table(5,FED,model=True,wrong_date=True)
         assert not reader.read(image,FED,channel=CHANNELS[5],announced=FED)[0]

@@ -32,6 +32,22 @@ def with_federal_time(heading,slot):
 def animal(number): return ((int(number[-2:]) or 100)-1)//4+1
 
 
+def trim_header(image):
+    """Remove apenas margens quase uniformes antes de reconhecer a linha do cabeçalho."""
+    import numpy as np
+    if not image.size:return image
+    edge=np.concatenate((image[0],image[-1],image[:,0],image[:,-1])).astype(np.int16)
+    background=np.median(edge,axis=0).astype(np.int16)
+    if np.mean(np.max(np.abs(edge-background),axis=1)>24)>.10:return image
+    contrast=np.max(np.abs(image.astype(np.int16)-background),axis=2)
+    ys,xs=np.where(contrast>55)
+    if len(xs)<16:return image
+    height=int(ys.max()-ys.min()+1)
+    if height<5 or xs.max()-xs.min()<5:return image
+    py,px=min(3,max(2,height//4)),min(8,max(4,height//2))
+    return image[max(0,ys.min()-py):ys.max()+py+1,max(0,xs.min()-px):xs.max()+px+1]
+
+
 def combine_rows(slot, readings):
     """Preenche lacunas entre recortes da mesma tabela e descarta ambiguidades."""
     result, ambiguous = {}, set()
@@ -78,7 +94,7 @@ class Board:
         import cv2
         im=cv2.resize(self.cropped(frame,crop),(1440,810),interpolation=cv2.INTER_CUBIC)
         (a,b,c,d),n,g,centers,r=layout
-        boxes=[im[b*3:d*3,a*3:c*3]]
+        boxes=[trim_header(im[b*3:d*3,a*3:c*3])]
         for y in centers:
             for l,u in (n,g):
                 boxes.append(im[(y+dy-r)*3:(y+dy+r)*3,l*3:u*3])
@@ -101,7 +117,7 @@ class Board:
         im=cv2.resize(self.cropped(frame,crop),(900,506),interpolation=cv2.INTER_CUBIC)
         # A faixa estreita cortava os dois últimos dígitos do ano da Federal.
         # Variar só a altura, mantendo a data inteira nos três recortes.
-        boxes=[im[top:top+32,55:415] for top in (87,90,98)]
+        boxes=[trim_header(im[top:top+32,55:415]) for top in (87,90,98)]
         for offset in (0,5,10):
             for row in range(7):
                 mid=164+round(row*49.5)+offset
@@ -220,7 +236,7 @@ class Board:
                 heading=short+' '+announced['Time']
                 score=conf
             if not DATE.search(heading):
-                if require_date or not context:return {},'Aguardando data de '+slot['Name']
+                if require_date or not context or '/' in heading:return {},'Aguardando data de '+slot['Name']
                 heading+=' '+date.fromisoformat(slot['Day']).strftime('%d/%m/%Y')
         if k==3 and not require_date and context and re.search(r'\d\d/\d\d$',heading):
             heading+='/'+slot['Day'][:4]
