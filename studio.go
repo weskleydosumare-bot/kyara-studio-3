@@ -39,6 +39,7 @@ type Result struct {
 }
 type Guess struct {
 	ID                     int64
+	PlacedAt               int64 `json:",omitempty"`
 	Day, Kind, Value, Slot string
 }
 type Hit struct {
@@ -65,6 +66,7 @@ type Data struct {
 	Schedule []Slot
 	Results  []Result
 	Guesses  []Guess
+	Music    Music
 }
 type Studio struct {
 	guardian    guardianJournal
@@ -102,7 +104,7 @@ type State struct {
 }
 
 func defaults() Data {
-	return Data{Settings: Preferences{Channel: handle, Port: 4455, Source: "Texto_Resultado", Voice: true, Running: true, Switch: true, Alert: true, Startup: true}}
+	return Data{Settings: Preferences{Channel: handle, Port: 4455, Source: "Texto_Resultado", Voice: true, Running: true, Switch: true, Alert: true, Startup: true}, Music: Music{Volume: 25}}
 }
 func (s *Studio) save() error {
 	data, err := json.MarshalIndent(s.Data, "", "  ")
@@ -207,7 +209,11 @@ func group(n string) int {
 	return (x-1)/4 + 1
 }
 func match(g Guess, r Result) (bool, bool) {
-	if g.Day != r.Day || g.ID >= r.At || g.ID >= r.start().UnixMilli() || g.Slot != "" && g.Slot != r.Name {
+	placed := g.PlacedAt
+	if placed == 0 {
+		placed = g.ID
+	}
+	if g.Day != r.Day || placed >= r.At || placed >= r.start().UnixMilli() || g.Slot != "" && g.Slot != r.Name {
 		return false, false
 	}
 	first := r.Prize == 1
@@ -226,7 +232,7 @@ func (s *Studio) state(now time.Time) State {
 		s.autoAt = time.Time{}
 	}
 	z := State{Channels: channels, BootID: s.bootID, CaptureID: s.captureID, Version: version, Now: now.UnixMilli(), Clock: now.Format("15:04:05"), Day: day(now), Mode: s.mode, Scene: "espera", Stage: "Espera", Status: s.status, Last: s.last, Checked: s.checked, Conflict: s.conflict, Hits: []Hit{}}
-	z.Data = Data{Settings: s.Settings, Schedule: s.agenda(now), Results: []Result{}, Guesses: []Guess{}, Pending: []Review{}}
+	z.Data = Data{Settings: s.Settings, Schedule: s.agenda(now), Results: []Result{}, Guesses: []Guess{}, Pending: []Review{}, Music: s.Music}
 	for _, q := range s.Pending {
 		if q.Result.Day == z.Day {
 			z.Pending = append(z.Pending, q)
@@ -332,7 +338,8 @@ func (s *Studio) guess(g Guess, now time.Time) error {
 		return errors.New("Confira os algarismos do palpite.")
 	}
 	g.Day = day(now)
-	g.ID = now.UnixMilli()
+	g.PlacedAt = now.UnixMilli()
+	g.ID = g.PlacedAt
 	for _, v := range s.Guesses {
 		if v.Day == g.Day && v.Kind == g.Kind && v.Value == g.Value && v.Slot == g.Slot {
 			return errors.New("Este palpite já está na lista.")
@@ -344,6 +351,31 @@ func (s *Studio) guess(g Guess, now time.Time) error {
 	s.Guesses = append(s.Guesses, g)
 	return nil
 }
+
+func (s *Studio) addGuesses(list []Guess, now time.Time) error {
+	if len(list) < 1 || len(list) > 25 {
+		return errors.New("Selecione de um a 25 palpites.")
+	}
+	previous := s.Guesses
+	for _, g := range list {
+		if g.Slot != "" && !slices.ContainsFunc(s.agenda(now), func(slot Slot) bool {
+			return slot.Day == day(now) && slot.Name == g.Slot && slot.start().After(now)
+		}) {
+			s.Guesses = previous
+			return errors.New("Escolha uma rodada de hoje que ainda não começou.")
+		}
+		if err := s.guess(g, now); err != nil {
+			s.Guesses = previous
+			return err
+		}
+	}
+	if err := s.save(); err != nil {
+		s.Guesses = previous
+		return errors.New("Não foi possível salvar os palpites no perfil local.")
+	}
+	return nil
+}
+
 func (s *Studio) record(r Result, now time.Time, replace bool) (bool, error) {
 	if !r.valid() || r.Day != day(now) || !digits.MatchString(r.Number) || len(r.Number) < 3 || len(r.Number) > 5 || r.Prize < 1 || r.Prize > 7 {
 		return false, errors.New("Confira a rodada, a posição e o número.")
