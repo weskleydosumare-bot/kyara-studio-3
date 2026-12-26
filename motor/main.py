@@ -144,11 +144,11 @@ def publish(channel,slot,check,hits,archive=False,*,capture_id=None):
             check.sent.discard((prize,number))
     return accepted
 
-def targets(slot,reader):
+def targets(slot,reader,*,live=False):
     from board import PAIRED
     if slot['Day']!=state['day']:return []
     daily={s['Name']:s for s in state['slots'] if s['Day']==slot['Day']}
-    primary=daily.get(slot['Name'],slot)
+    primary=slot if live else daily.get(slot['Name'],slot)
     result=[primary]
     if (CHANNELS.index(reader) in PAIRED or reader==CHANNELS[2]) and not slot['Name'].startswith('LOOK'):
         pair=daily.get('LOOK '+primary['Time'][:2])
@@ -456,7 +456,7 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None):
             if not strict and any(a['Day']==slot['Day'] and not a['Name'].startswith('LOOK ') and
                 slot_time(slot)+1200<slot_time(a)<=now+600 for a in state['slots']):break
             messages=[]
-            rounds=ocr_window(state,now) if strict else targets(slot,reader)
+            rounds=ocr_window(state,now) if strict else targets(slot,reader,live=True)
             if not rounds:break
             area=state['prefs']['Crop'] if reader==channel else None
             readings=board.read_all(frame,rounds,area,reader,None if strict else slot,require_date=strict)

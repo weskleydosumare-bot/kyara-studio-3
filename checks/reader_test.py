@@ -4,7 +4,7 @@ import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'motor'))
 from board import Verify,animal
 from channel import parse,schedule
-from stream_capture import FluxoAoVivo
+from stream_capture import FluxoAoVivo,Midia
 from io import BytesIO
 import queue,threading
 import main
@@ -95,6 +95,16 @@ main.state={'day':day,'slots':[ppt,look]}
 assert main.targets(ppt,CHANNELS[2])==[ppt,look]
 assert main.targets(ppt,CHANNELS[1])==[ppt]
 assert main.targets(look,CHANNELS[2])==[look]
+look19=dict(Name='LOOK 19',Time='19:20',Day=ptn['Day'])
+main.state={'day':ptn['Day'],'slots':[wrong_time,look19]}
+source=Midia('ptn-test',(),title='PTN19:30 26/12/2026')
+announced=main.identify_live(source,main.state,main.slot_time(ptn)+60)
+assert announced and announced['Time']=='19:30'
+assert main.targets(announced,CHANNELS[0],live=True)==[announced,look19]
+assert main.targets(announced,CHANNELS[0])==[wrong_time,look19]
+assert Board.decode(values,main.targets(announced,CHANNELS[0],live=True)[0],0,announced)[0]=={1:('3519',.99)}
+main.state={'day':day,'slots':[ppt,look]}
+print('A leitura da live usa o horário confirmado pelo título da transmissão')
 entry=[('0194',.99),('24',.99)]+[('',0)]*12
 def plate(title,stamp):
     return [(title,.99)]+entry+[(stamp,.99)]
@@ -184,7 +194,6 @@ assert not main.federal_due(start)
 print('Federal 7/7, horário simultâneo com a LOOK, reserva e sexto canal OK')
 
 # Uma live da LOOK já está em exibição quando começa a janela da Federal.
-from stream_capture import Midia
 from unittest.mock import patch
 import time
 
