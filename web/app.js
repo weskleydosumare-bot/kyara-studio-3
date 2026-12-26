@@ -59,7 +59,7 @@ function status(key,name,page){
  return `<button data-go="${page}" class="st ${style}"><span><i></i>${name}</span><b>${esc(t)}</b></button>`
 }
 function render(data){
- const init=!z, changedPreview=!init&&(data.CaptureID!==z.CaptureID||data.Status.reader!==z.Status.reader)
+ const init=!z, changedPreview=!init&&(data.CaptureID!==z.CaptureID||data.PreviewID!==z.PreviewID||data.Status.reader!==z.Status.reader)
  z=data
  if(init)settings()
  if(changedPreview)resetPreview()
@@ -168,7 +168,7 @@ $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(location.or
 const frame=$('#frame')
 let drag
 function image(){
- if(!drag)$('#video').src='/frame.jpg?'+new URLSearchParams({captura:z?.CaptureID||'',t:Date.now()})
+ if(!drag)$('#video').src='/frame.jpg?'+new URLSearchParams({captura:z?.CaptureID||'',previa:z?.PreviewID||'',t:Date.now()})
 }
 function resetPreview(){
  finishCrop(true,false)
@@ -216,12 +216,12 @@ frame.onpointermove=e=>{
 frame.onpointerup=e=>{if(e.pointerId===drag?.pointer)finishCrop(false)}
 frame.onpointercancel=frame.onlostpointercapture=e=>{if(e.pointerId===drag?.pointer)finishCrop(true)}
 window.addEventListener('blur',()=>finishCrop(true))
-$('#crop').onclick=()=>{if(canCrop()&&crop)send('crop',{CaptureID:z.CaptureID,Settings:{Crop:crop}},'Recorte atualizado')}
+$('#crop').onclick=()=>{if(canCrop()&&crop)send('crop',{CaptureID:z.CaptureID,PreviewID:z.PreviewID,Settings:{Crop:crop}},'Recorte atualizado')}
 $('#resetcrop').onclick=()=>{
  if(!z)return
  crop=[0,0,0,0]
  box(crop)
- send('crop',{CaptureID:z.CaptureID,Settings:{Crop:crop}},'Quadro completo')
+ send('crop',{CaptureID:z.CaptureID,PreviewID:z.PreviewID,Settings:{Crop:crop}},'Quadro completo')
 }
 // O endereço pode abrir direto no leitor. Inicialize os controles antes de pedir o primeiro quadro.
 window.onhashchange=()=>go(location.hash.slice(1))

@@ -4,6 +4,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from urllib.request import Request,build_opener,ProxyHandler
 from urllib.error import HTTPError
+from uuid import uuid4
 import config
 from channel import catalog,merge_catalogs,parse,live_slot,archived_frame,CHANNELS,DATE
 from stream_capture import ErroCaptura,resolver,capturar
@@ -386,12 +387,13 @@ def select_live(jobs,prefer_federal,keep_watching=None):
         return (media,slot,reader),errors
     return fallback,errors
 
-def preview_path(capture_id):
-    return Path('frame-'+capture_id+'.jpg')
+def preview_path(capture_id,preview_id=''):
+    suffix='-'+preview_id if preview_id else ''
+    return Path('frame-'+capture_id+suffix+'.jpg')
 
-def save_preview(frame,capture_id):
+def save_preview(frame,capture_id,preview_id=''):
     import cv2
-    target=preview_path(capture_id)
+    target=preview_path(capture_id,preview_id)
     temporary=target.with_suffix('.tmp')
     try:
         ok,image=cv2.imencode('.jpg',frame)
@@ -401,13 +403,13 @@ def save_preview(frame,capture_id):
     except OSError:
         pass
 
-def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None):
+def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,preview_id=''):
     import detector
     global placar
     if capture_id is None:capture_id=state.get('captureID','')
     stop,finished=threading.Event(),threading.Event()
     def notify(key,value,**data):
-        if not stop.is_set():return capture_status(channel,capture_id,key,value,**data)
+        if not stop.is_set():return capture_status(channel,capture_id,key,value,PreviewID=preview_id,**data)
     video,audio,words=queue.Queue(1),queue.Queue(2),queue.Queue()
     generic=config.MODO_PLACAR
     if generic:
@@ -436,7 +438,7 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None):
             except queue.Empty:continue
             if not watching(channel,capture_id):break
             if time.monotonic()-at>8:continue
-            save_preview(frame,capture_id)
+            save_preview(frame,capture_id,preview_id)
             heard=[]
             while not words.empty():
                 vals,t=words.get()
@@ -476,11 +478,12 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None):
         stop.set()
         active.clear()
         for t in tasks:t.join(timeout=2)
-        for path in (preview_path(capture_id),preview_path(capture_id).with_suffix('.tmp')):
+        preview=preview_path(capture_id,preview_id)
+        for path in (preview,preview.with_suffix('.tmp')):
             try:path.unlink(missing_ok=True)
             except OSError:pass
-        capture_status(channel,capture_id,'voice','Em espera' if enabled else 'Desativada')
-        capture_status(channel,capture_id,'ocr','Em espera')
+        capture_status(channel,capture_id,'voice','Em espera' if enabled else 'Desativada',PreviewID=preview_id)
+        capture_status(channel,capture_id,'ocr','Em espera',PreviewID=preview_id)
 
 def live():
     from stream_capture import url_da_live
@@ -552,10 +555,12 @@ def live():
                     while current and current_capture():
                         media,slot,reader=current
                         label='Placar' if config.MODO_PLACAR else 'Identificando quadro' if slot.get('OCRHeader') else slot['Name']
-                        capture_status(channel,capture_id,'youtube','Ao vivo · '+label+' · '+reader,Reader=reader)
+                        preview_id=uuid4().hex
+                        capture_status(channel,capture_id,'youtube','Ao vivo · '+label+' · '+reader,
+                                       Reader=reader,PreviewID=preview_id)
                         capture_started=time.monotonic()
                         current=monitor(media,channel,slot,reader,
-                            find_replacement if slot else None,capture_id=capture_id)
+                            find_replacement if slot else None,capture_id=capture_id,preview_id=preview_id)
                         ended=time.monotonic()
                         if not current and slot and (slot.get('OCRHeader') or ended-capture_started<5):
                             retry_at[(reader,media.id)]=ended+30

@@ -205,7 +205,7 @@ def handoff():
         if CHANNELS[0] in url:return Midia('look',(),title='LOOK 21:20 26/12/26')
         if active.is_set() and CHANNELS[4] in url:
             return Midia('federal',(),title='Federal ao vivo 26/12/2026')
-    def play(media,preferred,item,reader,find,*,capture_id):
+    def play(media,preferred,item,reader,find,*,capture_id,preview_id):
         observed.append((media.id,reader))
         if media.id=='federal':raise EndTest
         active.set()
@@ -227,13 +227,15 @@ print('Troca automática da LOOK em andamento para a Federal OK')
 
 def preferred_handoff():
     observed=[]
+    previews=[]
     ready=threading.Event()
     class EndTest(BaseException):pass
     def resolve(url,*,parada):
         if CHANNELS[0] in url and ready.is_set():return Midia('preferido',(),title='LOOK 21:20 26/12/26')
         if CHANNELS[1] in url:return Midia('reserva',(),title='LOOK 21:20 26/12/26')
-    def play(media,preferred,item,reader,find,*,capture_id):
+    def play(media,preferred,item,reader,find,*,capture_id,preview_id):
         observed.append((media.id,reader))
+        previews.append(preview_id)
         if media.id=='preferido':raise EndTest
         ready.set()
         deadline=time.monotonic()+3
@@ -250,6 +252,7 @@ def preferred_handoff():
         try:main.live()
         except EndTest:pass
     assert observed==[('reserva',CHANNELS[1]),('preferido',CHANNELS[0])]
+    assert len(set(previews))==2 and all(len(value)==32 for value in previews)
 preferred_handoff()
 
 # Uma consulta pendente perde a vez na troca e o processo anterior é encerrado.
@@ -322,16 +325,16 @@ import selecionar_area
 
 def selecionar_quadro_do_canal():
     estado = {"Settings": {"Channel": CHANNELS[0], "Running": True, "Port": 4457},
-              "Status": {"reader": CHANNELS[0]}, "CaptureID": "captura-atual"}
+              "Status": {"reader": CHANNELS[0]}, "CaptureID": "captura-atual", "PreviewID": "previa-atual"}
     with patch.object(selecionar_area.http, 'open', return_value=BytesIO(json.dumps(estado).encode())):
         captura = selecionar_area.captura_central()
-    assert captura == 'captura-atual'
+    assert captura == ('captura-atual', 'previa-atual')
     area = [.1, .2, .6, .7]
     with patch.object(selecionar_area.http, 'open', return_value=BytesIO()) as enviar:
         selecionar_area.aplicar_recorte(captura, area)
         req = enviar.call_args.args[0]
     assert req.full_url.endswith('/api/action') and req.get_header('Origin') == selecionar_area.CENTRAL
-    assert json.loads(req.data) == {"Op": "crop", "CaptureID": captura, "Settings": {"Crop": area}}
+    assert json.loads(req.data) == {"Op": "crop", "CaptureID": captura[0], "PreviewID": captura[1], "Settings": {"Crop": area}}
     erro = HTTPError(req.full_url, 409, 'Canal alterado', {}, BytesIO(b'Canal alterado.'))
     with patch.object(selecionar_area.http, 'open', side_effect=erro):
         try:

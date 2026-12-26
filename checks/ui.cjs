@@ -41,10 +41,10 @@ async function test(){
   assert.equal(await page.locator('#noframe').isVisible(),true)
 
   // A prévia deve aparecer quando o motor começa a escrever quadros.
-  let reader=initial.Settings.Channel
+  let reader=initial.Settings.Channel, previewID=''
   await page.route('**/api/state',async route=>{
    const response=await route.fetch(), data=await response.json()
-   return route.fulfill({response,json:{...data,Status:{...data.Status,reader}}})
+   return route.fulfill({response,json:{...data,PreviewID:previewID,Status:{...data.Status,reader}}})
   })
   const frameFile=path.join(home,'motor',`frame-${initial.CaptureID}.jpg`)
   fs.mkdirSync(path.dirname(frameFile),{recursive:true})
@@ -86,7 +86,10 @@ async function test(){
   }
 
   reader=initial.Channels[1]
+  previewID='a'.repeat(32)
   await page.locator('#crop-channel').getByText(/canal alternativo/).waitFor()
+  await page.waitForFunction(id=>new URL(document.querySelector('#video').src,location.href).searchParams.get('previa')===id,previewID)
+  await page.locator('#noframe:not([hidden])').waitFor()
   assert.equal(await page.locator('#crop').isDisabled(),true)
   await page.unroute('**/api/state')
   fs.unlinkSync(frameFile)
