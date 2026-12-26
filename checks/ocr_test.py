@@ -198,6 +198,30 @@ class OCRTests(unittest.TestCase):
             self.assertTrue(audio.empty())
             self.assertEqual(video.get_nowait()[0].shape,(240,320,3))
 
+    def test_capture_retries_video_when_combined_stream_cannot_open_audio(self):
+        import av
+        from stream_capture import ErroCaptura
+
+        video,audio=queue.Queue(1),queue.Queue(1)
+        stopped,finished=threading.Event(),threading.Event()
+        attempts=[]
+        frame=av.VideoFrame(16,16,'yuv420p')
+
+        def capture(media,stop,*,com_audio):
+            attempts.append(com_audio)
+            if com_audio:
+                raise ErroCaptura('A faixa de áudio não abriu.')
+            yield frame
+
+        with patch.object(main,'capturar',side_effect=capture):
+            main.feed(Midia('fixture',(Entrada('fixture'),),local=True),video,audio,stopped,
+                      finished=finished,notify=lambda *args:None)
+
+        self.assertEqual(attempts,[True,False])
+        self.assertEqual(video.get_nowait()[0].shape,(16,16,3))
+        self.assertTrue(audio.empty())
+        self.assertTrue(finished.is_set())
+
     def test_portal_rechecks_ocr_after_all_prizes_are_present(self):
         import look
         class EndCycle(Exception):

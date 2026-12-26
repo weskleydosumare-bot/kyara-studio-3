@@ -30,7 +30,7 @@ type Action struct {
 	History                                               []PriorWinner
 	Note                                                  string
 	Op, Scene, Focus, Password, Key, Value, Last, Channel string
-	CaptureID, Reader                                     string
+	CaptureID, PreviewID, Reader                          string
 	Reset, Replace                                        bool
 	ID                                                    int64
 	Settings                                              Preferences
@@ -70,6 +70,16 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Canal alterado.", 409)
 		return
 	}
+	newPreview := worker && a.Key == "youtube" && a.Reader != "" && a.PreviewID != ""
+	if newPreview {
+		if a.CaptureID != s.captureID || !validDigest(a.PreviewID, 16) || !slices.Contains(channels, a.Reader) {
+			http.Error(w, "Identificação da prévia inválida.", 400)
+			return
+		}
+	} else if a.PreviewID != "" && a.PreviewID != s.previewID {
+		http.Error(w, "A imagem da transmissão mudou.", 409)
+		return
+	}
 	persist := false
 	var err error
 	if worker {
@@ -90,6 +100,11 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 			s.status[a.Key] = a.Value
 			if a.Key == "youtube" {
 				s.checked = now.UnixMilli()
+				if (newPreview || a.PreviewID == "") && (a.PreviewID != s.previewID || a.Reader != s.status["reader"]) {
+					old := s.previewPath()
+					s.previewID = a.PreviewID
+					_ = os.Remove(old)
+				}
 				s.status["reader"] = a.Reader
 			}
 		}
@@ -238,7 +253,7 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 			v.Channel = a.Channel
 			err = s.savePreferences(v)
 		case "crop":
-			if a.CaptureID != s.captureID {
+			if a.CaptureID != s.captureID || a.PreviewID != s.previewID {
 				err = errors.New("O canal mudou. Selecione o recorte no novo quadro.")
 				break
 			}
@@ -370,12 +385,18 @@ func (s *Studio) savePreferences(v Preferences) error {
 	if channelChanged {
 		oldFrame := s.previewPath()
 		s.captureID = rand.Text()
-		s.status["youtube"] = "Atualizando canal"
+		s.previewID = ""
 		delete(s.status, "reader")
 		s.status["ocr"] = "Aguardando quadro do canal"
 		delete(s.status, "ocrCheck")
 		s.status["voice"] = "Em espera"
-		s.status["agenda"] = "Atualizando agenda"
+		s.status["archive"] = "Em espera"
+		if v.Running {
+			s.status["youtube"] = "Atualizando canal"
+			s.status["agenda"] = "Atualizando agenda"
+		} else {
+			s.status["youtube"] = "Pausado"
+		}
 		s.checked = 0
 		_ = os.Remove(oldFrame)
 	}
@@ -383,7 +404,11 @@ func (s *Studio) savePreferences(v Preferences) error {
 }
 
 func (s *Studio) previewPath() string {
-	return filepath.Join(s.dir, "motor", "frame-"+s.captureID+".jpg")
+	name := "frame-" + s.captureID
+	if s.previewID != "" {
+		name += "-" + s.previewID
+	}
+	return filepath.Join(s.dir, "motor", name+".jpg")
 }
 
 func (s *Studio) routes() http.Handler {
@@ -406,9 +431,11 @@ func (s *Studio) routes() http.Handler {
 	})
 	mux.HandleFunc("/frame.jpg", func(w http.ResponseWriter, r *http.Request) {
 		s.Lock()
-		capture, p := s.captureID, s.previewPath()
+		capture, preview, reader, p := s.captureID, s.previewID, s.status["reader"], s.previewPath()
 		s.Unlock()
-		if requested := r.URL.Query().Get("captura"); requested != "" && requested != capture {
+		query := r.URL.Query()
+		if query.Get("captura") != "" && query.Get("captura") != capture ||
+			query.Has("previa") && query.Get("previa") != preview || preview != "" && reader == "" {
 			http.NotFound(w, r)
 			return
 		}
