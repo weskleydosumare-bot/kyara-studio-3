@@ -75,7 +75,9 @@ class Board:
     def scan_sixth(self,frame,crop):
         import cv2
         im=cv2.resize(self.cropped(frame,crop),(900,506),interpolation=cv2.INTER_CUBIC)
-        boxes=[im[87:119,55:409],im[87:119,95:362],im[98:130,55:409]]
+        # A faixa estreita cortava os dois últimos dígitos do ano da Federal.
+        # Variar só a altura, mantendo a data inteira nos três recortes.
+        boxes=[im[top:top+32,55:415] for top in (87,90,98)]
         for offset in (0,5,10):
             for row in range(7):
                 mid=164+round(row*49.5)+offset

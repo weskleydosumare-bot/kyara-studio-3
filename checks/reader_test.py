@@ -199,3 +199,22 @@ def handoff():
     assert observed==[('look',CHANNELS[0]),('federal',CHANNELS[4])]
 handoff()
 print('Troca automática da LOOK em andamento para a Federal OK')
+
+# O segundo recorte da faixa de 900 x 506 precisa incluir a última coluna do ano.
+import types
+def full_header():
+    frame=np.zeros((506,900,3),dtype=np.uint8)
+    frame[105,390]=255
+    def predict(boxes,batch):
+        assert len(boxes)==45 and batch==15
+        return [('FEDERAL 20:00 23/12/2026' if box.max() else 'FEDERAL 20:00 23/12/20',.99)
+                for box in boxes[:3]]+lines*3
+    b=Board.__new__(Board)
+    b.predict=predict
+    cv=types.SimpleNamespace(INTER_CUBIC=1,resize=lambda image,size,interpolation:image)
+    with patch.dict(sys.modules,cv2=cv):
+        assert len(b.read(frame,fed,None,CHANNELS[5],fed)[0])==7
+    wrong=[('FEDERAL 20:00 23/12/2026',.99),('FEDERAL 20:00 23/12/2025',.99),('',0)]
+    assert not Board.sixth(wrong+lines*3,fed)[0]
+full_header()
+print('Data inteira no sexto canal e rejeição de ano conflitante OK')
