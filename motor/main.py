@@ -1,5 +1,6 @@
 """Serviço local de captura, conferência e integração da Kyara Studio."""
 import json,logging,os,sys,threading,time,re,queue
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from urllib.request import Request,build_opener,ProxyHandler
 from urllib.error import HTTPError
@@ -43,9 +44,14 @@ def status(key,value,**data):
     except OSError as exc:
         log.warning('Estado %s %s',key,type(exc).__name__)
 
-def watching(channel):
-    p=state['prefs']
-    return p['Running'] and p['Channel']==channel
+def watching(channel,capture_id=None):
+    snapshot=state
+    p=snapshot['prefs']
+    return (p['Running'] and p['Channel']==channel
+            and (capture_id is None or snapshot.get('captureID','')==capture_id))
+
+def capture_status(channel,capture_id,key,value,**data):
+    return status(key,value,Channel=channel,CaptureID=capture_id or '',**data)
 
 def ordered(preferred):
     return [preferred]+[ch for ch in CHANNELS if ch!=preferred]
@@ -57,55 +63,64 @@ def ocr_complete(slot):
     return len({r['Prize'] for r in state['results'] if r['Name']==slot['Name']
                 and r['Day']==slot['Day'] and r.get('Origin','').startswith(('OCR','Arquivo do canal'))})==7
 
-def refresh_catalogs(channel,today):
-    from concurrent.futures import ThreadPoolExecutor,as_completed
+def refresh_catalogs(channel,today,capture_id):
     catalogs={}
+    stop=threading.Event()
+    def current():
+        return watching(channel,capture_id) and state['day']==today
     with ThreadPoolExecutor(max_workers=3) as pool:
-        futures={pool.submit(catalog,c):c for c in ordered(channel)}
-        for job in as_completed(futures):
-            c=futures[job]
-            try:
-                entries=job.result()
-                slots=[parse(e.get('title'),e.get('id')) for e in entries]
-                daily=sum(1 for a in slots if a and a['Day']==today)
-                catalogs[c]=entries
-                label=f'{daily} anúncios hoje'
-            except Exception as exc:
-                log.warning('Agenda %s %s',c,type(exc).__name__)
-                label='Sem resposta'
-            if not watching(channel) or state['day']!=today:return 0
-            status('channel'+str(CHANNELS.index(c)),label,Channel=channel)
-    if not watching(channel) or state['day']!=today:return 0
+        futures={pool.submit(catalog,c,parada=stop):c for c in ordered(channel)}
+        pending=set(futures)
+        try:
+            while pending and current():
+                done,pending=wait(pending,timeout=.2,return_when=FIRST_COMPLETED)
+                for job in done:
+                    if not current():return 0
+                    c=futures[job]
+                    try:
+                        entries=job.result()
+                        slots=[parse(e.get('title'),e.get('id')) for e in entries]
+                        daily=sum(1 for a in slots if a and a['Day']==today)
+                        catalogs[c]=entries
+                        label=f'{daily} anúncios hoje'
+                    except Exception as exc:
+                        log.warning('Agenda %s %s',c,type(exc).__name__)
+                        label='Sem resposta'
+                    capture_status(channel,capture_id,'channel'+str(CHANNELS.index(c)),label)
+        finally:
+            stop.set()
+            for job in pending:job.cancel()
+    if not current():return 0
     result=merge_catalogs({c:catalogs[c] for c in ordered(channel) if c in catalogs},today)
-    response=status('agenda',f'{len(catalogs)}/{len(CHANNELS)} canais consultados',Schedule=result,Channel=channel)
+    response=capture_status(channel,capture_id,'agenda',f'{len(catalogs)}/{len(CHANNELS)} canais consultados',Schedule=result)
     if not response:return 15
     for slot in sorted(response['slots'],key=complete):
         if (slot['Day']==today and slot['Video'] and not ocr_complete(slot)
             and slot_time(slot)<time.time()-1200 and not historical.full()):
-            historical.put_nowait((channel,slot))
+            historical.put_nowait((channel,capture_id,slot))
     return 300 if len(catalogs)==len(CHANNELS) else 60
 
 def refresh():
     due=0
     previous=None
     while True:
-        channel=state['prefs']['Channel']
-        key=channel,state['day']
-        if not watching(channel) or (previous==key and time.time()<due):
+        snapshot=state
+        key=snapshot['prefs']['Channel'],snapshot['day'],snapshot.get('captureID','')
+        if not snapshot['prefs']['Running'] or (previous==key and time.time()<due):
             time.sleep(1)
             continue
         previous=key
-        try:wait=refresh_catalogs(channel,key[1])
+        try:delay=refresh_catalogs(*key)
         except (OSError,ValueError,KeyError) as exc:
             log.warning('Agenda: %s',type(exc).__name__)
-            wait=15
-        due=time.time()+wait
+            delay=15
+        due=time.time()+delay
 
-def store(channel,slot,prize,number,origin):
-    if not watching(channel) or slot['Day']!=state['day']:return
-    return send(Channel=channel,Result={**slot,'Prize':prize,'Number':number,'Origin':origin})
+def store(channel,slot,prize,number,origin,capture_id=None):
+    if not watching(channel,capture_id) or slot['Day']!=state['day']:return
+    return send(Channel=channel,CaptureID=capture_id or '',Result={**slot,'Prize':prize,'Number':number,'Origin':origin})
 
-def publish(channel,slot,check,hits,archive=False):
+def publish(channel,slot,check,hits,archive=False,*,capture_id=None):
     accepted=[]
     for prize,number,origin in hits:
         if any(r['Day']==slot['Day'] and r['Name']==slot['Name'] and r['Prize']==prize and r['Number']==number
@@ -115,7 +130,7 @@ def publish(channel,slot,check,hits,archive=False):
         for delay in (0,.25,.75):
             if delay:time.sleep(delay)
             try:
-                response=store(channel,slot,prize,number,'Arquivo do canal' if archive else origin)
+                response=store(channel,slot,prize,number,'Arquivo do canal' if archive else origin,capture_id)
             except OSError as exc:
                 log.warning('Publicação OCR %s %s',slot['Name'],type(exc).__name__)
                 continue
@@ -140,47 +155,47 @@ def targets(slot,reader):
         if pair and abs(slot_time(primary)-slot_time(pair))<=600:result.append(pair)
     return result
 
-def recover_recording(channel,item,reader,frames):
+def recover_recording(channel,item,reader,frames,*,capture_id=None):
     rounds=targets(item,reader)
     checks={slot['Name']:Verify() for slot in rounds}
     audit=OcrAudit()
     for index,frame in enumerate(frames):
-        if not watching(channel) or item['Day']!=state['day'] or active.is_set():break
+        if not watching(channel,capture_id) or item['Day']!=state['day'] or active.is_set():break
         area=state['prefs']['Crop'] if reader==channel else None
         readings=board.read_all(frame,rounds,area,reader,item)
         for slot,(rows,_) in zip(rounds,readings):
             if slot_time(slot)>time.time():continue
             check=checks[slot['Name']]
             hits=list(check.video(rows,index))
-            audit.add(slot,publish(channel,slot,check,hits,archive=True))
+            audit.add(slot,publish(channel,slot,check,hits,archive=True,capture_id=capture_id))
         if checks and all(len({prize for prize,_ in check.sent})==7 for check in checks.values()):
             break
     summary=audit.summary(state['results'])
-    if summary:status('ocrCheck',summary)
+    if summary:capture_status(channel,capture_id,'ocrCheck',summary)
     return {name:len({prize for prize,_ in check.sent}) for name,check in checks.items()}
 
 def recover():
     finished=set()
     last_day=None
     while True:
-        channel,item=historical.get()
+        channel,capture_id,item=historical.get()
         if item['Day']!=state['day']:continue
         if item['Day']!=last_day:
             finished.clear()
             last_day=item['Day']
         reader=item['Source'].split(' · ')[-1]
         key=item['Video'],item['Name']
-        if reader not in CHANNELS or key in finished or not watching(channel) or ocr_complete(item):continue
-        while active.is_set() and watching(channel) and item['Day']==state['day']:time.sleep(2)
-        if not watching(channel) or item['Day']!=state['day']:continue
+        if reader not in CHANNELS or key in finished or not watching(channel,capture_id) or ocr_complete(item):continue
+        while active.is_set() and watching(channel,capture_id) and item['Day']==state['day']:time.sleep(2)
+        if not watching(channel,capture_id) or item['Day']!=state['day']:continue
         try:
             frames=archived_frame(item['Video'],(.96,.94,.92,.89,.84,.78,.70,.60))
-            counts=recover_recording(channel,item,reader,frames)
+            counts=recover_recording(channel,item,reader,frames,capture_id=capture_id)
             if counts.get(item['Name'])==7:finished.add(key)
             label=' • '.join(f'{name} · {n}/7' for name,n in counts.items())
-            status('archive',label or 'Aguardando gravação')
+            capture_status(channel,capture_id,'archive',label or 'Aguardando gravação')
         except Exception as ex:
-            status('archive','Gravação indisponível · nova tentativa')
+            capture_status(channel,capture_id,'archive','Gravação indisponível · nova tentativa')
             log.warning("Arquivo %s",type(ex).__name__)
 
 def portal_monitor(key,portal):
@@ -193,11 +208,12 @@ def portal_monitor(key,portal):
         try:
             snapshot=state
             channel=snapshot['prefs']['Channel']
+            capture_id=snapshot.get('captureID','')
             if last_day!=snapshot['day']:
                 last_day=snapshot['day']
                 reviewed.clear()
-            if not watching(channel):
-                report(key,'Pausado')
+            if not watching(channel,capture_id):
+                capture_status(channel,capture_id,key,'Pausado')
             else:
                 slots={s['Name']:s for s in snapshot['slots'] if s['Day']==snapshot['day'] and
                        (s['Name'].startswith('LOOK ') if key=='look' else s['Name'] in names)}
@@ -211,7 +227,7 @@ def portal_monitor(key,portal):
                 if missing or to_review:
                     # A primeira página válida preenche lacunas ou confere o OCR da mesma posição.
                     for source in ('Certo','Fácil','Loterias'):
-                        if not (missing or to_review) or not watching(channel):break
+                        if not (missing or to_review) or not watching(channel,capture_id):break
                         try:
                             body=get_one(source,portal.SOURCES[source])
                             if not body:continue
@@ -227,7 +243,7 @@ def portal_monitor(key,portal):
                                     to_review.discard(position)
                                     continue
                                 if position not in missing and position not in to_review:continue
-                                response=send(Channel=channel,Result={**due[name],'Prize':i,'Number':number,
+                                response=send(Channel=channel,CaptureID=capture_id,Result={**due[name],'Prize':i,'Number':number,
                                     'Origin':('Rio' if key=='rio' else 'LOOK')+' · '+source})
                                 if response:
                                     if position in to_review:
@@ -238,7 +254,7 @@ def portal_monitor(key,portal):
                 matched=sum(same and pos in saved and saved[pos]['Number']==number
                             for pos,(number,same) in reviewed.items())
                 detail=(' · em busca' if missing else '')+(f' · {matched} conferidos após OCR' if matched else '')
-                status(key,f'{count-len(missing)}/{count} prêmios'+detail if count else 'Aguardando rodada')
+                capture_status(channel,capture_id,key,f'{count-len(missing)}/{count} prêmios'+detail if count else 'Aguardando rodada')
                 upcoming=[slot_time(s)-time.time() for n,s in slots.items() if n not in due]
                 delay=max(.5,min([12 if missing else 30]+upcoming))
         except Exception as ex:
@@ -252,11 +268,12 @@ def voice():
     _,Whisper=preparar_voz()
     return Whisper(config.MODELO_WHISPER,device='cpu',compute_type='int8',cpu_threads=3)
 
-def speak(inp,out,stop):
+def speak(inp,out,stop,*,notify=None):
     global whisper
+    if notify is None:notify=report
     try:
         if whisper is None:whisper=voice()
-        report('voice','Ouvindo · 3 s')
+        notify('voice','Ouvindo · 3 s')
         while not stop.is_set():
             try:block,pts=inp.get(timeout=.4)
             except queue.Empty:continue
@@ -275,9 +292,10 @@ def speak(inp,out,stop):
             out.put((values,pts))
     except Exception as e:
         log.warning("Voz %s",type(e).__name__)
-        report('voice','Falha · OCR continua')
+        notify('voice','Falha · OCR continua')
 
-def feed(media,video,audio,stop,*,com_audio=True,finished=None):
+def feed(media,video,audio,stop,*,com_audio=True,finished=None,notify=None):
+    if notify is None:notify=status
     try:
         import av,numpy as np
         modes=(True,False) if com_audio and len(media.entradas)>1 else (com_audio,)
@@ -307,9 +325,9 @@ def feed(media,video,audio,stop,*,com_audio=True,finished=None):
                 log.warning("Fim da captura %s",type(ex).__name__)
                 if stop.is_set():return
                 if use_audio and len(modes)>1 and not decoded:
-                    status('voice','Áudio indisponível · leitura pela imagem')
+                    notify('voice','Áudio indisponível · leitura pela imagem')
                     continue
-                status('youtube','Falha de captura · nova tentativa')
+                notify('youtube','Falha de captura · nova tentativa')
     finally:
         (finished if finished is not None else stop).set()
 
@@ -344,11 +362,16 @@ def identify_live(media,snapshot,now):
     candidates=ocr_window(snapshot,now)
     if candidates:return {**candidates[0],'OCRHeader':True}
 
-def select_live(jobs,prefer_federal):
+def select_live(jobs,prefer_federal,keep_watching=None):
     # Mantém outra live útil como reserva. Nunca exige concordância entre canais.
     fallback=None
     errors=0
     for reader,job in jobs.items():
+        if keep_watching is not None:
+            while not job.done():
+                if not keep_watching():return None,errors
+                wait((job,),timeout=.2)
+            if not keep_watching():return None,errors
         media,slot,error=job.result()
         errors+=int(error)
         if not media:continue
@@ -359,20 +382,28 @@ def select_live(jobs,prefer_federal):
         return (media,slot,reader),errors
     return fallback,errors
 
-def save_preview(frame):
+def preview_path(capture_id):
+    return Path('frame-'+capture_id+'.jpg')
+
+def save_preview(frame,capture_id):
     import cv2
+    target=preview_path(capture_id)
+    temporary=target.with_suffix('.tmp')
     try:
         ok,image=cv2.imencode('.jpg',frame)
         if ok:
-            image.tofile('frame.tmp')
-            os.replace('frame.tmp','frame.jpg')
+            image.tofile(temporary)
+            os.replace(temporary,target)
     except OSError:
         pass
 
-def monitor(media,channel,slot,reader,find_federal=None):
+def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None):
     import detector
     global placar
+    if capture_id is None:capture_id=state.get('captureID','')
     stop,finished=threading.Event(),threading.Event()
+    def notify(key,value,**data):
+        if not stop.is_set():return capture_status(channel,capture_id,key,value,**data)
     video,audio,words=queue.Queue(1),queue.Queue(2),queue.Queue()
     generic=config.MODO_PLACAR
     if generic:
@@ -388,19 +419,20 @@ def monitor(media,channel,slot,reader,find_federal=None):
     tasks=[]
     try:
         tasks=[threading.Thread(target=feed,args=(media,video,audio,stop),
-                                kwargs={'com_audio':enabled,'finished':finished},daemon=True)]
-        if enabled:tasks.append(threading.Thread(target=speak,args=(audio,words,stop),daemon=True))
-        else:status('voice','Desativada')
+                                kwargs={'com_audio':enabled,'finished':finished,'notify':notify},daemon=True)]
+        if enabled:tasks.append(threading.Thread(target=speak,args=(audio,words,stop),kwargs={'notify':notify},daemon=True))
+        else:notify('voice','Desativada')
         for t in tasks:t.start()
-        while watching(channel) and (not finished.is_set() or not video.empty()) and state['prefs']['Voice']==enabled:
+        while watching(channel,capture_id) and (not finished.is_set() or not video.empty()) and state['prefs']['Voice']==enabled:
             if strict and time.monotonic()>header_deadline:break
-            if find_federal:
-                replacement=find_federal()
+            if find_replacement:
+                replacement=find_replacement()
                 if replacement:return replacement
             try:frame,pts,at=video.get(timeout=.4)
             except queue.Empty:continue
+            if not watching(channel,capture_id):break
             if time.monotonic()-at>8:continue
-            save_preview(frame)
+            save_preview(frame,capture_id)
             heard=[]
             while not words.empty():
                 vals,t=words.get()
@@ -413,7 +445,7 @@ def monitor(media,channel,slot,reader,find_federal=None):
                     result=confirm.aceitar(detection)
                     if result and placar!=result.valor:
                         placar=result.valor
-                        status('ocr','Placar · '+placar,Last=placar)
+                        notify('ocr','Placar · '+placar,Last=placar)
                 continue
             now=time.time()
             if slot['Day']!=state['day'] or now>slot_time(slot)+5100:break
@@ -431,79 +463,104 @@ def monitor(media,channel,slot,reader,find_federal=None):
                 if rows and strict:header_deadline=time.monotonic()+30
                 hits=list(check.video(rows,pts))
                 for vals,t in heard:hits.extend(check.speech(vals,t))
-                audit.add(a,publish(channel,a,check,hits))
+                audit.add(a,publish(channel,a,check,hits,capture_id=capture_id))
             summary=audit.summary(state['results'])
             if summary and summary!=audit_text:
-                if status('ocrCheck',summary) is not None:audit_text=summary
-            status('ocr',' • '.join(messages))
+                if notify('ocrCheck',summary) is not None:audit_text=summary
+            notify('ocr',' • '.join(messages))
     finally:
         stop.set()
         active.clear()
         for t in tasks:t.join(timeout=2)
-        status('voice','Em espera' if enabled else 'Desativada')
-        status('ocr','Em espera')
+        for path in (preview_path(capture_id),preview_path(capture_id).with_suffix('.tmp')):
+            try:path.unlink(missing_ok=True)
+            except OSError:pass
+        capture_status(channel,capture_id,'voice','Em espera' if enabled else 'Desativada')
+        capture_status(channel,capture_id,'ocr','Em espera')
 
 def live():
     from stream_capture import url_da_live
-    from concurrent.futures import ThreadPoolExecutor
     retry_at={}
-    def probe(c):
+    previous_capture=None
+    def probe(c,stop):
         url=url_da_live(config.URL_LIVE) if config.MODO_PLACAR else 'https://www.youtube.com/'+c+'/live'
         try:
-            media=resolver(url)
-            if not media:return None,None,False
+            media=resolver(url,parada=stop)
+            if stop.is_set() or not media:return None,None,False
             if config.MODO_PLACAR:return media,None,False
             slot=identify_live(media,state,time.time())
             if slot and retry_at.get((c,media.id),0)<=time.monotonic():return media,slot,False
             return None,None,False
         except Exception as exc:
+            if stop.is_set():return None,None,False
             log.warning('Consulta %s %s',c,type(exc).__name__)
             return None,None,True
     with ThreadPoolExecutor(max_workers=3) as pool:
         while True:
-            channel=state['prefs']['Channel']
-            if not watching(channel):time.sleep(.8);continue
+            snapshot=state
+            channel=snapshot['prefs']['Channel']
+            capture_id=snapshot.get('captureID','')
+            def current_capture():return watching(channel,capture_id)
+            if not current_capture():time.sleep(.25);continue
+            if previous_capture!=capture_id:
+                retry_at.clear()
+                previous_capture=capture_id
             started=time.monotonic()
             retry_at={key:due for key,due in retry_at.items() if due>started}
             candidates=[channel] if config.MODO_PLACAR else ordered(channel)
-            errors=0
             try:
                 priority=not config.MODO_PLACAR and federal_due(time.time())
-                if priority:candidates=ordered(CHANNELS[4])
-                jobs={c:pool.submit(probe,c) for c in candidates}
-                current,errors=select_live(jobs,priority)
-                for pending in jobs.values():pending.cancel()
+                stop=threading.Event()
+                jobs={c:pool.submit(probe,c,stop) for c in candidates}
+                try:
+                    current,errors=select_live(jobs,priority,current_capture)
+                finally:
+                    stop.set()
+                    for job in jobs.values():job.cancel()
+                if not current_capture():continue
                 if not current:
-                    status('youtube','Falha na consulta' if errors==len(candidates) else 'Aguardando live da rodada')
-                # Enquanto a LOOK está no ar, procurar a Federal sem parar o áudio nem o OCR.
+                    capture_status(channel,capture_id,'youtube','Falha na consulta' if errors==len(candidates) else 'Aguardando live da rodada')
+                # Consultar a Federal e o preferencial sem interromper uma captura útil.
                 again=time.monotonic()+config.INTERVALO_LIVE if priority else 0
                 searches={}
-                def find_federal():
+                search_stop=threading.Event()
+                def find_replacement():
                     nonlocal again
-                    if not federal_due(time.time()):return
+                    if not current_capture():return
+                    federal=federal_due(time.time()) and slot['Name']!='FEDERAL'
+                    if not federal and reader==channel:return
                     if not searches and time.monotonic()>=again:
                         again=time.monotonic()+config.INTERVALO_LIVE
-                        searches.update({c:pool.submit(probe,c) for c in ordered(CHANNELS[4])})
+                        candidates=ordered(channel) if federal else [channel]
+                        searches.update({c:pool.submit(probe,c,search_stop) for c in candidates})
                     for c,job in list(searches.items()):
                         if not job.done():continue
                         del searches[c]
                         source,item,_=job.result()
-                        if source and item['Name']=='FEDERAL' and not item.get('OCRHeader'):return source,item,c
+                        if not source or not item or item.get('OCRHeader'):continue
+                        if federal and item['Name']=='FEDERAL':return source,item,c
+                        if (not federal and c==channel and reader!=channel and source.id!=media.id
+                            and (item['Day'],item['Name'])==(slot['Day'],slot['Name'])):
+                            return source,item,c
                 try:
-                    while current and watching(channel):
+                    playing=bool(current)
+                    while current and current_capture():
                         media,slot,reader=current
                         label='Placar' if config.MODO_PLACAR else 'Identificando quadro' if slot.get('OCRHeader') else slot['Name']
-                        status('youtube','Ao vivo · '+label+' · '+reader,Channel=channel)
+                        capture_status(channel,capture_id,'youtube','Ao vivo · '+label+' · '+reader,Reader=reader)
                         current=monitor(media,channel,slot,reader,
-                            find_federal if slot and label!='FEDERAL' else None)
+                            find_replacement if slot else None,capture_id=capture_id)
                         if slot and slot.get('OCRHeader'):retry_at[(reader,media.id)]=time.monotonic()+30
+                    if playing and current_capture():
+                        capture_status(channel,capture_id,'youtube','Aguardando live da rodada')
                 finally:
+                    search_stop.set()
                     for pending in searches.values():pending.cancel()
             except Exception as ex:
                 log.warning('Live %s',type(ex).__name__)
-                status('youtube','Falha na captura · nova tentativa')
+                capture_status(channel,capture_id,'youtube','Falha na captura · nova tentativa')
             end=max(time.monotonic()+1,started+config.INTERVALO_LIVE)
-            while watching(channel) and time.monotonic()<end:time.sleep(.25)
+            while current_capture() and time.monotonic()<end:time.sleep(.25)
 
 
 def run():

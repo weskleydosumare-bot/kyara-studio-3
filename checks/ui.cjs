@@ -41,7 +41,7 @@ async function test(){
   assert.equal(await page.locator('#noframe').isVisible(),true)
 
   // A prévia deve aparecer quando o motor começa a escrever quadros.
-  const frameFile=path.join(home,'motor','frame.jpg')
+  const frameFile=path.join(home,'motor',`frame-${initial.CaptureID}.jpg`)
   fs.mkdirSync(path.dirname(frameFile),{recursive:true})
   const jpeg=Buffer.from(
    '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUGBgYFBgYGBwkIBgcJBwYGCA'+
@@ -153,6 +153,21 @@ async function test(){
   assert.equal(await page.locator('#channels a').count(),6)
   assert.equal(await page.locator('#handle option').count(),6)
   assert.equal(await page.locator('#handle option').last().textContent(),'@palpitesdoxerifaojb')
+  await page.locator('#port').fill('4499')
+  await page.locator('#source').fill('Ajuste em edição')
+  const change=page.waitForResponse(response=>response.url()===base+'/api/action'&&response.request().postDataJSON()?.Op==='channel')
+  await page.locator('#handle').selectOption('@palpitesdoxerifaojb')
+  const changed=await (await change).json()
+  assert.equal(changed.Settings.Channel,'@palpitesdoxerifaojb')
+  assert.equal(changed.Settings.Port,initial.Settings.Port)
+  assert.equal(changed.Settings.Source,initial.Settings.Source)
+  assert.notEqual(changed.CaptureID,initial.CaptureID)
+  await page.locator('#live-channel').getByText('Atualizando canal').waitFor()
+  assert.equal(await page.locator('#port').inputValue(),'4499')
+  assert.equal(await page.locator('#source').inputValue(),'Ajuste em edição')
+  await page.reload()
+  await page.waitForFunction(()=>document.querySelector('#handle').value==='@palpitesdoxerifaojb')
+  console.log('Troca imediata de canal preserva os ajustes do OBS em edição')
   await page.locator('nav [data-go="mesa"]').click()
   await page.locator('[data-scene="resultados"]').click()
   await page.waitForSelector('[data-scene="resultados"].active')

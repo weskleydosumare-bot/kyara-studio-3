@@ -75,6 +75,7 @@ type Studio struct {
 	sync.Mutex
 	Data
 	dir, password, token, mode, address string
+	captureID                           string
 	status                              map[string]string
 	checked, pulse                      int64
 	last, conflict                      string
@@ -84,6 +85,7 @@ type State struct {
 	Delays     map[string]Ranking
 	VideoReady bool
 	Channels   []string
+	CaptureID  string
 	Data
 	Version, Day, Clock, Mode, Scene, Stage, Last, Conflict string
 	Now, Checked                                            int64
@@ -216,7 +218,7 @@ func (s *Studio) state(now time.Time) State {
 		s.mode = "auto"
 		s.autoAt = time.Time{}
 	}
-	z := State{Channels: channels, Version: version, Now: now.UnixMilli(), Clock: now.Format("15:04:05"), Day: day(now), Mode: s.mode, Scene: "espera", Stage: "Espera", Status: s.status, Last: s.last, Checked: s.checked, Conflict: s.conflict, Hits: []Hit{}}
+	z := State{Channels: channels, CaptureID: s.captureID, Version: version, Now: now.UnixMilli(), Clock: now.Format("15:04:05"), Day: day(now), Mode: s.mode, Scene: "espera", Stage: "Espera", Status: s.status, Last: s.last, Checked: s.checked, Conflict: s.conflict, Hits: []Hit{}}
 	z.Data = Data{Settings: s.Settings, Schedule: s.agenda(now), Results: []Result{}, Guesses: []Guess{}, Pending: []Review{}}
 	for _, q := range s.Pending {
 		if q.Result.Day == z.Day {

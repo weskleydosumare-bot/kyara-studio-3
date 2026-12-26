@@ -29,6 +29,7 @@ type Action struct {
 	History                                               []PriorWinner
 	Note                                                  string
 	Op, Scene, Focus, Password, Key, Value, Last, Channel string
+	CaptureID, Reader                                     string
 	Reset, Replace                                        bool
 	ID                                                    int64
 	Settings                                              Preferences
@@ -62,6 +63,10 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Dados inválidos.", 400)
 		return
 	}
+	if a.CaptureID != "" && a.CaptureID != s.captureID {
+		http.Error(w, "Canal alterado.", 409)
+		return
+	}
 	persist := false
 	var err error
 	if worker {
@@ -82,6 +87,7 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 			s.status[a.Key] = a.Value
 			if a.Key == "youtube" {
 				s.checked = now.UnixMilli()
+				s.status["reader"] = a.Reader
 			}
 		}
 		if a.Last != "" {
@@ -204,28 +210,40 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 			default:
 				err = errors.New("Cena desconhecida.")
 			}
+		case "channel":
+			if !slices.Contains(channels, a.Channel) {
+				err = errors.New("Selecione um canal da lista.")
+				break
+			}
+			v := s.Settings
+			v.Channel = a.Channel
+			err = s.savePreferences(v)
+		case "crop":
+			if a.CaptureID != s.captureID {
+				err = errors.New("O canal mudou. Selecione o recorte no novo quadro.")
+				break
+			}
+			if !validCrop(a.Settings.Crop) {
+				err = errors.New("Recorte inválido.")
+				break
+			}
+			v := s.Settings
+			v.Crop = a.Settings.Crop
+			err = s.savePreferences(v)
 		case "settings":
 			v := a.Settings
+			if v.Channel == "" {
+				v.Channel, v.Crop = s.Settings.Channel, s.Settings.Crop
+				v.Running = s.Settings.Running
+			}
 			v.Source = strings.TrimSpace(v.Source)
 			if !slices.Contains(channels, v.Channel) || v.Port < 1 || v.Port > 65535 || v.Source == "" || len(v.Source) > 80 || len(a.Password) > 512 {
 				err = errors.New("Revise o canal, a porta e a fonte de texto.")
 				break
 			}
-			c := v.Crop
-			if c != [4]float64{} && (c[0] < 0 || c[1] < 0 || c[2] < 0.03 || c[3] < 0.03 || c[0]+c[2] > 1.00001 || c[1]+c[3] > 1.00001) {
+			if !validCrop(v.Crop) {
 				err = errors.New("Recorte inválido.")
 				break
-			}
-			if v.Channel != s.Settings.Channel {
-				list := []Slot{}
-				for _, x := range s.Schedule {
-					if x.Source == "Manual" {
-						list = append(list, x)
-					}
-				}
-				s.Schedule = list
-				s.status["youtube"] = "Atualizando canal"
-				s.checked = 0
 			}
 			if v.Port != s.Settings.Port && a.Password == "" && s.password != "" {
 				err = errors.New("Informe a senha ao mudar de porta.")
@@ -259,8 +277,7 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 					break
 				}
 			}
-			s.Settings = v
-			persist = true
+			err = s.savePreferences(v)
 		case "power":
 			s.Settings.Running = !s.Settings.Running
 			persist = true
@@ -299,11 +316,45 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		json.NewEncoder(w).Encode(map[string]any{"prefs": s.Settings, "password": s.password, "scene": z.Scene, "latest": latest, "text": text, "day": z.Day, "slots": z.Schedule, "results": z.Results, "now": z.Now})
+		json.NewEncoder(w).Encode(map[string]any{"prefs": s.Settings, "captureID": s.captureID, "password": s.password, "scene": z.Scene, "latest": latest, "text": text, "day": z.Day, "slots": z.Schedule, "results": z.Results, "now": z.Now})
 	} else {
 		json.NewEncoder(w).Encode(z)
 	}
 }
+func validCrop(c [4]float64) bool {
+	return c == [4]float64{} || c[0] >= 0 && c[1] >= 0 && c[2] >= 0.03 && c[3] >= 0.03 && c[0]+c[2] <= 1.00001 && c[1]+c[3] <= 1.00001
+}
+
+func (s *Studio) savePreferences(v Preferences) error {
+	previous := s.Settings
+	channelChanged := v.Channel != previous.Channel
+	if channelChanged {
+		v.Crop = [4]float64{}
+	}
+	s.Settings = v
+	if err := s.save(); err != nil {
+		s.Settings = previous
+		return errors.New("Não foi possível gravar os dados no perfil do Windows.")
+	}
+	if channelChanged {
+		oldFrame := s.previewPath()
+		s.captureID = rand.Text()
+		s.status["youtube"] = "Atualizando canal"
+		delete(s.status, "reader")
+		s.status["ocr"] = "Aguardando quadro do canal"
+		delete(s.status, "ocrCheck")
+		s.status["voice"] = "Em espera"
+		s.status["agenda"] = "Atualizando agenda"
+		s.checked = 0
+		_ = os.Remove(oldFrame)
+	}
+	return nil
+}
+
+func (s *Studio) previewPath() string {
+	return filepath.Join(s.dir, "motor", "frame-"+s.captureID+".jpg")
+}
+
 func (s *Studio) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/", s.handle)
@@ -320,7 +371,13 @@ func (s *Studio) routes() http.Handler {
 		http.ServeFile(w, r, filepath.Join(s.dir, "media", "kiara.webm"))
 	})
 	mux.HandleFunc("/frame.jpg", func(w http.ResponseWriter, r *http.Request) {
-		p := filepath.Join(s.dir, "motor", "frame.jpg")
+		s.Lock()
+		capture, p := s.captureID, s.previewPath()
+		s.Unlock()
+		if requested := r.URL.Query().Get("captura"); requested != "" && requested != capture {
+			http.NotFound(w, r)
+			return
+		}
 		if info, e := os.Stat(p); e != nil || time.Since(info.ModTime()) > time.Minute {
 			http.NotFound(w, r)
 			return
@@ -377,7 +434,7 @@ func main() {
 		defer file.Close()
 		log.SetOutput(file)
 	}
-	s := &Studio{address: fmt.Sprintf("127.0.0.1:%d", *port), dir: *dir, mode: "auto", token: rand.Text(), retry: make(chan struct{}, 1), quit: make(chan struct{}, 1), status: map[string]string{"engine": "Iniciando", "obs": "Aguardando", "youtube": "Aguardando o leitor", "voice": "Aguardando", "ocr": "Aguardando"}}
+	s := &Studio{address: fmt.Sprintf("127.0.0.1:%d", *port), dir: *dir, mode: "auto", token: rand.Text(), captureID: rand.Text(), retry: make(chan struct{}, 1), quit: make(chan struct{}, 1), status: map[string]string{"engine": "Iniciando", "obs": "Aguardando", "youtube": "Aguardando o leitor", "voice": "Aguardando", "ocr": "Aguardando"}}
 	url := "http://" + s.address + "/"
 	ln, e := net.Listen("tcp4", s.address)
 	if e != nil {

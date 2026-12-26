@@ -59,7 +59,29 @@ def url_da_live(url):
     return urlunsplit((parsed.scheme, parsed.netloc, path, parsed.query, ""))
 
 
-def resolver(url, *, so_live=True):
+def executar_consulta(comando, *, timeout, parada=None, **opcoes):
+    if parada is None:
+        return subprocess.run(comando, capture_output=True, timeout=timeout, **opcoes)
+    if parada.is_set():
+        return None
+    prazo = time.monotonic() + timeout
+    with subprocess.Popen(comando, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **opcoes) as processo:
+        try:
+            while not parada.is_set():
+                restante = prazo - time.monotonic()
+                if restante <= 0:
+                    raise subprocess.TimeoutExpired(comando, timeout)
+                try:
+                    saida, erro = processo.communicate(timeout=min(restante, 0.25))
+                except subprocess.TimeoutExpired:
+                    continue
+                return subprocess.CompletedProcess(comando, processo.returncode, saida, erro)
+        finally:
+            if processo.poll() is None:
+                processo.kill()
+
+
+def resolver(url, *, so_live=True, parada=None):
     comando = [
         sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-playlist",
         "--no-warnings", "--skip-download", "--dump-single-json",
@@ -69,10 +91,12 @@ def resolver(url, *, so_live=True):
         "--", url,
     ]
     try:
-        proc = subprocess.run(comando, capture_output=True,creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0, text=True, encoding="utf-8",
-                              errors="replace", timeout=30, check=False)
+        proc = executar_consulta(comando, parada=parada, creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0,
+                                 text=True, encoding="utf-8", errors="replace", timeout=30)
     except subprocess.TimeoutExpired as erro:
         raise ErroCaptura("O YouTube demorou para responder.") from erro
+    if proc is None:
+        return None
     if proc.returncode:
         if so_live and SEM_LIVE.search(proc.stderr):
             return None

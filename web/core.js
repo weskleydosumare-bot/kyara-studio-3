@@ -13,6 +13,7 @@ export async function state(action){
  const options=action
   ?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(action)}
   :{cache:'no-store',signal:AbortSignal.timeout(4000)}
+ if(action?.Op==='channel')options.signal=AbortSignal.timeout(6000)
  const r=await fetch(action?'/api/action':'/api/state',options)
  if(!r.ok)throw Error(await r.text())
  return r.json()

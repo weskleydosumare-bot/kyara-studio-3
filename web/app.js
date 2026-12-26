@@ -6,16 +6,17 @@ $('#mark').innerHTML=brand
 $('nav').innerHTML=Object.keys(tabs).map(k=>`<button data-go="${k}">${icon(k)}${tabs[k][0]}</button>`).join('')
 $('#animals').innerHTML=animals.map((a,i)=>i?`<button data-group="${pad(i)}">${face(i)}<b>${a}</b><span>${pad(i)}</span></button>`:'').join('')
 $('#prize').innerHTML=Array.from({length:7},(_,i)=>`<option value="${i+1}">${i+1}º prêmio</option>`).join('')
-let z,timer,crop,tab='mesa',lastRequest=0
+let z,timer,crop,tab='mesa',lastRequest=0,changingChannel=false
 function toast(t){clearTimeout(timer);$('#toast').textContent=t;$('#toast').hidden=false;timer=setTimeout(()=>$('#toast').hidden=true,4500)}
 function go(page){
  if(!Object.hasOwn(tabs,page))page='mesa'
+ const entering=tab!==page
  tab=page
  if(page!='leitor')finishCrop(true)
  document.querySelectorAll('main>section').forEach(el=>el.hidden=el.id!=page)
  document.querySelectorAll('nav button').forEach(el=>el.classList.toggle('selected',el.dataset.go==page))
  $('#title').textContent=tabs[page][0];location.hash=page;window.scrollTo(0,0)
- if(z&&page=='ajustes')settings()
+ if(z&&entering&&page=='ajustes')settings()
  if(page=='leitor')image()
  enterMaintenance(page)
 }
@@ -23,12 +24,20 @@ function settings(){
  const s=z.Settings
  options('#handle',z.Channels.map(c=>'<option>'+esc(c)+'</option>').join(''))
  $('#port').value=s.Port;$('#source').value=s.Source;$('#handle').value=s.Channel
+ $('#handle').disabled=changingChannel
  for(const id of ['Launch','Switch','Alert','Voice','Remember','Startup'])$('#'+id).checked=s[id]
 }
 async function send(Op,data={},message=''){
  let v=++lastRequest
- try{let fresh=await state({Op,...data});if(v==lastRequest)render(fresh);if(message)toast(message);return true}
- catch(e){toast(e.message);return false}
+ try{
+  const fresh=await state({Op,...data})
+  if(v===lastRequest){lastRequest++;render(fresh)}
+  if(message)toast(message)
+  return true
+ }catch(e){
+  toast(Op==='channel'&&e.name==='TimeoutError'?'A central ainda não confirmou a troca do canal.':e.message)
+  return false
+ }
 }
 function options(id,contents){
  const el=$(id),v=el.value;html(el,contents)
@@ -42,13 +51,18 @@ function status(key,name,page){
  return `<button data-go="${page}" class="st ${style}"><span><i></i>${name}</span><b>${esc(t)}</b></button>`
 }
 function render(data){
- let init=!z;z=data
+ const init=!z, changedPreview=!init&&(data.CaptureID!==z.CaptureID||data.Status.reader!==z.Status.reader)
+ z=data
  if(init)settings()
+ if(changedPreview)resetPreview()
+ if(!changingChannel)$('#handle').value=z.Settings.Channel
  renderMaintenance(data)
  $('#date').textContent=new Date(z.Now).toLocaleDateString('pt-BR',{weekday:'long',day:'numeric',month:'long',timeZone:'America/Fortaleza'})
  $('#clock').textContent=z.Clock+'  •  BRT'
  $('#power').textContent=z.Settings.Running?'Pausar leitor':'Retomar leitor'
- $('#channel').href='https://www.youtube.com/'+z.Settings.Channel+'/live'
+ const reader=z.Settings.Running&&z.Status.reader
+ $('#channel').href='https://www.youtube.com/'+(reader||z.Settings.Channel)+'/live'
+ $('#live-channel').textContent=reader?`Leitor em ${reader}`:z.Settings.Running?(z.Status.youtube||'Aguardando live'):'Leitor pausado'
  $('#error').hidden=!z.Pending.length&&!z.Conflict&&!z.Status.engine.startsWith('Falha')
  $('#error').textContent=z.Conflict||(z.Pending.length?z.Pending.length+' posições aguardam conferência em Resultados.':z.Status.engine+' · consulte Leitor da live.')
  $('#scene-label').textContent=z.Stage+(z.Focus?' · '+z.Focus.Name:'')+(z.Mode==='auto'?'':' · temporário')
@@ -124,9 +138,20 @@ $('#kind').onchange=e=>{
 $('#number-form').onsubmit=async e=>{e.preventDefault();if(await bet($('#number').value))$('#number').value=''}
 $('#plan').onsubmit=e=>{e.preventDefault();send('slot',{Slot:{Day:$('#which').value,Time:$('#hour').value,Name:$('#name').value}},'Horário atualizado')}
 $('#publish').onsubmit=async e=>{e.preventDefault();if(await send('result',{Result:{Number:$('#value').value,Prize:+$('#prize').value},Replace:$('#replace').checked,Focus:$('#round').value},'Posição registrada')){$('#value').value='';$('#replace').checked=false}}
+$('#handle').onchange=async e=>{
+ if(!z||changingChannel)return
+ const select=e.target
+ changingChannel=select.disabled=true
+ try{
+  await send('channel',{Channel:select.value},'Canal preferencial salvo')
+ }finally{
+  select.value=z.Settings.Channel
+  changingChannel=select.disabled=false
+ }
+}
 $('#prefs').onsubmit=async e=>{
  e.preventDefault()
- const Settings={...z.Settings,Channel:$('#handle').value.trim().replace(/^https:\/\/(?:www\.)?youtube\.com\//,'').split('/')[0],Port:+$('#port').value,Source:$('#source').value}
+ const Settings={Port:+$('#port').value,Source:$('#source').value}
  for(let k of ['Launch','Switch','Voice','Alert','Remember','Startup'])Settings[k]=$('#'+k).checked
  if(await send('settings',{Settings,Password:$('#pwd').value},'Configurações salvas'))$('#pwd').value=''
 }
@@ -134,7 +159,19 @@ $('#sound').onclick=()=>new Audio('/bingo.wav').play().catch(()=>toast('Verifiqu
 $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(location.origin+'/tv');toast('Endereço copiado')}catch{prompt('Endereço da saída',location.origin+'/tv')}}
 const frame=$('#frame')
 let drag
-function image(){if(!drag)$('#video').src='/frame.jpg?'+Date.now()}
+function image(){
+ if(!drag)$('#video').src='/frame.jpg?'+new URLSearchParams({captura:z?.CaptureID||'',t:Date.now()})
+}
+function resetPreview(){
+ finishCrop(true,false)
+ crop=undefined
+ $('#video').hidden=true
+ $('#video').removeAttribute('src')
+ $('#noframe').hidden=false
+ $('#crop').disabled=true
+ box()
+ if(tab=='leitor')image()
+}
 $('#video').onload=()=>{$('#video').hidden=false;$('#noframe').hidden=true;box(crop||z?.Settings.Crop)}
 $('#video').onerror=()=>{$('#video').hidden=true;$('#noframe').hidden=false;$('#box').hidden=true}
 function box(c){
@@ -143,7 +180,7 @@ function box(c){
  ;['left','top','width','height'].forEach((k,i)=>$('#box').style[k]=c[i]*100+'%')
 }
 function xy(e){let b=frame.getBoundingClientRect();return [(e.clientX-b.left)/b.width,(e.clientY-b.top)/b.height].map(n=>Math.max(0,Math.min(1,n)))}
-function finishCrop(cancelled){
+function finishCrop(cancelled,refresh=true){
  if(!drag)return
  const {pointer,previous}=drag
  drag=null
@@ -153,7 +190,7 @@ function finishCrop(cancelled){
   box(crop||z?.Settings.Crop)
  }
  $('#crop').disabled=!crop
- if(tab=='leitor')image()
+ if(refresh&&tab=='leitor')image()
 }
 frame.onpointerdown=e=>{
  if($('#video').hidden||drag||e.button!==0)return
@@ -170,8 +207,13 @@ frame.onpointermove=e=>{
 frame.onpointerup=e=>{if(e.pointerId===drag?.pointer)finishCrop(false)}
 frame.onpointercancel=frame.onlostpointercapture=e=>{if(e.pointerId===drag?.pointer)finishCrop(true)}
 window.addEventListener('blur',()=>finishCrop(true))
-$('#crop').onclick=()=>send('settings',{Settings:{...z.Settings,Crop:crop}},'Recorte atualizado')
-$('#resetcrop').onclick=()=>{crop=[0,0,0,0];box(crop);send('settings',{Settings:{...z.Settings,Crop:crop}},'Quadro completo')}
+$('#crop').onclick=()=>{if(z&&crop)send('crop',{CaptureID:z.CaptureID,Settings:{Crop:crop}},'Recorte atualizado')}
+$('#resetcrop').onclick=()=>{
+ if(!z)return
+ crop=[0,0,0,0]
+ box(crop)
+ send('crop',{CaptureID:z.CaptureID,Settings:{Crop:crop}},'Quadro completo')
+}
 // O endereço pode abrir direto no leitor. Inicialize os controles antes de pedir o primeiro quadro.
 window.onhashchange=()=>go(location.hash.slice(1))
 go(location.hash.slice(1))

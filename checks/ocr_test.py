@@ -159,7 +159,7 @@ class OCRTests(unittest.TestCase):
         kind=CHANNELS[2]
         snapshot={'day':DAY,'slots':[RIO,LOOK], 'results':[],
                   'prefs':{'Running':True,'Channel':kind,'Crop':None,'Voice':False}}
-        def feed(media,video,audio,stop,*,com_audio,finished):
+        def feed(media,video,audio,stop,*,com_audio,finished,notify):
             self.assertFalse(com_audio)
             video.put((image,1,time.monotonic()))
             finished.set()

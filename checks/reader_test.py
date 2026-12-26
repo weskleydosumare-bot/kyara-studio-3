@@ -177,11 +177,11 @@ def handoff():
     observed=[]
     active=threading.Event()
     class EndTest(BaseException):pass
-    def resolve(url):
+    def resolve(url,*,parada):
         if CHANNELS[0] in url:return Midia('look',(),title='LOOK 21:20 26/12/26')
         if active.is_set() and CHANNELS[4] in url:
             return Midia('federal',(),title='Federal ao vivo 26/12/2026')
-    def play(media,preferred,item,reader,find):
+    def play(media,preferred,item,reader,find,*,capture_id):
         observed.append((media.id,reader))
         if media.id=='federal':raise EndTest
         active.set()
@@ -200,6 +200,57 @@ def handoff():
     assert observed==[('look',CHANNELS[0]),('federal',CHANNELS[4])]
 handoff()
 print('Troca automática da LOOK em andamento para a Federal OK')
+
+def preferred_handoff():
+    observed=[]
+    ready=threading.Event()
+    class EndTest(BaseException):pass
+    def resolve(url,*,parada):
+        if CHANNELS[0] in url and ready.is_set():return Midia('preferido',(),title='LOOK 21:20 26/12/26')
+        if CHANNELS[1] in url:return Midia('reserva',(),title='LOOK 21:20 26/12/26')
+    def play(media,preferred,item,reader,find,*,capture_id):
+        observed.append((media.id,reader))
+        if media.id=='preferido':raise EndTest
+        ready.set()
+        deadline=time.monotonic()+3
+        while time.monotonic()<deadline:
+            following=find()
+            if following:return following
+            time.sleep(.01)
+        raise EndTest
+    snapshot={'day':lk['Day'],'slots':[lk],'results':[], 'captureID':'preferencia',
+              'prefs':{'Running':True,'Channel':CHANNELS[0]}}
+    with patch.object(main,'state',snapshot),patch.object(main,'resolver',resolve), \
+         patch.object(main,'monitor',play),patch.object(main,'report',lambda *a,**kw:None), \
+         patch.object(main.config,'INTERVALO_LIVE',0),patch.object(main.time,'time',lambda:main.slot_time(lk)+5):
+        try:main.live()
+        except EndTest:pass
+    assert observed==[('reserva',CHANNELS[1]),('preferido',CHANNELS[0])]
+preferred_handoff()
+
+# Uma consulta pendente perde a vez na troca e o processo anterior é encerrado.
+from concurrent.futures import ThreadPoolExecutor
+import subprocess
+from stream_capture import executar_consulta
+
+checks=iter((True,False))
+assert main.select_live({CHANNELS[0]:Future()},False,lambda:next(checks,False))==(None,0)
+stop=threading.Event()
+launched=threading.Event()
+processes=[]
+real_popen=subprocess.Popen
+def launch(*args,**opts):
+    process=real_popen(*args,**opts)
+    processes.append(process)
+    launched.set()
+    return process
+with ThreadPoolExecutor(max_workers=1) as pool, patch('stream_capture.subprocess.Popen',side_effect=launch):
+    job=pool.submit(executar_consulta,[sys.executable,'-c','import time; time.sleep(10)'],timeout=10,parada=stop)
+    try:assert launched.wait(4)
+    finally:stop.set()
+    assert job.result(timeout=4) is None
+    assert processes[0].poll() is not None
+print('Retorno ao canal preferencial e cancelamento da consulta antiga OK')
 
 # O segundo recorte da faixa de 900 x 506 precisa incluir a última coluna do ano.
 import types
