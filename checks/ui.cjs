@@ -69,6 +69,25 @@ async function test(){
   await page.locator('#guardian-componentes').getByText('Modo manual').waitFor()
   assert.equal(await page.locator('#guardian-federal-total').innerText(),'0/7')
   assert.equal(await page.locator('#guardian-canais .guardian-row').count(),6)
+  await page.locator('#guardian-ai').getByRole('heading',{name:'KIARA GUARDIAN AI'}).waitFor()
+  assert.equal(await page.locator('#guardian-ai-analyze').isDisabled(),true)
+  let localAIAvailable=false
+  await page.route('**/api/guardian/modelos',route=>route.fulfill({json:{
+   available:localAIAvailable,models:localAIAvailable?['modelo-local:1']:[],components:{obs:'OBS Studio'}
+  }}))
+  await page.locator('#guardian-ai-list').click()
+  await page.locator('#guardian-ai-status').getByText(/Ollama local está indisponível/).waitFor()
+  assert.equal(await page.locator('#guardian-ai-analyze').isDisabled(),true)
+  localAIAvailable=true
+  await page.route('**/api/guardian/assessor',route=>{
+   assert.deepEqual(route.request().postDataJSON(),{modelo:'modelo-local:1',componente:'obs'})
+   return route.fulfill({json:{hypotheses:['Confira a conexão. <b>Texto do ensaio</b>'],evidenceRefs:['E1'],insufficientEvidence:false}})
+  })
+  await page.locator('#guardian-ai-list').click()
+  await page.locator('#guardian-ai-analyze').click()
+  await page.locator('#guardian-ai-suggestions li').getByText('Confira a conexão. <b>Texto do ensaio</b>').waitFor()
+  assert.equal(await page.locator('#guardian-ai-suggestions b').count(),0)
+  console.log('KIARA GUARDIAN AI · consulta local, ausência de modelo e saída consultiva OK')
   await page.locator('#guardian-audit').click()
   await page.waitForFunction(()=>document.querySelector('#guardian-audit-out').textContent.includes('arquivos conferem'))
   const download=page.waitForEvent('download')

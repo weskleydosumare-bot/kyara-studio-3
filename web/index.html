@@ -50,6 +50,15 @@
    <article><h2>Seis canais do YouTube</h2><div id="guardian-canais" class="guardian-list"></div></article>
   </div>
   <div class="guardian-stack">
+   <article id="guardian-ai"><h2>KIARA GUARDIAN AI</h2>
+    <p>Analise o estado de um componente com um modelo instalado no Ollama deste computador. As sugestões são para conferência.</p>
+    <form id="guardian-ai-form">
+     <label>Componente<select id="guardian-ai-component" required><option value="">Aguardando a consulta</option></select></label>
+     <label>Modelo local<select id="guardian-ai-model" required disabled><option value="">Consulte os modelos instalados</option></select></label>
+     <div class="buttons"><button id="guardian-ai-list" type="button">Consultar Ollama local</button><button id="guardian-ai-analyze" type="submit" class="primary" disabled>Analisar neste computador</button></div>
+    </form>
+    <p id="guardian-ai-status" role="status"></p><ul id="guardian-ai-suggestions" hidden></ul>
+   </article>
    <article><h2>Diagnóstico local</h2><p>Confira os arquivos do motor e as mudanças recentes de estado.</p>
     <div class="buttons"><button type="button" class="primary" id="guardian-audit">Auditar arquivos</button><button type="button" id="guardian-export" disabled>Baixar diagnóstico</button></div>
     <p id="guardian-audit-out" role="status"></p>
