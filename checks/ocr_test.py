@@ -124,12 +124,12 @@ class OCRTests(unittest.TestCase):
         self.assertEqual([rows[i][0] for i in sorted(rows)],list(NUMBERS))
 
     def test_title_fallback_requires_date_in_the_image(self):
-        before=main.slot_time(RIO)
         snapshot={'day':DAY,'slots':[RIO,LOOK],'results':[]}
-        selected=main.identify_live(Midia('generic',(),title='Ao vivo'),snapshot,before)
+        selected=main.identify_live(Midia('generic',(),title='Ao vivo'),snapshot)
         self.assertTrue(selected['OCRHeader'])
-        self.assertIsNone(main.identify_live(Midia('old',(),title='Ao vivo 22/12/2026'),snapshot,before))
-        self.assertIsNone(main.identify_live(Midia('early',(),title='Ao vivo'),snapshot,before-601))
+        self.assertIsNone(main.identify_live(Midia('old',(),title='Ao vivo 22/12/2026'),snapshot))
+        unlisted=main.live_targets(selected,{'day':DAY,'slots':[]})
+        self.assertIn('COR',[s['Name'] for s in unlisted])
         image,labels,_=table(0,RIO)
         reader=marked_board(labels)
         self.assertEqual(reader.read_all(image,[RIO],channel=CHANNELS[0],require_date=True)[0][0],{})
@@ -138,6 +138,40 @@ class OCRTests(unittest.TestCase):
             accepted=marked_board(labels).read_all(image,[RIO,LOOK],channel=CHANNELS[2],require_date=True)
             self.assertEqual(len(accepted[0][0]),0 if wrong_date else 7)
             self.assertFalse(accepted[1][0])
+
+    def test_live_reads_a_different_minute_and_keeps_round_and_date(self):
+        scheduled=dict(LOOK,Name='LOOK 21',Time='21:30')
+        signal=dict(scheduled,Time='21:23')
+        for index,channel in enumerate(CHANNELS):
+            image,labels,expected=table(index,signal)
+            reader=marked_board(labels)
+            rows,_=reader.read_all(image,[scheduled],channel=channel,announced=scheduled,live=True)[0]
+            self.assertEqual([rows[i][0] for i in sorted(rows)],list(expected),channel)
+            other=dict(scheduled,Name='LOOK 19',Time='19:30')
+            self.assertFalse(reader.read_all(image,[other],channel=channel,announced=scheduled,live=True)[0][0])
+        old,labels,_=table(2,signal,wrong_date=True)
+        self.assertFalse(marked_board(labels).read_all(
+            old,[scheduled],channel=CHANNELS[2],announced=scheduled,live=True)[0][0])
+        image,labels,expected=table(2,dict(RIO,Time='29:99'))
+        rows,_=marked_board(labels).read_all(image,[RIO],channel=CHANNELS[2],live=True,require_date=True)[0]
+        self.assertEqual([rows[i][0] for i in sorted(rows)],list(expected))
+
+    def test_live_can_read_the_second_table_using_the_visible_primary_and_dated_title(self):
+        ptn=dict(RIO,Name='PTN',Time='19:30')
+        look=dict(LOOK,Name='LOOK 19',Time='19:20')
+        left=[('PTN19:30',.99)]+[(v,.99) for n in NUMBERS for v in (n,str(animal(n)))]
+        look_numbers=NUMBERS[1:6]+NUMBERS[:1]+NUMBERS[6:]
+        right=[('LOOK19:20',.99)]+[(v,.99) for n in look_numbers for v in (n,str(animal(n)))]
+        reader=Board.__new__(Board)
+        def scan(frame,layout,*args):
+            return right+[('',0),('',0)] if layout is PAIRED[0] else frame+[('',0)]
+        reader.scan=scan
+        actual=reader.read_all(left,[ptn,look],channel=CHANNELS[0],announced=ptn,live=True)
+        self.assertEqual([actual[0][0][i][0] for i in range(1,8)],list(NUMBERS))
+        self.assertEqual([actual[1][0][i][0] for i in range(1,8)],list(look_numbers))
+        no_primary=[('',0)]+left[1:]
+        self.assertFalse(reader.read_all(no_primary,[ptn,look],channel=CHANNELS[0],
+                                         announced=ptn,live=True)[1][0])
 
     def test_silent_visual_confirmation_does_not_count_duplicate_frames(self):
         check=Verify()
@@ -183,6 +217,15 @@ class OCRTests(unittest.TestCase):
             self.assertEqual(counts[RIO['Name']],7)
             self.assertEqual([r['Number'] for r in snapshot['results']],list(expected))
             self.assertTrue(all(r['Origin']=='Arquivo do canal' for r in snapshot['results']))
+            snapshot['results'].clear()
+            attempts.clear()
+            early=dict(RIO,Time='09:03')
+            image,labels,_=table(2,early)
+            with patch.object(main,'board',marked_board(labels)), \
+                 patch.object(main.time,'time',return_value=main.slot_time(RIO)-3600):
+                main.monitor(Midia('fixture',()),kind,dict(RIO,Video='fixture'),kind,preview_id='live-frame')
+            self.assertEqual([r['Number'] for r in snapshot['results']],list(expected))
+            self.assertEqual([r['Prize'] for r in snapshot['results']],list(range(1,8)))
 
     def test_capture_stays_active_when_input_has_no_audio(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -270,6 +313,11 @@ def native(model_dir):
         image,_,_=table(5,FED,model=True,wrong_date=True)
         assert not reader.read(image,FED,channel=CHANNELS[5],announced=FED)[0]
         print('Data de outra rodada rejeitada pelo OCR nativo',flush=True)
+        slot=dict(LOOK,Name='LOOK 21',Time='21:30')
+        image,_,expected=table(2,dict(slot,Time='21:23'),model=True)
+        rows,msg=reader.read_all(image,[slot],channel=CHANNELS[2],announced=slot,live=True)[0]
+        assert [rows[i][0] for i in sorted(rows)]==list(expected), (msg,rows)
+        print('LOOK 21:23 lida em 7/7 com a agenda 21:30',flush=True)
 
 
 if __name__=='__main__':

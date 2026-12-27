@@ -76,6 +76,7 @@ type Studio struct {
 	manual      bool
 	updating    bool
 	autoAt      time.Time
+	liveRounds  []Slot
 	archive     []PriorWinner
 	publicRanks map[string]PublicRanking
 	sync.Mutex
@@ -287,17 +288,26 @@ func (s *Studio) state(now time.Time) State {
 	if z.Mode == "espera" {
 		z.Focus = nil
 	}
+	live := z.Mode != "espera" && s.Settings.Running && len(s.liveRounds) > 0 && s.liveRounds[0].Day == z.Day
+	if live {
+		z.Focus = &s.liveRounds[0]
+		if len(s.liveRounds) > 1 {
+			z.Pair = &s.liveRounds[1]
+		}
+	}
 	if z.Focus != nil {
-		for _, a := range z.Schedule {
-			if a.Day == z.Focus.Day && a.look() != z.Focus.look() && (!a.start().After(now.Add(10*time.Minute)) || a.Time == z.Focus.Time) && absDuration(a.start().Sub(z.Focus.start())) <= 10*time.Minute {
-				pair := a
-				z.Pair = &pair
-				break
+		if !live {
+			for _, a := range z.Schedule {
+				if a.Day == z.Focus.Day && a.look() != z.Focus.look() && (!a.start().After(now.Add(10*time.Minute)) || a.Time == z.Focus.Time) && absDuration(a.start().Sub(z.Focus.start())) <= 10*time.Minute {
+					pair := a
+					z.Pair = &pair
+					break
+				}
 			}
 		}
 		z.Scene = "resultados"
 		z.Stage = "Apuração"
-		if now.Before(z.Focus.start()) {
+		if !live && now.Before(z.Focus.start()) {
 			z.Stage = "Preparação"
 		} else {
 			count := 0
@@ -378,10 +388,14 @@ func (s *Studio) addGuesses(list []Guess, now time.Time) error {
 }
 
 func (s *Studio) record(r Result, now time.Time, replace bool) (bool, error) {
+	return s.recordPrize(r, now, replace, false)
+}
+
+func (s *Studio) recordPrize(r Result, now time.Time, replace, live bool) (bool, error) {
 	if !r.valid() || r.Day != day(now) || !digits.MatchString(r.Number) || len(r.Number) < 3 || len(r.Number) > 5 || r.Prize < 1 || r.Prize > 7 {
 		return false, errors.New("Confira a rodada, a posição e o número.")
 	}
-	if r.start().After(now) {
+	if !live && r.start().After(now) {
 		return false, errors.New("Aguarde o horário da rodada para publicar.")
 	}
 	r.Group = group(r.Number)

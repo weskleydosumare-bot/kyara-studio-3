@@ -264,7 +264,7 @@ async function test(){
 
   // O OBS usa a mesma página de resultados, que deve se recuperar sem recarregar.
   const liveRound={Name:'PT',Time:'14:20',Day:initial.Day,Source:'Canal'}
-  const live={...initial,Scene:'resultados',Stage:'Apuração',Focus:liveRound,Pair:null,
+  const live={...initial,Now:Date.parse(initial.Day+'T13:00:00-03:00'),Scene:'resultados',Stage:'Apuração',Focus:liveRound,Pair:null,
    Results:[{...liveRound,Prize:1,Number:'4034',Group:9,Origin:'OCR',At:initial.Now}]}
   const seventh={...liveRound,Prize:7,Number:'356',Group:14,Origin:'OCR',At:initial.Now+1}
   await page.goto('about:blank')
@@ -278,6 +278,7 @@ async function test(){
   try{
    await page.goto(base+'/resultados')
    await page.locator('#board').getByText('4034',{exact:true}).waitFor()
+   await page.locator('#board').getByText('Em apuração',{exact:true}).waitFor()
    await page.locator('#board').getByText('356',{exact:true}).waitFor({timeout:10000})
    assert.ok(requests>=3)
   }finally{

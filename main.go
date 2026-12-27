@@ -39,6 +39,7 @@ type Action struct {
 	Music                                                 Music
 	Slot                                                  Slot
 	Schedule                                              []Slot
+	LiveRounds                                            []Slot
 	Result                                                Result
 }
 
@@ -87,6 +88,17 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Canal alterado.", 409)
 			return
 		}
+		live := !newPreview && a.PreviewID != "" && a.PreviewID == s.previewID &&
+			a.CaptureID == s.captureID && a.Channel == s.Settings.Channel && s.Settings.Running
+		if a.LiveRounds != nil {
+			if !live || len(a.LiveRounds) < 1 || len(a.LiveRounds) > 2 ||
+				slices.ContainsFunc(a.LiveRounds, func(slot Slot) bool { return !slot.valid() || slot.Day != day(now) }) ||
+				len(a.LiveRounds) == 2 && a.LiveRounds[0].look() == a.LiveRounds[1].look() {
+				http.Error(w, "Rodadas da live inválidas.", 409)
+				return
+			}
+			s.liveRounds = a.LiveRounds
+		}
 		if a.Rank != nil {
 			if a.Key != "rank"+a.Rank.Region || !s.acceptRanking(*a.Rank, now) {
 				http.Error(w, "Lista de atrasados inválida.", 400)
@@ -103,6 +115,7 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 				if (newPreview || a.PreviewID == "") && (a.PreviewID != s.previewID || a.Reader != s.status["reader"]) {
 					old := s.previewPath()
 					s.previewID = a.PreviewID
+					s.liveRounds = nil
 					_ = os.Remove(old)
 				}
 				s.status["reader"] = a.Reader
@@ -144,7 +157,7 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 				}
 			} else {
 				var ok bool
-				ok, err = s.record(a.Result, now, false)
+				ok, err = s.recordPrize(a.Result, now, false, live && strings.HasPrefix(a.Result.Origin, "OCR"))
 				persist = persist || ok
 				if ok && a.Result.Origin != "Arquivo do canal" {
 					s.last = fmt.Sprintf("%s · %dº · %s", a.Result.Name, a.Result.Prize, a.Result.Number)
@@ -318,6 +331,7 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 			err = s.savePreferences(v)
 		case "power":
 			s.Settings.Running = !s.Settings.Running
+			s.liveRounds = nil
 			persist = true
 		case "retry":
 			select {
@@ -346,12 +360,10 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 	if worker {
 		text := ""
 		var latest int64
-		{
-			for _, v := range z.Results {
-				if (z.Focus == nil || v.key() == z.Focus.key() || z.Pair != nil && v.key() == z.Pair.key()) && v.At >= latest {
-					latest = v.At
-					text = fmt.Sprintf("%s · %dº prêmio • %s", v.Name, v.Prize, v.Number)
-				}
+		for _, v := range s.Results {
+			if v.Day == z.Day && (z.Focus == nil || v.key() == z.Focus.key() || z.Pair != nil && v.key() == z.Pair.key()) && v.At >= latest {
+				latest = v.At
+				text = fmt.Sprintf("%s · %dº prêmio • %s", v.Name, v.Prize, v.Number)
 			}
 		}
 		json.NewEncoder(w).Encode(map[string]any{"prefs": s.Settings, "captureID": s.captureID, "password": s.password, "scene": z.Scene, "latest": latest, "text": text, "day": z.Day, "slots": z.Schedule, "results": z.Results, "now": z.Now})
@@ -382,10 +394,14 @@ func (s *Studio) savePreferences(v Preferences) error {
 		s.Settings, s.Crops = previous, previousCrops
 		return errors.New("Não foi possível gravar os dados no perfil do Windows.")
 	}
+	if !v.Running {
+		s.liveRounds = nil
+	}
 	if channelChanged {
 		oldFrame := s.previewPath()
 		s.captureID = rand.Text()
 		s.previewID = ""
+		s.liveRounds = nil
 		delete(s.status, "reader")
 		s.status["ocr"] = "Aguardando quadro do canal"
 		delete(s.status, "ocrCheck")

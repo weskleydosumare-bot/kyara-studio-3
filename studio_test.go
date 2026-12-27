@@ -316,6 +316,56 @@ func TestLookPairAndBingo(t *testing.T) {
 	}
 }
 
+func TestLiveOCRPublishesBeforeTheAgendaAndFollowsTheBoard(t *testing.T) {
+	s := &Studio{Data: defaults(), mode: "auto", dir: t.TempDir(),
+		address: "127.0.0.1:18863", token: "ensaio", captureID: "captura", status: map[string]string{}}
+	now := time.Now().In(zone)
+	rio := Slot{"PTN", "23:59", day(now), "Canal", "live"}
+	look := Slot{"LOOK 21", "21:30", day(now), "Canal", "live"}
+	preview := strings.Repeat("a", 32)
+	post := func(a Action, want int) []byte {
+		t.Helper()
+		a.Channel, a.CaptureID = handle, s.captureID
+		b, err := json.Marshal(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest("POST", "http://"+s.address+"/api/worker", strings.NewReader(string(b)))
+		r.Header.Set("X-Kyara", s.token)
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		s.routes().ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("status %d, esperado %d: %s", w.Code, want, w.Body.String())
+		}
+		return w.Body.Bytes()
+	}
+	prize := Result{Slot: rio, Prize: 7, Number: "356", Origin: "OCR"}
+	if ok, err := s.record(prize, rio.start().Add(-time.Hour), false); ok || err == nil {
+		t.Fatal("publicação fora da apuração antecipou um prêmio")
+	}
+	post(Action{Key: "youtube", Reader: handle, PreviewID: preview}, 200)
+	post(Action{Key: "ocr", LiveRounds: []Slot{rio, look}}, 409)
+	post(Action{Key: "ocr", PreviewID: preview, LiveRounds: []Slot{rio, look}}, 200)
+	body := post(Action{PreviewID: preview, Result: prize}, 200)
+	post(Action{PreviewID: preview, Result: prize}, 200)
+	var receipt struct{ Text, Scene string }
+	if err := json.Unmarshal(body, &receipt); err != nil ||
+		receipt.Scene != "resultados" || !strings.HasSuffix(receipt.Text, "7º prêmio • 356") {
+		t.Fatal("resposta do OBS", receipt, err)
+	}
+	z := s.state(rio.start().Add(-time.Hour))
+	if z.Stage != "Apuração" || z.Focus == nil || z.Focus.Name != rio.Name ||
+		z.Pair == nil || z.Pair.Name != look.Name || len(z.Results) != 1 || z.Results[0].Prize != 7 {
+		t.Fatal("placar ao vivo", z.Focus, z.Pair, z.Stage, z.Results)
+	}
+	post(Action{Key: "youtube", Reader: channels[1], PreviewID: strings.Repeat("b", 32)}, 200)
+	post(Action{PreviewID: preview, Result: Result{Slot: rio, Prize: 6, Number: "4355", Origin: "OCR"}}, 409)
+	if len(s.liveRounds) != 0 || len(s.Results) != 1 {
+		t.Fatal("a prévia anterior alterou a apuração")
+	}
+}
+
 func TestTransferencia(t *testing.T) {
 	s := &Studio{Data: defaults(), dir: t.TempDir(), mode: "auto"}
 	s.Settings.Channel = "@anterior"

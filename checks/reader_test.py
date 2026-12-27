@@ -98,13 +98,14 @@ assert main.targets(look,CHANNELS[2])==[look]
 look19=dict(Name='LOOK 19',Time='19:20',Day=ptn['Day'])
 main.state={'day':ptn['Day'],'slots':[wrong_time,look19]}
 source=Midia('ptn-test',(),title='PTN19:30 26/12/2026')
-announced=main.identify_live(source,main.state,main.slot_time(ptn)+60)
+announced=main.identify_live(source,main.state)
 assert announced and announced['Time']=='19:30'
-assert main.targets(announced,CHANNELS[0],live=True)==[announced,look19]
+assert main.live_targets(announced,main.state)[0]==announced
+assert any(s['Name']=='LOOK 19' for s in main.live_targets(announced,main.state))
 assert main.targets(announced,CHANNELS[0])==[wrong_time,look19]
-assert Board.decode(values,main.targets(announced,CHANNELS[0],live=True)[0],0,announced)[0]=={1:('3519',.99)}
+assert Board.decode(values,wrong_time,0,announced,live=True)[0]=={1:('3519',.99)}
 main.state={'day':day,'slots':[ppt,look]}
-print('A leitura da live usa o horário confirmado pelo título da transmissão')
+print('O quadro ao vivo pode divergir da hora do título ou da agenda')
 entry=[('0194',.99),('24',.99)]+[('',0)]*12
 def plate(title,stamp):
     return [(title,.99)]+entry+[(stamp,.99)]
@@ -178,22 +179,19 @@ sat=dict(fed,Day='2026-12-26',Time='21:30')
 lk=dict(sat,Name='LOOK 21',Time='21:20')
 main.state={'day':sat['Day'],'slots':[sat,lk],'results':[]}
 start=main.slot_time(sat)
-assert not main.federal_due(start-601)
-assert main.federal_due(start-600) and main.federal_due(start+1799)
-assert not main.federal_due(start+1800)
 assert main.targets(sat,CHANNELS[4])==[sat,lk]
 jobs={}
 for ch,item in [(0,lk),(4,sat)]:
     jobs[ch]=Future()
     jobs[ch].set_result(('video',item,False))
-assert main.select_live(jobs,True)[0][1]==sat
-assert main.select_live(jobs,False)[0][1]==lk
-assert main.select_live({0:jobs[0]},True)[0][1]==lk
-main.state['results']=[dict(sat,Prize=i) for i in range(1,8)]
-assert not main.federal_due(start)
-print('Federal 7/7, horário simultâneo com a LOOK, reserva e sexto canal OK')
+assert main.select_live(jobs)[0][1]==lk
+jobs[0]=Future()
+jobs[0].set_result(('video',dict(lk,OCRHeader=True),False))
+assert main.select_live(jobs)[0][1]==sat
+assert main.select_live({0:jobs[0]})[0][1]['OCRHeader']
+print('Federal 7/7, reserva e sexto canal OK')
 
-# Uma live da LOOK já está em exibição quando começa a janela da Federal.
+# Uma live da LOOK já está em exibição quando a Federal entra no ar.
 from unittest.mock import patch
 import time
 
@@ -218,7 +216,8 @@ def handoff():
     main.state.update(results=[],prefs={'Running':True,'Channel':CHANNELS[0]})
     with patch.object(main,'resolver',resolve),patch.object(main,'monitor',play), \
          patch.object(main,'report',lambda *a,**kw:None), \
-         patch.object(main.time,'time',lambda:start-(60 if active.is_set() else 650)):
+         patch.object(main.config,'INTERVALO_LIVE',0), \
+         patch.object(main.time,'time',lambda:start-3600):
         try:main.live()
         except EndTest:pass
     assert observed==[('look',CHANNELS[0]),('federal',CHANNELS[4])]
@@ -261,7 +260,7 @@ import subprocess
 from stream_capture import ErroCaptura,executar_consulta,resolver
 
 checks=iter((True,False))
-assert main.select_live({CHANNELS[0]:Future()},False,lambda:next(checks,False))==(None,0)
+assert main.select_live({CHANNELS[0]:Future()},lambda:next(checks,False))==(None,0)
 stop=threading.Event()
 launched=threading.Event()
 processes=[]
