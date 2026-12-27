@@ -249,7 +249,7 @@ class OCRTests(unittest.TestCase):
         left,labels,expected=table(5,RIO)
         right,right_labels,_=table(5,LOOK)
         first_marker=min(right_labels)
-        right_labels[first_marker]='LK-GOIAS 09:23 23/12/2026'
+        right_labels[first_marker]='LK-G0IAS 09:23 23/12/2026'
         right_labels[first_marker+1]='0994'
         right_labels[first_marker+2]=str(animal('0994')).zfill(2)
         for marker,label in right_labels.items():

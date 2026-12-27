@@ -170,7 +170,7 @@ class Board:
 
     @staticmethod
     def sixth_title(title):
-        return re.sub(r'\bLK\s*[-–]?\s*GOI[ÁA]S\b','LOOK',title,flags=re.I)
+        return re.sub(r'\bLK\s*[-–]?\s*G[O0][I1][ÁA]S\b','LOOK',title,flags=re.I)
 
     @staticmethod
     def sixth_headers(values,slot,*,live=False):
