@@ -36,11 +36,11 @@ O OBS recebe a saída gráfica em fontes Navegador. A fonte de texto GDI+ `Texto
 Com **Abrir OBS automaticamente** ativo, um OBS oficial extraído em `OBS PORTATIL` dentro do perfil da Kyara tem abertura própria. A central mantém a porta do WebSocket configurada em **OBS e ajustes** e abre essa cópia também quando outro OBS está em execução. Um caminho diferente indicado em `OBS_EXECUTAVEL` continua tendo preferência.
 
 - A agenda consulta seis canais, incluindo o Xerifão como sexta opção no painel. A data e o horário vêm dos títulos quando disponíveis. Horários de reserva aparecem como estimativas. Os ajustes manuais têm prioridade.
-- A cena muda dez minutos antes do horário e volta à espera trinta minutos depois. A busca pelos prêmios pendentes do dia continua.
-- O leitor tenta localizar uma live em ciclos de 15 segundos, sujeitos à latência do YouTube. O vídeo passa por FFmpeg, OpenCV e PaddleOCR. O faster-whisper processa blocos de três segundos.
-- O leitor confere o cabeçalho e o grupo. Uma leitura visual de alta confiança basta. Com confiança visual de pelo menos 90%, três quadros consistentes confirmam a posição mesmo sem áudio. Leituras abaixo desse patamar precisam da confirmação por voz. Uma live sem título identificado só fornece resultados quando o quadro permite conferir a data, a rodada e o horário aplicável.
-- Para Rio e LOOK, a primeira página válida pode preencher cada posição. Uma divergência com um prêmio salvo vai para revisão. As páginas são de terceiros, com disponibilidade e precisão variáveis. A Federal depende de uma imagem compatível. De dez minutos antes até trinta minutos depois da hora agendada, o leitor procura a Federal pendente mesmo quando outra live já está em andamento. Dá preferência ao canal que mostrou a Federal em 23/12. O horário do painel só completa o título sem hora de uma Federal identificada com a data correta.
-- Os palpites são locais. Grupo, dezena, centena e milhar dão BINGO exclusivamente no primeiro prêmio. Os acertos numéricos nas demais posições aparecem em **Palpites**. Somente palpites registrados antes da rodada participam.
+- A agenda programa a preparação da cena. Quando o leitor valida os prêmios de uma live, a cena automática mostra as rodadas reconhecidas no quadro, inclusive se a divulgação começar antes, atrasar ou aparecer fora da grade.
+- O leitor consulta a URL `/live` dos canais em ciclos de 15 segundos, sujeitos à latência do YouTube. O vídeo passa por FFmpeg, OpenCV e PaddleOCR. O faster-whisper processa blocos de três segundos.
+- Na live, o leitor valida data, rodada, posição e grupo. Uma leitura visual de alta confiança basta. A partir de 90% de confiança, três quadros consistentes confirmam a posição. Leituras abaixo desse patamar precisam da confirmação por voz. Um título genérico exige que a imagem identifique a data e a rodada. As tabelas do Rio e da LOOK no mesmo quadro são verificadas por posição em cada tabela.
+- Para Rio e LOOK, a primeira página válida pode preencher cada posição. Uma divergência com um prêmio salvo vai para revisão. As páginas são de terceiros, com disponibilidade e precisão variáveis. O leitor dá prioridade a uma Federal pendente quando encontra uma transmissão da Federal no ar.
+- Os palpites são locais. O BINGO exige o primeiro prêmio e um registro feito antes da primeira publicação da rodada. A conferência identifica acertos tardios e considera até cinco prêmios da Federal.
 
 ## Configuração e privacidade
 
@@ -58,7 +58,9 @@ Na espera, a tela alterna a cada dez segundos entre os cinco grupos mais atrasad
 
 Se houver palpites de grupo registrados no dia, o rodapé da espera mostra os bichos cadastrados. Os vencedores de primeiro prêmio continuam na faixa de resultados de hoje.
 
-Em **Meus palpites**, selecione vários grupos e salve juntos ou digite uma dezena, centena ou milhar. A lista permite filtrar por rodada, tipo, acertos e BINGO.
+Em **Meus palpites**, digite ou cole uma lista para salvar e exibir automaticamente. Use, por exemplo, `0784`, `087`, `Grupo 22`, `02 + 22` ou `LOOK 09:20 6307`. Sem indicação de rodada, vale para as extrações do dia. Edite o texto para mudar ou remover um palpite. A lista tem histórico e desfaz a última alteração.
+
+Fotos JPG ou PNG, PDFs e TXTs entram na lista assim que a leitura local termina. Cada arquivo aceita até 12 MB e o PDF pode ter até 15 páginas. O painel mostra quantas linhas foram ignoradas, e o placar de resultados passa até quatro palpites por página a cada 12 segundos.
 
 Em **OBS e ajustes → Música da espera**, adicione um MP3 ou WAV de até 48 MB, confira em **Ouvir aqui**, ajuste o volume e marque **Tocar na espera do OBS**. A faixa fica no perfil local e pausa na apuração. O OBS reproduz pelo áudio da fonte Navegador da Kyara. Um navegador comum usa o botão **Ouvir aqui** para a prévia local.
 

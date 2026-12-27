@@ -162,7 +162,7 @@ func TestOCRWorkerPublishesSevenPrizesAndReturnsOBSReceipt(t *testing.T) {
 
 func TestChannelSwitchKeepsDataAndRejectsRetiredCapture(t *testing.T) {
 	s := &Studio{Data: defaults(), dir: t.TempDir(), address: "127.0.0.1:18863", token: "ensaio",
-		captureID: "primeira-captura", password: "local", status: map[string]string{"reader": handle, "youtube": "Ao vivo"}}
+		captureID: "primeira-captura", password: "local", status: map[string]string{"reader": handle, "youtube": "Ao vivo", "archive": "PT · 7/7"}}
 	s.Settings.Port = 4457
 	s.Settings.Crop = [4]float64{.1, .1, .8, .8}
 	day := day(time.Now())
@@ -212,7 +212,7 @@ func TestChannelSwitchKeepsDataAndRejectsRetiredCapture(t *testing.T) {
 	updated.Channel, updated.Crop = other, [4]float64{}
 	if s.Settings != updated || s.captureID == firstID || s.password != "local" ||
 		len(s.Schedule) != 2 || s.Schedule[0] != announced || s.Schedule[1] != manual ||
-		len(s.Results) != 1 || s.Results[0].Number != "356" || s.status["reader"] != "" {
+		len(s.Results) != 1 || s.Results[0].Number != "356" || s.status["reader"] != "" || s.status["archive"] != "Em espera" {
 		t.Fatal("a troca não preservou a agenda, os resultados e as preferências independentes")
 	}
 	if frame(firstID).Code != 404 || frame(s.captureID).Code != 404 {
@@ -227,20 +227,43 @@ func TestChannelSwitchKeepsDataAndRejectsRetiredCapture(t *testing.T) {
 	if w := post("/api/action", Action{Op: "crop", CaptureID: firstID, Settings: original}); w.Code != 409 {
 		t.Fatal("aceitou recorte de quadro anterior", w.Code)
 	}
-	fallback := Action{Channel: other, CaptureID: s.captureID, Key: "youtube", Value: "Ao vivo", Reader: handle}
+	fallback := Action{Channel: other, CaptureID: s.captureID, PreviewID: strings.Repeat("a", 32), Key: "youtube", Value: "Ao vivo", Reader: handle}
 	if w := post("/api/worker", fallback); w.Code != 200 {
 		t.Fatal("canal alternativo recusado", w.Code, w.Body)
 	}
-	if w := post("/api/action", Action{Op: "crop", CaptureID: s.captureID, Settings: original}); w.Code != 409 {
+	if w := post("/api/action", Action{Op: "crop", CaptureID: s.captureID, PreviewID: fallback.PreviewID, Settings: original}); w.Code != 409 {
 		t.Fatal("aceitou aplicar o recorte do preferencial sobre o alternativo", w.Code)
 	}
-	fallback.Reader = other
-	if w := post("/api/worker", fallback); w.Code != 200 {
+	if err := os.WriteFile(s.previewPath(), []byte("quadro do canal alternativo"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	preferred := fallback
+	preferred.Reader, preferred.PreviewID = other, strings.Repeat("b", 32)
+	if w := post("/api/worker", preferred); w.Code != 200 {
 		t.Fatal("retorno ao preferencial recusado", w.Code, w.Body)
 	}
+	if w := frame(s.captureID); w.Code != 404 {
+		t.Fatal("prévia continuou no canal alternativo após o retorno ao preferencial", w.Code, w.Body)
+	}
+	stalePreview := fallback
+	stalePreview.Key, stalePreview.Reader, stalePreview.Value = "voice", "", "Voz do alternativo"
+	if w := post("/api/worker", stalePreview); w.Code != 409 || s.status["reader"] != other {
+		t.Fatal("resposta atrasada do alternativo afetou a leitura atual", w.Code)
+	}
 	updated.Crop = [4]float64{.2, .2, .5, .5}
-	if w := post("/api/action", Action{Op: "crop", CaptureID: s.captureID, Settings: updated}); w.Code != 200 {
+	if w := post("/api/action", Action{Op: "crop", CaptureID: s.captureID, PreviewID: fallback.PreviewID, Settings: updated}); w.Code != 409 {
+		t.Fatal("recorte atrasado do alternativo aceito", w.Code)
+	}
+	if w := post("/api/action", Action{Op: "crop", CaptureID: s.captureID, PreviewID: preferred.PreviewID, Settings: updated}); w.Code != 200 {
 		t.Fatal("recorte do próprio canal recusado", w.Code, w.Body)
+	}
+	if err := os.WriteFile(s.previewPath(), []byte("quadro do preferencial"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest("GET", "http://"+s.address+"/frame.jpg?captura="+s.captureID+"&previa="+fallback.PreviewID, nil))
+	if w.Code != 404 || frame(s.captureID).Body.String() != "quadro do preferencial" {
+		t.Fatal("a antiga prévia recebeu o quadro da transmissão atual", w.Code)
 	}
 	saved := &Studio{dir: s.dir}
 	if err := saved.load(); err != nil || saved.Settings != updated || saved.Crops[handle] != original.Crop || len(saved.Schedule) != 2 {
@@ -259,6 +282,11 @@ func TestChannelSwitchKeepsDataAndRejectsRetiredCapture(t *testing.T) {
 	stale.CaptureID, stale.Value = s.captureID, "Ao vivo novo"
 	if w := post("/api/worker", stale); w.Code != 200 || s.status["reader"] != handle {
 		t.Fatal("captura atual não atualizou o canal em uso", w.Code, s.status)
+	}
+	s.Settings.Running = false
+	if w := post("/api/action", Action{Op: "channel", Channel: other}); w.Code != 200 ||
+		s.Settings.Running || s.status["youtube"] != "Pausado" || len(s.Schedule) != 2 {
+		t.Fatal("troca de canal alterou a pausa ou a agenda", w.Code, s.status)
 	}
 }
 func TestLookPairAndBingo(t *testing.T) {
@@ -285,6 +313,56 @@ func TestLookPairAndBingo(t *testing.T) {
 	}
 	if z.Results[0].Name == z.Results[1].Name {
 		t.Fatal("misturou resultados")
+	}
+}
+
+func TestLiveOCRPublishesBeforeTheAgendaAndFollowsTheBoard(t *testing.T) {
+	s := &Studio{Data: defaults(), mode: "auto", dir: t.TempDir(),
+		address: "127.0.0.1:18863", token: "ensaio", captureID: "captura", status: map[string]string{}}
+	now := time.Now().In(zone)
+	rio := Slot{"PTN", "23:59", day(now), "Canal", "live"}
+	look := Slot{"LOOK 21", "21:30", day(now), "Canal", "live"}
+	preview := strings.Repeat("a", 32)
+	post := func(a Action, want int) []byte {
+		t.Helper()
+		a.Channel, a.CaptureID = handle, s.captureID
+		b, err := json.Marshal(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest("POST", "http://"+s.address+"/api/worker", strings.NewReader(string(b)))
+		r.Header.Set("X-Kyara", s.token)
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		s.routes().ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("status %d, esperado %d: %s", w.Code, want, w.Body.String())
+		}
+		return w.Body.Bytes()
+	}
+	prize := Result{Slot: rio, Prize: 7, Number: "356", Origin: "OCR"}
+	if ok, err := s.record(prize, rio.start().Add(-time.Hour), false); ok || err == nil {
+		t.Fatal("publicação fora da apuração antecipou um prêmio")
+	}
+	post(Action{Key: "youtube", Reader: handle, PreviewID: preview}, 200)
+	post(Action{Key: "ocr", LiveRounds: []Slot{rio, look}}, 409)
+	post(Action{Key: "ocr", PreviewID: preview, LiveRounds: []Slot{rio, look}}, 200)
+	body := post(Action{PreviewID: preview, Result: prize}, 200)
+	post(Action{PreviewID: preview, Result: prize}, 200)
+	var receipt struct{ Text, Scene string }
+	if err := json.Unmarshal(body, &receipt); err != nil ||
+		receipt.Scene != "resultados" || !strings.HasSuffix(receipt.Text, "7º prêmio • 356") {
+		t.Fatal("resposta do OBS", receipt, err)
+	}
+	z := s.state(rio.start().Add(-time.Hour))
+	if z.Stage != "Apuração" || z.Focus == nil || z.Focus.Name != rio.Name ||
+		z.Pair == nil || z.Pair.Name != look.Name || len(z.Results) != 1 || z.Results[0].Prize != 7 {
+		t.Fatal("placar ao vivo", z.Focus, z.Pair, z.Stage, z.Results)
+	}
+	post(Action{Key: "youtube", Reader: channels[1], PreviewID: strings.Repeat("b", 32)}, 200)
+	post(Action{PreviewID: preview, Result: Result{Slot: rio, Prize: 6, Number: "4355", Origin: "OCR"}}, 409)
+	if len(s.liveRounds) != 0 || len(s.Results) != 1 {
+		t.Fatal("a prévia anterior alterou a apuração")
 	}
 }
 

@@ -31,11 +31,12 @@ var zone = func() *time.Location {
 type Slot struct{ Name, Time, Day, Source, Video string }
 type Result struct {
 	Slot
-	Prize  int
-	Number string
-	Group  int
-	Origin string
-	At     int64
+	Prize   int
+	Number  string
+	Group   int
+	Origin  string
+	At      int64
+	FirstAt int64 `json:",omitempty"`
 }
 type Guess struct {
 	ID                     int64
@@ -60,28 +61,31 @@ type Review struct {
 	Note   string
 }
 type Data struct {
-	Pending  []Review
-	Settings Preferences
-	Crops    map[string][4]float64 `json:",omitempty"`
-	Schedule []Slot
-	Results  []Result
-	Guesses  []Guess
-	Music    Music
+	Pending    []Review
+	Settings   Preferences
+	Crops      map[string][4]float64 `json:",omitempty"`
+	Schedule   []Slot
+	Results    []Result
+	Guesses    []Guess
+	GuessEdits []guessEdit `json:",omitempty"`
+	Music      Music
 }
 type Studio struct {
 	guardian    guardianJournal
 	guardianOCR sync.Mutex
 	guardianAI  sync.Mutex
+	guessImport sync.Mutex
 	updateMu    sync.Mutex
 	manual      bool
 	updating    bool
 	autoAt      time.Time
+	liveRounds  []Slot
 	archive     []PriorWinner
 	publicRanks map[string]PublicRanking
 	sync.Mutex
 	Data
 	dir, password, token, mode, address string
-	bootID, captureID                   string
+	bootID, captureID, previewID        string
 	status                              map[string]string
 	checked, pulse                      int64
 	last, conflict                      string
@@ -93,6 +97,7 @@ type State struct {
 	Channels   []string
 	BootID     string
 	CaptureID  string
+	PreviewID  string
 	Data
 	Version, Day, Clock, Mode, Scene, Stage, Last, Conflict string
 	Now, Checked                                            int64
@@ -100,6 +105,8 @@ type State struct {
 	Pair                                                    *Slot
 	Next                                                    *Slot
 	Hits                                                    []Hit
+	LateHits                                                []Hit
+	Picks                                                   guessSheet
 	Status                                                  map[string]string
 }
 
@@ -209,11 +216,7 @@ func group(n string) int {
 	return (x-1)/4 + 1
 }
 func match(g Guess, r Result) (bool, bool) {
-	placed := g.PlacedAt
-	if placed == 0 {
-		placed = g.ID
-	}
-	if g.Day != r.Day || placed >= r.At || placed >= r.start().UnixMilli() || g.Slot != "" && g.Slot != r.Name {
+	if g.Day != r.Day || g.Slot != "" && g.Slot != r.Name || r.Name == "FEDERAL" && r.Prize > 5 {
 		return false, false
 	}
 	first := r.Prize == 1
@@ -231,23 +234,41 @@ func (s *Studio) state(now time.Time) State {
 		s.mode = "auto"
 		s.autoAt = time.Time{}
 	}
-	z := State{Channels: channels, BootID: s.bootID, CaptureID: s.captureID, Version: version, Now: now.UnixMilli(), Clock: now.Format("15:04:05"), Day: day(now), Mode: s.mode, Scene: "espera", Stage: "Espera", Status: s.status, Last: s.last, Checked: s.checked, Conflict: s.conflict, Hits: []Hit{}}
+	z := State{Channels: channels, BootID: s.bootID, CaptureID: s.captureID, PreviewID: s.previewID, Version: version, Now: now.UnixMilli(), Clock: now.Format("15:04:05"), Day: day(now), Mode: s.mode, Scene: "espera", Stage: "Espera", Status: s.status, Last: s.last, Checked: s.checked, Conflict: s.conflict, Hits: []Hit{}, LateHits: []Hit{}}
 	z.Data = Data{Settings: s.Settings, Schedule: s.agenda(now), Results: []Result{}, Guesses: []Guess{}, Pending: []Review{}, Music: s.Music}
 	for _, q := range s.Pending {
 		if q.Result.Day == z.Day {
 			z.Pending = append(z.Pending, q)
 		}
 	}
-	for _, g := range s.Guesses {
-		if g.Day == z.Day {
-			z.Guesses = append(z.Guesses, g)
-		}
-	}
+	z.Guesses = guessesForDay(s.Guesses, z.Day)
+	z.Picks = s.guessSheet(z.Day, z.Guesses)
+	firstPublished := make(map[string]int64)
 	for _, r := range s.Results {
 		if r.Day == z.Day {
 			z.Results = append(z.Results, r)
-			for _, g := range z.Guesses {
-				if ok, b := match(g, r); ok {
+			published := r.FirstAt
+			if published == 0 {
+				published = r.At
+			}
+			if published == 0 {
+				published = r.start().UnixMilli()
+			}
+			if firstPublished[r.Name] == 0 || published < firstPublished[r.Name] {
+				firstPublished[r.Name] = published
+			}
+		}
+	}
+	for _, r := range z.Results {
+		for _, g := range z.Guesses {
+			if ok, b := match(g, r); ok {
+				placed := g.PlacedAt
+				if placed == 0 {
+					placed = g.ID
+				}
+				if placed >= firstPublished[r.Name] {
+					z.LateHits = append(z.LateHits, Hit{g, r, false})
+				} else {
 					z.Hits = append(z.Hits, Hit{g, r, b})
 				}
 			}
@@ -286,17 +307,26 @@ func (s *Studio) state(now time.Time) State {
 	if z.Mode == "espera" {
 		z.Focus = nil
 	}
+	live := z.Mode != "espera" && s.Settings.Running && len(s.liveRounds) > 0 && s.liveRounds[0].Day == z.Day
+	if live {
+		z.Focus = &s.liveRounds[0]
+		if len(s.liveRounds) > 1 {
+			z.Pair = &s.liveRounds[1]
+		}
+	}
 	if z.Focus != nil {
-		for _, a := range z.Schedule {
-			if a.Day == z.Focus.Day && a.look() != z.Focus.look() && (!a.start().After(now.Add(10*time.Minute)) || a.Time == z.Focus.Time) && absDuration(a.start().Sub(z.Focus.start())) <= 10*time.Minute {
-				pair := a
-				z.Pair = &pair
-				break
+		if !live {
+			for _, a := range z.Schedule {
+				if a.Day == z.Focus.Day && a.look() != z.Focus.look() && (!a.start().After(now.Add(10*time.Minute)) || a.Time == z.Focus.Time) && absDuration(a.start().Sub(z.Focus.start())) <= 10*time.Minute {
+					pair := a
+					z.Pair = &pair
+					break
+				}
 			}
 		}
 		z.Scene = "resultados"
 		z.Stage = "Apuração"
-		if now.Before(z.Focus.start()) {
+		if !live && now.Before(z.Focus.start()) {
 			z.Stage = "Preparação"
 		} else {
 			count := 0
@@ -332,9 +362,13 @@ func absDuration(v time.Duration) time.Duration {
 
 var digits = regexp.MustCompile("^[0-9]+$")
 
-func (s *Studio) guess(g Guess, now time.Time) error {
+func validGuess(g Guess) bool {
 	n := map[string]int{"Grupo": 2, "Dezena": 2, "Centena": 3, "Milhar": 4}[g.Kind]
-	if len(g.Value) != n || !digits.MatchString(g.Value) || g.Kind == "Grupo" && (g.Value < "01" || g.Value > "25") {
+	return len(g.Value) == n && digits.MatchString(g.Value) && (g.Kind != "Grupo" || g.Value >= "01" && g.Value <= "25")
+}
+
+func (s *Studio) guess(g Guess, now time.Time) error {
+	if !validGuess(g) {
 		return errors.New("Confira os algarismos do palpite.")
 	}
 	g.Day = day(now)
@@ -377,10 +411,14 @@ func (s *Studio) addGuesses(list []Guess, now time.Time) error {
 }
 
 func (s *Studio) record(r Result, now time.Time, replace bool) (bool, error) {
+	return s.recordPrize(r, now, replace, false)
+}
+
+func (s *Studio) recordPrize(r Result, now time.Time, replace, live bool) (bool, error) {
 	if !r.valid() || r.Day != day(now) || !digits.MatchString(r.Number) || len(r.Number) < 3 || len(r.Number) > 5 || r.Prize < 1 || r.Prize > 7 {
 		return false, errors.New("Confira a rodada, a posição e o número.")
 	}
-	if r.start().After(now) {
+	if !live && r.start().After(now) {
 		return false, errors.New("Aguarde o horário da rodada para publicar.")
 	}
 	r.Group = group(r.Number)
@@ -393,6 +431,10 @@ func (s *Studio) record(r Result, now time.Time, replace bool) (bool, error) {
 			if !replace {
 				s.conflict = fmt.Sprintf("%s · %dº prêmio · recebido %s, salvo %s. Confira em Resultados.", r.Name, r.Prize, r.Number, v.Number)
 				return false, errors.New("Já existe um resultado diferente. Marque a opção de correção para substituir.")
+			}
+			r.FirstAt = v.FirstAt
+			if r.FirstAt == 0 {
+				r.FirstAt = v.At
 			}
 			s.Results[i] = r
 			s.conflict = ""

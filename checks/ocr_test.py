@@ -16,7 +16,7 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'motor'))
-from board import Board, FEDERAL, LAYOUTS, PAIRED, Verify, animal
+from board import Board, FEDERAL, FELICIDADE_DATA_LARGA, FELICIDADE_QUADRO_LARGO, LAYOUTS, PAIRED, Verify, animal
 from channel import CHANNELS
 import config
 import main
@@ -30,7 +30,7 @@ NUMBERS = ('0194', '0100', '0001', '5934', '5492', '8013', '982')
 FEDERAL_NUMBERS = ('05412', '81234', '00001', '15934', '55492', '8013', '982')
 
 
-def table(channel, slot, *, model=False, wrong_date=False):
+def table(channel, slot, *, model=False, wrong_date=False, felicidade_larga=False):
     """Desenha as células numa superfície própria, sem usar imagens de sorteios."""
     sixth = channel == 5
     federal = slot['Name'] == 'FEDERAL'
@@ -66,6 +66,8 @@ def table(channel, slot, *, model=False, wrong_date=False):
     else:
         if federal:
             head,n,g,centers,radius = FEDERAL[channel]
+        elif felicidade_larga:
+            head,n,g,centers,radius = FELICIDADE_QUADRO_LARGO
         elif region=='LOOK' and channel in PAIRED:
             head,n,g,centers,radius = PAIRED[channel]
         else:
@@ -76,9 +78,11 @@ def table(channel, slot, *, model=False, wrong_date=False):
         if channel!=0 and (channel!=2 or federal):heading+=' '+date
         write(head,heading)
         if channel==2 and not federal:
-            write((291,41,339,51),date)
+            write(FELICIDADE_DATA_LARGA if felicidade_larga else (291,41,339,51),date)
         for row,(mid,number) in enumerate(zip(centers,values)):
             displayed = number[:-3]+'.'+number[-3:] if federal and row<5 else number
+            if felicidade_larga and row==5:
+                displayed='2'+number[:1]+'.'+number[1:]
             write((n[0],mid-radius,n[1],mid+radius),displayed)
             write((g[0],mid-radius,g[1],mid+radius),str(animal(number)).zfill(2))
     return image, labels, values
@@ -124,12 +128,12 @@ class OCRTests(unittest.TestCase):
         self.assertEqual([rows[i][0] for i in sorted(rows)],list(NUMBERS))
 
     def test_title_fallback_requires_date_in_the_image(self):
-        before=main.slot_time(RIO)
         snapshot={'day':DAY,'slots':[RIO,LOOK],'results':[]}
-        selected=main.identify_live(Midia('generic',(),title='Ao vivo'),snapshot,before)
+        selected=main.identify_live(Midia('generic',(),title='Ao vivo'),snapshot)
         self.assertTrue(selected['OCRHeader'])
-        self.assertIsNone(main.identify_live(Midia('old',(),title='Ao vivo 22/12/2026'),snapshot,before))
-        self.assertIsNone(main.identify_live(Midia('early',(),title='Ao vivo'),snapshot,before-601))
+        self.assertIsNone(main.identify_live(Midia('old',(),title='Ao vivo 22/12/2026'),snapshot))
+        unlisted=main.live_targets(selected,{'day':DAY,'slots':[]})
+        self.assertIn('COR',[s['Name'] for s in unlisted])
         image,labels,_=table(0,RIO)
         reader=marked_board(labels)
         self.assertEqual(reader.read_all(image,[RIO],channel=CHANNELS[0],require_date=True)[0][0],{})
@@ -138,6 +142,60 @@ class OCRTests(unittest.TestCase):
             accepted=marked_board(labels).read_all(image,[RIO,LOOK],channel=CHANNELS[2],require_date=True)
             self.assertEqual(len(accepted[0][0]),0 if wrong_date else 7)
             self.assertFalse(accepted[1][0])
+
+    def test_live_reads_a_different_minute_and_keeps_round_and_date(self):
+        scheduled=dict(LOOK,Name='LOOK 21',Time='21:30')
+        signal=dict(scheduled,Time='21:23')
+        for index,channel in enumerate(CHANNELS):
+            image,labels,expected=table(index,signal)
+            reader=marked_board(labels)
+            rows,_=reader.read_all(image,[scheduled],channel=channel,announced=scheduled,live=True)[0]
+            self.assertEqual([rows[i][0] for i in sorted(rows)],list(expected),channel)
+            other=dict(scheduled,Name='LOOK 19',Time='19:30')
+            self.assertFalse(reader.read_all(image,[other],channel=channel,announced=scheduled,live=True)[0][0])
+        old,labels,_=table(2,signal,wrong_date=True)
+        self.assertFalse(marked_board(labels).read_all(
+            old,[scheduled],channel=CHANNELS[2],announced=scheduled,live=True)[0][0])
+        image,labels,expected=table(2,dict(RIO,Time='29:99'))
+        rows,_=marked_board(labels).read_all(image,[RIO],channel=CHANNELS[2],live=True,require_date=True)[0]
+        self.assertEqual([rows[i][0] for i in sorted(rows)],list(expected))
+
+    def test_low_confidence_conflicting_printed_date_is_not_inferred_from_live(self):
+        values=[('LOOK 09:20',.99)]
+        for number in NUMBERS:
+            values.extend(((number,.99),(str(animal(number)),.99)))
+        accepted,_=Board.decode(values+[('',0)],LOOK,2,LOOK,live=True)
+        self.assertEqual([accepted[i][0] for i in sorted(accepted)],list(NUMBERS))
+        self.assertFalse(Board.decode(values+[('22/12/2026',.79)],LOOK,2,LOOK,live=True)[0])
+        self.assertFalse(Board.decode(values+[('31/02/2026',.79)],LOOK,2,LOOK,live=True)[0])
+        self.assertFalse(Board.decode(values+[('',0)],LOOK,2,None,live=True,require_date=True)[0])
+
+    def test_live_can_read_the_second_table_using_the_visible_primary_and_dated_title(self):
+        ptn=dict(RIO,Name='PTN',Time='19:30')
+        look=dict(LOOK,Name='LOOK 19',Time='19:20')
+        left=[('PTN19:30',.99)]+[(v,.99) for n in NUMBERS for v in (n,str(animal(n)))]
+        look_numbers=NUMBERS[1:6]+NUMBERS[:1]+NUMBERS[6:]
+        right=[('LOOK19:20',.99)]+[(v,.99) for n in look_numbers for v in (n,str(animal(n)))]
+        reader=Board.__new__(Board)
+        def scan(frame,layout,*args):
+            return right+[('',0),('',0)] if layout is PAIRED[0] else frame+[('',0)]
+        reader.scan=scan
+        actual=reader.read_all(left,[ptn,look],channel=CHANNELS[0],announced=ptn,live=True)
+        self.assertEqual([actual[0][0][i][0] for i in range(1,8)],list(NUMBERS))
+        self.assertEqual([actual[1][0][i][0] for i in range(1,8)],list(look_numbers))
+        no_primary=[('',0)]+left[1:]
+        self.assertFalse(reader.read_all(no_primary,[ptn,look],channel=CHANNELS[0],
+                                         announced=ptn,live=True)[1][0])
+
+    def test_felicidade_wide_board_keeps_each_position_on_both_tables(self):
+        look=dict(LOOK,Name='LOOK 21',Time='21:30')
+        cor=dict(RIO,Name='COR',Time='21:30')
+        for slot in (look,cor):
+            shown=dict(slot,Time='21:23') if slot==look else slot
+            image,labels,expected=table(2,shown,felicidade_larga=True)
+            readings=marked_board(labels).read_all(image,[look,cor],channel=CHANNELS[2],live=True,require_date=True)
+            for candidate,(rows,_) in zip((look,cor),readings):
+                self.assertEqual([rows[i][0] for i in sorted(rows)],list(expected) if candidate==slot else [])
 
     def test_silent_visual_confirmation_does_not_count_duplicate_frames(self):
         check=Verify()
@@ -183,6 +241,15 @@ class OCRTests(unittest.TestCase):
             self.assertEqual(counts[RIO['Name']],7)
             self.assertEqual([r['Number'] for r in snapshot['results']],list(expected))
             self.assertTrue(all(r['Origin']=='Arquivo do canal' for r in snapshot['results']))
+            snapshot['results'].clear()
+            attempts.clear()
+            early=dict(RIO,Time='09:03')
+            image,labels,_=table(2,early)
+            with patch.object(main,'board',marked_board(labels)), \
+                 patch.object(main.time,'time',return_value=main.slot_time(RIO)-3600):
+                main.monitor(Midia('fixture',()),kind,dict(RIO,Video='fixture'),kind,preview_id='live-frame')
+            self.assertEqual([r['Number'] for r in snapshot['results']],list(expected))
+            self.assertEqual([r['Prize'] for r in snapshot['results']],list(range(1,8)))
 
     def test_capture_stays_active_when_input_has_no_audio(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -197,6 +264,30 @@ class OCRTests(unittest.TestCase):
             self.assertGreaterEqual(video.qsize(),4)
             self.assertTrue(audio.empty())
             self.assertEqual(video.get_nowait()[0].shape,(240,320,3))
+
+    def test_capture_retries_video_when_combined_stream_cannot_open_audio(self):
+        import av
+        from stream_capture import ErroCaptura
+
+        video,audio=queue.Queue(1),queue.Queue(1)
+        stopped,finished=threading.Event(),threading.Event()
+        attempts=[]
+        frame=av.VideoFrame(16,16,'yuv420p')
+
+        def capture(media,stop,*,com_audio):
+            attempts.append(com_audio)
+            if com_audio:
+                raise ErroCaptura('A faixa de áudio não abriu.')
+            yield frame
+
+        with patch.object(main,'capturar',side_effect=capture):
+            main.feed(Midia('fixture',(Entrada('fixture'),),local=True),video,audio,stopped,
+                      finished=finished,notify=lambda *args:None)
+
+        self.assertEqual(attempts,[True,False])
+        self.assertEqual(video.get_nowait()[0].shape,(16,16,3))
+        self.assertTrue(audio.empty())
+        self.assertTrue(finished.is_set())
 
     def test_portal_rechecks_ocr_after_all_prizes_are_present(self):
         import look
@@ -246,6 +337,36 @@ def native(model_dir):
         image,_,_=table(5,FED,model=True,wrong_date=True)
         assert not reader.read(image,FED,channel=CHANNELS[5],announced=FED)[0]
         print('Data de outra rodada rejeitada pelo OCR nativo',flush=True)
+        slot=dict(LOOK,Name='LOOK 21',Time='21:30')
+        image,_,expected=table(2,dict(slot,Time='21:23'),model=True)
+        rows,msg=reader.read_all(image,[slot],channel=CHANNELS[2],announced=slot,live=True)[0]
+        assert [rows[i][0] for i in sorted(rows)]==list(expected), (msg,rows)
+        print('LOOK 21:23 lida em 7/7 com a agenda 21:30',flush=True)
+        for slot in (dict(LOOK,Name='LOOK 21',Time='21:23'),dict(RIO,Name='COR',Time='21:30')):
+            image,_,expected=table(2,slot,model=True,felicidade_larga=True)
+            rows,msg=reader.read_all(image,[slot],channel=CHANNELS[2],live=True,require_date=True)[0]
+            assert [rows[i][0] for i in sorted(rows)]==list(expected), (msg,rows)
+            print(f'CanalFelicidadeJB · quadro largo · {slot["Name"]} · 7/7',flush=True)
+        from PIL import Image
+        from palpites_ocr import LocalReader, pdf_text, run as read_guess_file
+
+        image=np.full((420,750,3),255,dtype=np.uint8)
+        expected=['0784','087','GRUPO 22']
+        for row,line in enumerate(expected):
+            cv2.putText(image,line,(36,95+row*105),cv2.FONT_HERSHEY_SIMPLEX,1.5,(0,0,0),3,cv2.LINE_AA)
+        local=LocalReader()
+        local.board=reader
+        with tempfile.TemporaryDirectory() as tmp:
+            photo=Path(tmp)/'palpites.png'
+            scanned=Path(tmp)/'palpites-digitalizados.pdf'
+            cv2.imwrite(str(photo),image)
+            Image.fromarray(cv2.cvtColor(image,cv2.COLOR_BGR2RGB)).save(scanned)
+            with patch('palpites_ocr.LocalReader',return_value=local):
+                output=read_guess_file(str(Path(__file__).resolve().parents[1]/'motor'),str(photo),'image/png')
+            assert output.upper().splitlines()==expected, output
+            output=pdf_text(str(scanned),local)
+            assert output.upper().splitlines()==expected, output
+        print('Meus Palpites · OCR local de foto e PDF digitalizado',flush=True)
 
 
 if __name__=='__main__':

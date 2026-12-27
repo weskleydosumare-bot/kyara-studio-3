@@ -4,7 +4,11 @@ from collections import Counter, defaultdict
 import os,json, re, subprocess, sys
 ZONE=timezone(timedelta(hours=-3))
 CHANNELS=["@BomPalpiteOficial","@PalpiteDoPeba","@CanalFelicidadeJB","@FelipeJB123","@JB.palpites","@palpitesdoxerifaojb"]
-SLOT=re.compile(r'\b(FEDERAL|CORUJINHA|CORUJA|COR|PPT|PTM|PTV|PTN|PT|LOOK)\b',re.I)
+SLOT=re.compile(
+    r'\b(FEDERAL|CORUJINHA|CORUJA|COR|PPT|PTM|PTV|PTN|PT|LOOK)'
+    r'(?:\b|(?=\d{1,2}\s*[:h]\s*\d{2}(?!\d)))',
+    re.I,
+)
 TIME=re.compile(r'(?<!\d)(\d{1,2})\s*[:h]\s*(\d{2})h?\s*(AM|PM)?(?!\d)',re.I)
 DATE=re.compile(r'\b(\d{1,2})/(\d{1,2})/((?:20)?\d\d)\b')
 
@@ -29,13 +33,17 @@ def parse(title,video=''):
     return dict(Name=name,Time=dt.strftime('%H:%M'),Day=str(dt.date()),Source='Canal',Video=video)
 
 def live_slot(title,video,slots,today):
-    """Só a transmissão ao vivo pode herdar a hora de uma Federal datada."""
+    """O título datado pode identificar a rodada ao vivo sem anunciar a hora."""
     title=title or ''
     item=parse(title,video)
     if item or TIME.search(title):return item
-    if ([s.upper() for s in SLOT.findall(title)]!=['FEDERAL']
-        or len(DATE.findall(title))!=1 or re.search(r'[:0-9]',DATE.sub('',title))):return
-    candidates=[s for s in slots if s['Day']==today and s['Name']=='FEDERAL']
+    names=SLOT.findall(title)
+    if len(names)!=1 or names[0].upper()=='LOOK' or len(DATE.findall(title))!=1:
+        return
+    if re.search(r'[:0-9]',DATE.sub('',title)):return
+    name=names[0].upper()
+    if name.startswith('COR'):name='COR'
+    candidates=[s for s in slots if s['Day']==today and s['Name']==name]
     if len(candidates)!=1:return
     item=parse(title+' '+candidates[0]['Time'],video)
     if item and item['Day']==today:return item

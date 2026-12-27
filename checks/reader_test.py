@@ -4,7 +4,7 @@ import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'motor'))
 from board import Verify,animal
 from channel import parse,schedule
-from stream_capture import FluxoAoVivo
+from stream_capture import FluxoAoVivo,Midia
 from io import BytesIO
 import queue,threading
 import main
@@ -59,6 +59,10 @@ assert parse('CORUJA-RJ e LOOK-GO 21:30 | 22/12/2026')['Name']=='COR'
 assert parse('LOTERIA FEDERAL AO VIVO - 20:00 23/12/2026')['Name']=='FEDERAL'
 assert parse('Corujinha Rio 21:30 – 22/12/2026')['Name']=='COR'
 assert parse('LOOK-GO 14h20 23/12/2026')['Name']=='LOOK 14'
+assert parse('PTN19:30 26/12/2026')['Time']=='19:30'
+assert parse('LOOK19h20 26/12/2026')['Name']=='LOOK 19'
+assert not parse('PTNABC19:30 26/12/2026')
+assert not parse('PTN1930 26/12/2026')
 assert merge_catalogs(dict(reversed(list(cats.items()))),day)[0]['Time']=='14:20'
 assert merge_catalogs({CHANNELS[4]:cats[CHANNELS[4]]},day)[0]['Time']=='14:15'
 assert merge_catalogs({c:cats[c] for c in (CHANNELS[4],CHANNELS[0])},day)[0]['Time']=='14:15'
@@ -71,7 +75,18 @@ for title,count in [('LOTERIA FEDERAL 23/12/2026',1),('LOTERIA FEDERAL 22/12/202
  ('LOOK-GO 18h20 23/12/2026',0),('FEDERAL 21:30 23/12/2026',0),('FEDERAL',0)]:
     reader.scan=lambda *a:[(title,.99),('0194',.99),('24',.99)]+[('',0)]*12
     assert len(reader.read(None,fed,None,CHANNELS[4])[0])==count
+reader.scan=lambda *a:[('FEDERAL 21:30 23/12/2026',.99),('0194',.99),('24',.99)]+[('',0)]*12
+rows,reason=reader.read(None,fed,None,CHANNELS[4])
+assert not rows and reason=='FEDERAL · quadro 21:30 · agenda 20:00'
 print('Federal com data sem hora, dia trocado, outra loteria e hora divergente OK')
+
+ptn=dict(Name='PTN',Time='19:30',Day='2026-12-26')
+values=[('PTN19:30',.99),('3519',.99),('05',.99)]+[('',0)]*12
+assert Board.decode(values,ptn,0,ptn)[0]=={1:('3519',.99)}
+wrong_time=dict(ptn,Time='19:20')
+assert Board.decode(values,wrong_time,0,wrong_time)==({},'PTN · quadro 19:30 · agenda 19:20')
+assert not Board.decode(values,ptn,0,ptn,require_date=True)[0]
+print('Cabeçalho do PTN lido sem espaço, com conferência de data e hora')
 
 from board import OcrAudit
 ppt=dict(Day=day,Time="09:20",Name="PPT")
@@ -80,6 +95,17 @@ main.state={'day':day,'slots':[ppt,look]}
 assert main.targets(ppt,CHANNELS[2])==[ppt,look]
 assert main.targets(ppt,CHANNELS[1])==[ppt]
 assert main.targets(look,CHANNELS[2])==[look]
+look19=dict(Name='LOOK 19',Time='19:20',Day=ptn['Day'])
+main.state={'day':ptn['Day'],'slots':[wrong_time,look19]}
+source=Midia('ptn-test',(),title='PTN19:30 26/12/2026')
+announced=main.identify_live(source,main.state)
+assert announced and announced['Time']=='19:30'
+assert main.live_targets(announced,main.state)[0]==announced
+assert any(s['Name']=='LOOK 19' for s in main.live_targets(announced,main.state))
+assert main.targets(announced,CHANNELS[0])==[wrong_time,look19]
+assert Board.decode(values,wrong_time,0,announced,live=True)[0]=={1:('3519',.99)}
+main.state={'day':day,'slots':[ppt,look]}
+print('O quadro ao vivo pode divergir da hora do título ou da agenda')
 entry=[('0194',.99),('24',.99)]+[('',0)]*12
 def plate(title,stamp):
     return [(title,.99)]+entry+[(stamp,.99)]
@@ -92,7 +118,7 @@ def scan(*args):
 reader.scan=scan
 crop=[.01,.14,.98,.75]
 pair=reader.read_all(None,[ppt,look],crop,CHANNELS[2],ppt)
-assert calls==[None,crop] and not pair[0][0] and 1 in pair[1][0]
+assert calls==[None,crop,None,crop] and not pair[0][0] and 1 in pair[1][0]
 for title,bad_day in [('PPT RIO - 09:20',stamp),('LOOK - 09:20','01/01/2000'),
                       ('LOOK - 11:20',stamp),('BOA SORTE - 09:20',stamp)]:
     assert not Board.decode(plate(title,bad_day),look,2,ppt)[0]
@@ -153,23 +179,19 @@ sat=dict(fed,Day='2026-12-26',Time='21:30')
 lk=dict(sat,Name='LOOK 21',Time='21:20')
 main.state={'day':sat['Day'],'slots':[sat,lk],'results':[]}
 start=main.slot_time(sat)
-assert not main.federal_due(start-601)
-assert main.federal_due(start-600) and main.federal_due(start+1799)
-assert not main.federal_due(start+1800)
 assert main.targets(sat,CHANNELS[4])==[sat,lk]
 jobs={}
 for ch,item in [(0,lk),(4,sat)]:
     jobs[ch]=Future()
     jobs[ch].set_result(('video',item,False))
-assert main.select_live(jobs,True)[0][1]==sat
-assert main.select_live(jobs,False)[0][1]==lk
-assert main.select_live({0:jobs[0]},True)[0][1]==lk
-main.state['results']=[dict(sat,Prize=i) for i in range(1,8)]
-assert not main.federal_due(start)
-print('Federal 7/7, horário simultâneo com a LOOK, reserva e sexto canal OK')
+assert main.select_live(jobs)[0][1]==lk
+jobs[0]=Future()
+jobs[0].set_result(('video',dict(lk,OCRHeader=True),False))
+assert main.select_live(jobs)[0][1]==sat
+assert main.select_live({0:jobs[0]})[0][1]['OCRHeader']
+print('Federal 7/7, reserva e sexto canal OK')
 
-# Uma live da LOOK já está em exibição quando começa a janela da Federal.
-from stream_capture import Midia
+# Uma live da LOOK já está em exibição quando a Federal entra no ar.
 from unittest.mock import patch
 import time
 
@@ -181,7 +203,7 @@ def handoff():
         if CHANNELS[0] in url:return Midia('look',(),title='LOOK 21:20 26/12/26')
         if active.is_set() and CHANNELS[4] in url:
             return Midia('federal',(),title='Federal ao vivo 26/12/2026')
-    def play(media,preferred,item,reader,find,*,capture_id):
+    def play(media,preferred,item,reader,find,*,capture_id,preview_id):
         observed.append((media.id,reader))
         if media.id=='federal':raise EndTest
         active.set()
@@ -194,7 +216,8 @@ def handoff():
     main.state.update(results=[],prefs={'Running':True,'Channel':CHANNELS[0]})
     with patch.object(main,'resolver',resolve),patch.object(main,'monitor',play), \
          patch.object(main,'report',lambda *a,**kw:None), \
-         patch.object(main.time,'time',lambda:start-(60 if active.is_set() else 650)):
+         patch.object(main.config,'INTERVALO_LIVE',0), \
+         patch.object(main.time,'time',lambda:start-3600):
         try:main.live()
         except EndTest:pass
     assert observed==[('look',CHANNELS[0]),('federal',CHANNELS[4])]
@@ -203,13 +226,15 @@ print('Troca automática da LOOK em andamento para a Federal OK')
 
 def preferred_handoff():
     observed=[]
+    previews=[]
     ready=threading.Event()
     class EndTest(BaseException):pass
     def resolve(url,*,parada):
         if CHANNELS[0] in url and ready.is_set():return Midia('preferido',(),title='LOOK 21:20 26/12/26')
         if CHANNELS[1] in url:return Midia('reserva',(),title='LOOK 21:20 26/12/26')
-    def play(media,preferred,item,reader,find,*,capture_id):
+    def play(media,preferred,item,reader,find,*,capture_id,preview_id):
         observed.append((media.id,reader))
+        previews.append(preview_id)
         if media.id=='preferido':raise EndTest
         ready.set()
         deadline=time.monotonic()+3
@@ -226,15 +251,16 @@ def preferred_handoff():
         try:main.live()
         except EndTest:pass
     assert observed==[('reserva',CHANNELS[1]),('preferido',CHANNELS[0])]
+    assert len(set(previews))==2 and all(len(value)==32 for value in previews)
 preferred_handoff()
 
 # Uma consulta pendente perde a vez na troca e o processo anterior é encerrado.
 from concurrent.futures import ThreadPoolExecutor
 import subprocess
-from stream_capture import executar_consulta
+from stream_capture import ErroCaptura,executar_consulta,resolver
 
 checks=iter((True,False))
-assert main.select_live({CHANNELS[0]:Future()},False,lambda:next(checks,False))==(None,0)
+assert main.select_live({CHANNELS[0]:Future()},lambda:next(checks,False))==(None,0)
 stop=threading.Event()
 launched=threading.Event()
 processes=[]
@@ -251,6 +277,26 @@ with ThreadPoolExecutor(max_workers=1) as pool, patch('stream_capture.subprocess
     assert job.result(timeout=4) is None
     assert processes[0].poll() is not None
 print('Retorno ao canal preferencial e cancelamento da consulta antiga OK')
+
+for message in (
+    'Este evento ao vivo começará em 91 minutos.',
+    'O canal não está ao vivo no momento.',
+    'Esta transmissão ao vivo foi encerrada.',
+    'This live event has ended.',
+):
+    reply=subprocess.CompletedProcess(['yt-dlp'],1,'',f'ERROR: [youtube] {message}')
+    with patch('stream_capture.executar_consulta',return_value=reply):
+        assert resolver('https://www.youtube.com/@PalpiteDoPeba/live') is None
+
+reply=subprocess.CompletedProcess(['yt-dlp'],1,'','ERROR: [youtube] Faça login para continuar.')
+with patch('stream_capture.executar_consulta',return_value=reply):
+    try:
+        resolver('https://www.youtube.com/@PalpiteDoPeba/live')
+    except ErroCaptura as error:
+        assert 'restringiu' in str(error)
+    else:
+        raise AssertionError('Uma restrição ficou escondida como ausência de live.')
+print('Avisos de live em português e inglês classificados sem ocultar restrições')
 
 # O segundo recorte da faixa de 900 x 506 precisa incluir a última coluna do ano.
 import types
@@ -278,16 +324,16 @@ import selecionar_area
 
 def selecionar_quadro_do_canal():
     estado = {"Settings": {"Channel": CHANNELS[0], "Running": True, "Port": 4457},
-              "Status": {"reader": CHANNELS[0]}, "CaptureID": "captura-atual"}
+              "Status": {"reader": CHANNELS[0]}, "CaptureID": "captura-atual", "PreviewID": "previa-atual"}
     with patch.object(selecionar_area.http, 'open', return_value=BytesIO(json.dumps(estado).encode())):
         captura = selecionar_area.captura_central()
-    assert captura == 'captura-atual'
+    assert captura == ('captura-atual', 'previa-atual')
     area = [.1, .2, .6, .7]
     with patch.object(selecionar_area.http, 'open', return_value=BytesIO()) as enviar:
         selecionar_area.aplicar_recorte(captura, area)
         req = enviar.call_args.args[0]
     assert req.full_url.endswith('/api/action') and req.get_header('Origin') == selecionar_area.CENTRAL
-    assert json.loads(req.data) == {"Op": "crop", "CaptureID": captura, "Settings": {"Crop": area}}
+    assert json.loads(req.data) == {"Op": "crop", "CaptureID": captura[0], "PreviewID": captura[1], "Settings": {"Crop": area}}
     erro = HTTPError(req.full_url, 409, 'Canal alterado', {}, BytesIO(b'Canal alterado.'))
     with patch.object(selecionar_area.http, 'open', side_effect=erro):
         try:

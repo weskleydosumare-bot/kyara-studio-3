@@ -29,6 +29,11 @@ func (s *Studio) process(ctx context.Context, dir string, setup bool) error {
 		s.token = rand.Text()
 		cmd.Stdin = strings.NewReader(s.token + "\n")
 		s.Unlock()
+		defer func() {
+			s.Lock()
+			s.liveRounds = nil
+			s.Unlock()
+		}()
 	}
 	hide(cmd)
 	cmd.Env = motorEnvironment()

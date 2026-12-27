@@ -15,7 +15,9 @@ import config
 TAXA_AUDIO = 16_000
 SEM_LIVE = re.compile(
     r"not currently live|not live at the moment|live event will begin|"
-    r"will begin in|this live event has ended|is offline|premieres in",
+    r"will begin in|this live event has ended|is offline|premieres in|"
+    r"evento ao vivo come[cç]ar[áa]|n[aã]o est[aá] (?:ao vivo|transmitindo)|"
+    r"(?:evento|transmiss[aã]o) ao vivo (?:terminou|foi encerrad[oa])",
     re.IGNORECASE,
 )
 
@@ -101,7 +103,7 @@ def resolver(url, *, so_live=True, parada=None):
         if so_live and SEM_LIVE.search(proc.stderr):
             return None
         erro_texto = proc.stderr.lower()
-        if "403" in erro_texto or "sign in" in erro_texto or "not a bot" in erro_texto:
+        if any(s in erro_texto for s in ("403", "sign in", "not a bot", "faça login")):
             raise ErroCaptura("O YouTube restringiu esta consulta. Confira se a live é pública e abre normalmente.")
         if "no module named yt_dlp" in erro_texto:
             raise ErroCaptura("yt-dlp indisponível. Execute instalar.bat.")

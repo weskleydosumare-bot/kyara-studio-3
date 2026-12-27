@@ -23,15 +23,16 @@ def captura_central():
     captura = estado.get("CaptureID")
     if not captura or not prefs["Running"] or estado["Status"].get("reader") != prefs["Channel"]:
         raise ValueError("Aguarde a imagem do canal preferencial no Leitor da live.")
-    return captura
+    return captura, estado.get("PreviewID", "")
 
 
 def quadro_central(captura):
     import cv2
     import numpy as np
 
+    selecao, previa = captura
     try:
-        with http.open(CENTRAL + "/frame.jpg?" + urlencode({"captura": captura}), timeout=3) as resposta:
+        with http.open(CENTRAL + "/frame.jpg?" + urlencode({"captura": selecao, "previa": previa}), timeout=3) as resposta:
             imagem = cv2.imdecode(np.frombuffer(resposta.read(), dtype=np.uint8), cv2.IMREAD_COLOR)
     except HTTPError as erro:
         if erro.code == 404:
@@ -43,7 +44,8 @@ def quadro_central(captura):
 
 
 def aplicar_recorte(captura, area):
-    dados = {"Op": "crop", "CaptureID": captura, "Settings": {"Crop": area}}
+    selecao, previa = captura
+    dados = {"Op": "crop", "CaptureID": selecao, "PreviewID": previa, "Settings": {"Crop": area}}
     req = Request(CENTRAL + "/api/action", json.dumps(dados).encode(),
                   {"Content-Type": "application/json", "Origin": CENTRAL})
     try:

@@ -30,15 +30,17 @@ type Action struct {
 	History                                               []PriorWinner
 	Note                                                  string
 	Op, Scene, Focus, Password, Key, Value, Last, Channel string
-	CaptureID, Reader                                     string
+	CaptureID, PreviewID, Reader                          string
 	Reset, Replace                                        bool
 	ID                                                    int64
 	Settings                                              Preferences
 	Guess                                                 Guess
 	Guesses                                               []Guess
+	GuessText, GuessRevision, GuessDate                   string
 	Music                                                 Music
 	Slot                                                  Slot
 	Schedule                                              []Slot
+	LiveRounds                                            []Slot
 	Result                                                Result
 }
 
@@ -70,12 +72,33 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Canal alterado.", 409)
 		return
 	}
+	newPreview := worker && a.Key == "youtube" && a.Reader != "" && a.PreviewID != ""
+	if newPreview {
+		if a.CaptureID != s.captureID || !validDigest(a.PreviewID, 16) || !slices.Contains(channels, a.Reader) {
+			http.Error(w, "Identificação da prévia inválida.", 400)
+			return
+		}
+	} else if a.PreviewID != "" && a.PreviewID != s.previewID {
+		http.Error(w, "A imagem da transmissão mudou.", 409)
+		return
+	}
 	persist := false
 	var err error
 	if worker {
 		if a.Channel != "" && a.Channel != s.Settings.Channel {
 			http.Error(w, "Canal alterado.", 409)
 			return
+		}
+		live := !newPreview && a.PreviewID != "" && a.PreviewID == s.previewID &&
+			a.CaptureID == s.captureID && a.Channel == s.Settings.Channel && s.Settings.Running
+		if a.LiveRounds != nil {
+			if !live || len(a.LiveRounds) < 1 || len(a.LiveRounds) > 2 ||
+				slices.ContainsFunc(a.LiveRounds, func(slot Slot) bool { return !slot.valid() || slot.Day != day(now) }) ||
+				len(a.LiveRounds) == 2 && a.LiveRounds[0].look() == a.LiveRounds[1].look() {
+				http.Error(w, "Rodadas da live inválidas.", 409)
+				return
+			}
+			s.liveRounds = a.LiveRounds
 		}
 		if a.Rank != nil {
 			if a.Key != "rank"+a.Rank.Region || !s.acceptRanking(*a.Rank, now) {
@@ -90,6 +113,12 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 			s.status[a.Key] = a.Value
 			if a.Key == "youtube" {
 				s.checked = now.UnixMilli()
+				if (newPreview || a.PreviewID == "") && (a.PreviewID != s.previewID || a.Reader != s.status["reader"]) {
+					old := s.previewPath()
+					s.previewID = a.PreviewID
+					s.liveRounds = nil
+					_ = os.Remove(old)
+				}
 				s.status["reader"] = a.Reader
 			}
 		}
@@ -129,7 +158,7 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 				}
 			} else {
 				var ok bool
-				ok, err = s.record(a.Result, now, false)
+				ok, err = s.recordPrize(a.Result, now, false, live && strings.HasPrefix(a.Result.Origin, "OCR"))
 				persist = persist || ok
 				if ok && a.Result.Origin != "Arquivo do canal" {
 					s.last = fmt.Sprintf("%s · %dº · %s", a.Result.Name, a.Result.Prize, a.Result.Number)
@@ -143,6 +172,10 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 			persist = err == nil
 		case "guesses":
 			err = s.addGuesses(a.Guesses, now)
+		case "guess-sheet":
+			err = s.saveGuessSheet(a.GuessDate, a.GuessText, a.GuessRevision, now)
+		case "guess-undo":
+			err = s.undoGuessSheet(a.GuessDate, a.GuessRevision, now)
 		case "music":
 			v := s.Music
 			if a.Music.Volume < 0 || a.Music.Volume > 100 || a.Music.Enabled && v.ID == "" {
@@ -238,7 +271,7 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 			v.Channel = a.Channel
 			err = s.savePreferences(v)
 		case "crop":
-			if a.CaptureID != s.captureID {
+			if a.CaptureID != s.captureID || a.PreviewID != s.previewID {
 				err = errors.New("O canal mudou. Selecione o recorte no novo quadro.")
 				break
 			}
@@ -303,6 +336,7 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 			err = s.savePreferences(v)
 		case "power":
 			s.Settings.Running = !s.Settings.Running
+			s.liveRounds = nil
 			persist = true
 		case "retry":
 			select {
@@ -331,12 +365,10 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 	if worker {
 		text := ""
 		var latest int64
-		{
-			for _, v := range z.Results {
-				if (z.Focus == nil || v.key() == z.Focus.key() || z.Pair != nil && v.key() == z.Pair.key()) && v.At >= latest {
-					latest = v.At
-					text = fmt.Sprintf("%s · %dº prêmio • %s", v.Name, v.Prize, v.Number)
-				}
+		for _, v := range s.Results {
+			if v.Day == z.Day && (z.Focus == nil || v.key() == z.Focus.key() || z.Pair != nil && v.key() == z.Pair.key()) && v.At >= latest {
+				latest = v.At
+				text = fmt.Sprintf("%s · %dº prêmio • %s", v.Name, v.Prize, v.Number)
 			}
 		}
 		json.NewEncoder(w).Encode(map[string]any{"prefs": s.Settings, "captureID": s.captureID, "password": s.password, "scene": z.Scene, "latest": latest, "text": text, "day": z.Day, "slots": z.Schedule, "results": z.Results, "now": z.Now})
@@ -367,15 +399,25 @@ func (s *Studio) savePreferences(v Preferences) error {
 		s.Settings, s.Crops = previous, previousCrops
 		return errors.New("Não foi possível gravar os dados no perfil do Windows.")
 	}
+	if !v.Running {
+		s.liveRounds = nil
+	}
 	if channelChanged {
 		oldFrame := s.previewPath()
 		s.captureID = rand.Text()
-		s.status["youtube"] = "Atualizando canal"
+		s.previewID = ""
+		s.liveRounds = nil
 		delete(s.status, "reader")
 		s.status["ocr"] = "Aguardando quadro do canal"
 		delete(s.status, "ocrCheck")
 		s.status["voice"] = "Em espera"
-		s.status["agenda"] = "Atualizando agenda"
+		s.status["archive"] = "Em espera"
+		if v.Running {
+			s.status["youtube"] = "Atualizando canal"
+			s.status["agenda"] = "Atualizando agenda"
+		} else {
+			s.status["youtube"] = "Pausado"
+		}
 		s.checked = 0
 		_ = os.Remove(oldFrame)
 	}
@@ -383,7 +425,11 @@ func (s *Studio) savePreferences(v Preferences) error {
 }
 
 func (s *Studio) previewPath() string {
-	return filepath.Join(s.dir, "motor", "frame-"+s.captureID+".jpg")
+	name := "frame-" + s.captureID
+	if s.previewID != "" {
+		name += "-" + s.previewID
+	}
+	return filepath.Join(s.dir, "motor", name+".jpg")
 }
 
 func (s *Studio) routes() http.Handler {
@@ -398,6 +444,7 @@ func (s *Studio) routes() http.Handler {
 	mux.HandleFunc("POST /api/atualizacao/pasta", s.openDownloads)
 	mux.HandleFunc("POST /api/atualizacao/instalar", s.installUpdate)
 	mux.HandleFunc("POST /api/musica", s.uploadMusic)
+	mux.HandleFunc("POST /api/palpites/ler", s.readGuessUpload)
 	mux.HandleFunc("GET /media/musica", s.serveMusic)
 	mux.HandleFunc("GET /media/kiara.webm", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "video/webm")
@@ -406,9 +453,11 @@ func (s *Studio) routes() http.Handler {
 	})
 	mux.HandleFunc("/frame.jpg", func(w http.ResponseWriter, r *http.Request) {
 		s.Lock()
-		capture, p := s.captureID, s.previewPath()
+		capture, preview, reader, p := s.captureID, s.previewID, s.status["reader"], s.previewPath()
 		s.Unlock()
-		if requested := r.URL.Query().Get("captura"); requested != "" && requested != capture {
+		query := r.URL.Query()
+		if query.Get("captura") != "" && query.Get("captura") != capture ||
+			query.Has("previa") && query.Get("previa") != preview || preview != "" && reader == "" {
 			http.NotFound(w, r)
 			return
 		}

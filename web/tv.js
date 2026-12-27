@@ -1,4 +1,4 @@
-import {$,brand,state,animals,esc,pad,date,face,key,time,guess,count,html,cycle} from './core.js'
+import {$,brand,state,animals,esc,pad,date,face,key,time,guess,count,html,cycle,picksPage} from './core.js'
 const demo=new URLSearchParams(location.search).get('ensaio');
 const path=location.pathname;
 const requested=new URLSearchParams(location.search).get('rodada');
@@ -102,7 +102,7 @@ function result(z){
  }
  const get=i=>z.Results.find(r=>a&&key(r)==key(a)&&r.Prize===i)
  const r=get(1)
- return `<div class="title"><h1>${a?esc(a.Name)+' <i>·</i> '+a.Time:'Resultados'}</h1><b>${a&&time(a)>z.Now?'Começa em '+count(a,z.Now):z.Stage=='Concluída'?'Resultado completo':'Em apuração'}</b></div>
+ return `<div class="title"><h1>${a?esc(a.Name)+' <i>·</i> '+a.Time:'Resultados'}</h1><b>${a&&(z.Stage=='Preparação'||requested&&time(a)>z.Now)?'Começa em '+count(a,z.Now):z.Stage=='Concluída'?'Resultado completo':'Em apuração'}</b></div>
  <div class="prizes"><article class="winner"><h3>1º prêmio</h3>${r?face(r.Group):'<div class="ghost">1º</div>'}
  <strong>${r?r.Number:'––––'}</strong><b>${r?pad(r.Group)+' · '+animals[r.Group]:'Aguardando'}</b></article>
  <article class="table">${Array.from({length:6},(_,k)=>{let p=get(k+2);return `<div class="entry"><small>${k+2}º</small><b>${p?p.Number:'––––'}</b>${p?face(p.Group):'<i></i>'}<span>${p?pad(p.Group)+' · '+animals[p.Group]:'Aguardando'}</span></div>`}).join('')}</article></div>`
@@ -132,10 +132,8 @@ function render(z){
  }else waiting(z)
  z.Hits=z.Hits.filter(h=>h.Bingo&&h.Result.Prize===1)
  $('#phase').textContent=on?'Resultados':'Em espera'
- const visible=on?z.Guesses.filter(g=>!g.Slot||[z.Focus,z.Pair].some(s=>s&&s.Name===g.Slot)):
-  z.Guesses.filter(g=>g.Kind==='Grupo')
- const picks=[...new Set(visible.map(guess))]
- $('#foot').textContent=picks.length?'Palpites  •  '+cycle(picks,4).join('   /   '):'Horário de Brasília'
+ const picks=on?picksPage(z).values:cycle([...new Set(z.Guesses.filter(g=>g.Kind==='Grupo').map(guess))],4)
+ $('#foot').textContent=picks.length?'Palpites  •  '+picks.join('   /   '):'Horário de Brasília'
  let h=cycle(z.Hits.filter(h=>!on || [z.Focus,z.Pair].some(a=>a&&key(a)==key(h.Result))),1,5000)[0]
  $('#hit').textContent=h?'BINGO • '+guess(h.Guess)+' · '+h.Result.Prize+'º':'KYARA  /  STUDIO'
  if(!requested&&(path=='/tv'||(on?z.Scene=='resultados':z.Scene=='espera')))bingo(z)

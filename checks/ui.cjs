@@ -41,10 +41,10 @@ async function test(){
   assert.equal(await page.locator('#noframe').isVisible(),true)
 
   // A prévia deve aparecer quando o motor começa a escrever quadros.
-  let reader=initial.Settings.Channel
+  let reader=initial.Settings.Channel, previewID=''
   await page.route('**/api/state',async route=>{
    const response=await route.fetch(), data=await response.json()
-   return route.fulfill({response,json:{...data,Status:{...data.Status,reader}}})
+   return route.fulfill({response,json:{...data,PreviewID:previewID,Status:{...data.Status,reader}}})
   })
   const frameFile=path.join(home,'motor',`frame-${initial.CaptureID}.jpg`)
   fs.mkdirSync(path.dirname(frameFile),{recursive:true})
@@ -86,7 +86,10 @@ async function test(){
   }
 
   reader=initial.Channels[1]
+  previewID='a'.repeat(32)
   await page.locator('#crop-channel').getByText(/canal alternativo/).waitFor()
+  await page.waitForFunction(id=>new URL(document.querySelector('#video').src,location.href).searchParams.get('previa')===id,previewID)
+  await page.locator('#noframe:not([hidden])').waitFor()
   assert.equal(await page.locator('#crop').isDisabled(),true)
   await page.unroute('**/api/state')
   fs.unlinkSync(frameFile)
@@ -261,7 +264,7 @@ async function test(){
 
   // O OBS usa a mesma página de resultados, que deve se recuperar sem recarregar.
   const liveRound={Name:'PT',Time:'14:20',Day:initial.Day,Source:'Canal'}
-  const live={...initial,Scene:'resultados',Stage:'Apuração',Focus:liveRound,Pair:null,
+  const live={...initial,Now:Date.parse(initial.Day+'T13:00:00-03:00'),Scene:'resultados',Stage:'Apuração',Focus:liveRound,Pair:null,
    Results:[{...liveRound,Prize:1,Number:'4034',Group:9,Origin:'OCR',At:initial.Now}]}
   const seventh={...liveRound,Prize:7,Number:'356',Group:14,Origin:'OCR',At:initial.Now+1}
   await page.goto('about:blank')
@@ -275,6 +278,7 @@ async function test(){
   try{
    await page.goto(base+'/resultados')
    await page.locator('#board').getByText('4034',{exact:true}).waitFor()
+   await page.locator('#board').getByText('Em apuração',{exact:true}).waitFor()
    await page.locator('#board').getByText('356',{exact:true}).waitFor({timeout:10000})
    assert.ok(requests>=3)
   }finally{
@@ -317,6 +321,7 @@ async function test(){
   assert.equal(await page.locator('.pick-item').count(),0)
   await page.unroute('**/api/state')
   await page.locator('#pick-filter').selectOption('all')
+  await page.locator('#pick-manual summary').click()
   await page.locator('#animals button[data-group="08"]').click()
   await page.locator('#animals button[data-group="15"]').click()
   await page.getByRole('button',{name:'Salvar 2 palpites'}).click()
@@ -331,6 +336,24 @@ async function test(){
   assert.equal(await page.locator('.pick-item').count(),1)
   await page.locator('#pick-filter').selectOption('group')
   assert.equal(await page.locator('.pick-item').count(),2)
+  await page.locator('#pick-filter').selectOption('all')
+  const editor=page.locator('#guess-sheet')
+  await editor.fill('0784\n087\nGrupo 22\n02 + 22\nLOOK 09:20 6307')
+  await page.locator('#pick-save-status').getByText('Lista salva e atualizada na saída.').waitFor()
+  await page.waitForFunction(async()=> (await (await fetch('/api/state')).json()).Guesses.length===6)
+  const saved=(await (await fetch(base+'/api/state')).json()).Guesses
+  assert.deepEqual(saved.map(g=>g.Value),['0784','087','22','02','22','6307'])
+  assert.equal(saved.at(-1).Slot,'LOOK 09')
+  assert.ok(await page.locator('.pick-preview-values span').count()<=4)
+  await page.locator('#pick-files').setInputFiles({name:'palpites.txt',mimeType:'text/plain',buffer:Buffer.from('0784\n5102\nlinha de título')})
+  await page.locator('#pick-save-status').getByText(/Importação concluída/).waitFor()
+  await page.waitForFunction(async()=> (await (await fetch('/api/state')).json()).Guesses.length===7)
+  await page.locator('#pick-undo').click()
+  await page.waitForFunction(async()=> (await (await fetch('/api/state')).json()).Guesses.length===6)
+  assert.deepEqual((await (await fetch(base+'/api/state')).json()).Guesses,saved)
+  await page.reload()
+  await page.waitForFunction(()=>document.querySelector('#guess-sheet').value.includes('LOOK 09 6307'))
+  console.log('Meus Palpites · edição automática, importação TXT, desfazer, prévia e recarga OK')
 
   const silentWav=Buffer.alloc(16044)
   silentWav.write('RIFF',0);silentWav.writeUInt32LE(16036,4);silentWav.write('WAVEfmt ',8)

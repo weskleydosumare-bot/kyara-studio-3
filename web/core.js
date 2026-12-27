@@ -14,6 +14,8 @@ export async function state(action){
   ?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(action)}
   :{cache:'no-store',signal:AbortSignal.timeout(4000)}
  if(action?.Op==='channel')options.signal=AbortSignal.timeout(6000)
+ if(action?.Op==='guess-sheet'||action?.Op==='guess-undo')options.signal=AbortSignal.timeout(12000)
+ if(action?.Op==='guess-sheet'&&document.hidden)options.keepalive=true
  const r=await fetch(action?'/api/action':'/api/state',options)
  if(!r.ok)throw Error(await r.text())
  return r.json()
@@ -23,4 +25,12 @@ export function cycle(list,n,ms=8000){
  if(list.length<=n)return list;
  const p=Math.floor(Date.now()/ms)%Math.ceil(list.length/n);
  return list.slice(n*p,n*p+n)
+}
+export function picksPage(data,preview=false){
+ const rounds=[data.Focus,data.Pair].filter(Boolean)
+ const visible=(data.Guesses||[]).filter(g=>!g.Slot||rounds.some(r=>r.Name===g.Slot)||preview&&!rounds.length)
+ const values=[...new Set(visible.map(guess))]
+ const pages=Math.max(1,Math.ceil(values.length/4))
+ const index=Math.floor(data.Now/12000)%pages
+ return {values:values.slice(index*4,index*4+4),index:index+1,pages}
 }
