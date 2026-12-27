@@ -15,19 +15,43 @@
 <div class="statuses" id="status"></div>
 <article class="try"><div><h2>Ensaio local</h2><p>Veja um exemplo sem enviar dados ao OBS ou ao histórico.</p></div><div class="buttons"><button data-try="espera">Espera</button><button data-try="resultados">Resultados</button><button data-try="bingo" class="gold">★ BINGO</button></div></article>
 </section>
-<section id="palpites" hidden><div class="pick-summary" aria-label="Resumo de hoje">
-<div><span>Cadastrados hoje</span><strong id="gcount">0</strong></div>
-<div><span>Acertos do 2º ao 7º</span><strong id="pick-hit-count">0</strong></div>
-<div><span>BINGO no 1º</span><strong id="pick-bingo-count">0</strong></div>
-</div><div class="layout"><article>
-<h2>Novo palpite</h2><div class="row field"><label>Rodada<select id="bet-slot"></select></label><label>Tipo<select id="kind"><option>Grupo</option><option>Dezena</option><option>Centena</option><option>Milhar</option></select></label></div>
+<section id="palpites" hidden><div class="layout picks-workbench"><article class="picks-editor">
+<div class="row"><h2>Adicionar palpites</h2><span class="picks-auto"><i></i>Salvamento automático</span></div>
+<label for="guess-sheet">Digite ou cole sua lista</label>
+<textarea id="guess-sheet" rows="7" aria-describedby="guess-guide" spellcheck="false" autocomplete="off" placeholder="0784&#10;087&#10;Grupo 22&#10;02 + 22&#10;LOOK 09:20 6307"></textarea>
+<p id="guess-guide">Use uma linha por palpite. Sem rodada indicada, vale para as extrações de hoje.</p>
+<label id="pick-drop" class="pick-drop">
+<b>Solte uma foto, PDF ou TXT aqui</b>
+<input id="pick-files" type="file" accept=".jpg,.jpeg,.png,.pdf,.txt,image/jpeg,image/png,application/pdf,text/plain" multiple>
+<small>Até 12 MB por arquivo e 15 páginas por PDF. Leitura no computador.</small>
+</label>
+<p id="pick-save-status" role="status" data-state="normal">Carregando a lista de hoje…</p>
+<div class="buttons"><button id="pick-undo" type="button" disabled>Desfazer última alteração</button>
+<button id="pick-reload" type="button" hidden>Usar lista salva</button>
+<a class="pick-open" href="/tv" target="_blank" rel="noopener">Abrir transmissão ↗</a></div>
+<details class="pick-details"><summary>Formatos reconhecidos</summary>
+<p><code>0784</code> milhar, <code>087</code> centena, <code>22</code> dezena, <code>Grupo 22</code> grupo. Use <code>02 + 22</code> para duas dezenas. Indique a rodada como em <code>PT 0784</code> ou <code>LOOK 09:20 6307</code>.</p></details>
+<details id="pick-manual" class="pick-details"><summary>Escolher manualmente</summary>
+<div class="row field"><label>Rodada<select id="bet-slot"></select></label><label>Tipo<select id="kind"><option>Grupo</option><option>Dezena</option><option>Centena</option><option>Milhar</option></select></label></div>
 <div id="animals"></div>
 <div class="buttons pick-submit" id="group-actions"><button class="primary" id="save-groups" disabled>Salvar seleção</button><button class="link" id="clear-groups" disabled>Limpar seleção</button></div>
 <form id="number-form" hidden><label>Número<input inputmode="numeric" id="number" autocomplete="off" required></label><button class="primary">Salvar palpite</button></form>
-<p>Para uma rodada específica, registre o palpite antes do horário. Com «Dia todo», ele vale para as rodadas que ainda vão começar.</p>
-</article><article><h2>Palpites de hoje</h2><div class="pick-filters">
-<label>Exibir<select id="pick-filter"><option value="all">Todos</option><option value="group">Grupos</option><option value="number">Numéricos</option><option value="hit">Com acertos</option><option value="bingo">Com BINGO</option></select></label>
-<label>Rodada<select id="pick-round-filter"></select></label></div><div id="picks"></div></article></div></section>
+</details></article>
+<div class="picks-side">
+<article><div class="row"><h2>Na tela de resultados</h2><small id="pick-page"></small></div>
+<div id="pick-preview"></div><p>Até quatro palpites por página, com troca a cada 12 segundos.</p></article>
+<article><h2>Conferência automática</h2>
+<div class="pick-summary" aria-label="Resumo de hoje">
+<div><span>Cadastrados</span><strong id="gcount">0</strong></div>
+<div><span>Outros acertos</span><strong id="pick-hit-count">0</strong></div>
+<div><span>BINGO no 1º</span><strong id="pick-bingo-count">0</strong></div>
+</div>
+<p>BINGO exige palpite registrado antes da primeira publicação da rodada. A conferência marca os acertos tardios.</p>
+<div class="pick-filters">
+<label>Exibir<select id="pick-filter"><option value="all">Todos</option><option value="group">Grupos</option><option value="number">Numéricos</option><option value="hit">Com acertos</option><option value="bingo">Com BINGO</option><option value="late">Tardios</option></select></label>
+<label>Rodada<select id="pick-round-filter"></select></label></div><div id="picks"></div></article>
+<details class="pick-details pick-history"><summary>Histórico de alterações</summary><div id="pick-history"></div></details>
+</div></div></section>
 <section id="agenda" hidden><div class="layout"><article><h2>Horários de divulgação</h2><p>A tela muda dez minutos antes de cada rodada e volta à espera trinta minutos após o horário previsto. O Rio segue os horários dos seis canais. A LOOK usa a grade de Goiás e os horários indicados nos títulos. Os horários sem anúncio aparecem como estimativa.</p><div id="list"></div></article>
 <article><h2>Ajustar uma rodada</h2><p>Use a mesma sigla do canal para substituir um horário. Ajustes manuais têm prioridade.</p>
 <form id="plan"><label>Dia<select id="which"></select></label><label>Sigla<input required maxlength="16" id="name" placeholder="Ex. PPT"></label><label>Divulgação<input id="hour" type="time" required></label><button class="primary">Salvar horário</button></form></article></div></section>

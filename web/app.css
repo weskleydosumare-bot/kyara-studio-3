@@ -95,6 +95,32 @@ input[type=checkbox]{width:17px;height:17px;margin:0;accent-color:var(--mint)}
 .pick-submit{margin-top:14px}
 .pick-filters,.music-controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-block:12px}
 .pick-item .pick-hit{color:var(--mint)}
+.pick-item .pick-late{color:var(--gold)}
+.layout.picks-workbench{grid-template-columns:minmax(0,1.12fr) minmax(0,1fr)}
+.picks-editor>label{margin:12px 0 6px}
+.picks-auto{flex-shrink:0;color:var(--mint);font-size:12px;font-weight:650}
+.picks-auto i{background:var(--mint);width:6px;height:6px;margin-right:6px}
+#guess-sheet{display:block;width:100%;min-height:155px;resize:vertical;padding:12px;border:1px solid var(--line);border-radius:9px;background:#0c1727;color:var(--text);font:14px/1.65 Consolas,monospace}
+#guess-sheet:focus{outline:1px solid var(--mint)}
+.picks-editor .pick-drop{margin:14px 0 4px;padding:12px;border:1px dashed #48617b;border-radius:10px;background:#0d1828}
+.pick-drop.dragging{border-color:var(--mint);background:#123b3e}
+.pick-drop input{padding:4px;font-weight:400}
+.pick-drop small{font-weight:400}
+#pick-save-status{margin:8px 0;min-height:20px}
+#pick-save-status[data-state=success]{color:var(--mint)}
+#pick-save-status[data-state=error]{color:#ffaf9f}
+.pick-open{padding:8px 11px}
+.picks-side{display:grid;gap:12px;min-width:0}
+.picks-side .pick-summary{gap:6px;margin:10px 0 0}
+.picks-side .pick-summary>div{padding:7px 9px;background:#0d1828}
+.picks-side .pick-summary strong{font-size:1.22rem}
+.pick-preview-values{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.pick-preview-values span{padding:5px 9px;border:1px solid #325566;border-radius:7px;background:#133135;color:#a9f2e0;font-weight:650;font-variant-numeric:tabular-nums}
+.pick-details{margin-top:13px;padding-top:10px;border-top:1px solid var(--line)}
+.pick-details summary{color:#c3d4e7;font-size:13px;font-weight:650;cursor:pointer}
+.pick-history{margin:0;padding:12px 18px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+#picks,#pick-history{max-height:320px;overflow:auto;scrollbar-width:thin}
+@media(max-width:900px){.layout.picks-workbench{grid-template-columns:minmax(0,1fr)}}
 #music-card{margin-top:16px}
 .music-controls form{align-content:start;gap:12px}
 #music-track{overflow-wrap:anywhere;color:var(--text);margin:0}

@@ -36,6 +36,7 @@ type Action struct {
 	Settings                                              Preferences
 	Guess                                                 Guess
 	Guesses                                               []Guess
+	GuessText, GuessRevision, GuessDate                   string
 	Music                                                 Music
 	Slot                                                  Slot
 	Schedule                                              []Slot
@@ -171,6 +172,10 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 			persist = err == nil
 		case "guesses":
 			err = s.addGuesses(a.Guesses, now)
+		case "guess-sheet":
+			err = s.saveGuessSheet(a.GuessDate, a.GuessText, a.GuessRevision, now)
+		case "guess-undo":
+			err = s.undoGuessSheet(a.GuessDate, a.GuessRevision, now)
 		case "music":
 			v := s.Music
 			if a.Music.Volume < 0 || a.Music.Volume > 100 || a.Music.Enabled && v.ID == "" {
@@ -439,6 +444,7 @@ func (s *Studio) routes() http.Handler {
 	mux.HandleFunc("POST /api/atualizacao/pasta", s.openDownloads)
 	mux.HandleFunc("POST /api/atualizacao/instalar", s.installUpdate)
 	mux.HandleFunc("POST /api/musica", s.uploadMusic)
+	mux.HandleFunc("POST /api/palpites/ler", s.readGuessUpload)
 	mux.HandleFunc("GET /media/musica", s.serveMusic)
 	mux.HandleFunc("GET /media/kiara.webm", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "video/webm")

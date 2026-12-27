@@ -123,7 +123,7 @@ async function poll(){
   if(v===lastRequest){$('#error').hidden=false;$('#error').textContent='Central desconectada. Abra a Kyara Studio para reconectar.'}
  }finally{setTimeout(poll,1200)}
 }
-attachPicks(send)
+attachPicks()
 attachMusic(send,request,toast)
 document.addEventListener('click',e=>{
  const b=e.target.closest('button');if(!b)return

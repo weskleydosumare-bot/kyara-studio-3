@@ -337,6 +337,26 @@ def native(model_dir):
             rows,msg=reader.read_all(image,[slot],channel=CHANNELS[2],live=True,require_date=True)[0]
             assert [rows[i][0] for i in sorted(rows)]==list(expected), (msg,rows)
             print(f'CanalFelicidadeJB · quadro largo · {slot["Name"]} · 7/7',flush=True)
+        from PIL import Image
+        from palpites_ocr import LocalReader, pdf_text, run as read_guess_file
+
+        image=np.full((420,750,3),255,dtype=np.uint8)
+        expected=['0784','087','GRUPO 22']
+        for row,line in enumerate(expected):
+            cv2.putText(image,line,(36,95+row*105),cv2.FONT_HERSHEY_SIMPLEX,1.5,(0,0,0),3,cv2.LINE_AA)
+        local=LocalReader()
+        local.board=reader
+        with tempfile.TemporaryDirectory() as tmp:
+            photo=Path(tmp)/'palpites.png'
+            scanned=Path(tmp)/'palpites-digitalizados.pdf'
+            cv2.imwrite(str(photo),image)
+            Image.fromarray(cv2.cvtColor(image,cv2.COLOR_BGR2RGB)).save(scanned)
+            with patch('palpites_ocr.LocalReader',return_value=local):
+                output=read_guess_file(str(Path(__file__).resolve().parents[1]/'motor'),str(photo),'image/png')
+            assert output.upper().splitlines()==expected, output
+            output=pdf_text(str(scanned),local)
+            assert output.upper().splitlines()==expected, output
+        print('Meus Palpites · OCR local de foto e PDF digitalizado',flush=True)
 
 
 if __name__=='__main__':

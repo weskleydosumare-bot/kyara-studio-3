@@ -5,6 +5,7 @@ numpy>=1.26,<3
 opencv-contrib-python>=4.10,<5
 paddlepaddle==3.3.1
 paddleocr==3.8.0
+pypdfium2>=4.30,<6
 faster-whisper==1.2.1
 ctranslate2==4.9.4
 obsws-python>=1.8,<2
