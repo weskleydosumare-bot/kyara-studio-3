@@ -104,6 +104,30 @@ def marked_board(labels):
 
 
 class OCRTests(unittest.TestCase):
+    def test_obs_control_recovers_after_repeated_central_timeouts(self):
+        class EndTest(BaseException):
+            pass
+
+        known={'prefs':{'Running':True},'text':'PTN'}
+        current={'prefs':{'Running':True},'text':'LOOK'}
+        send_errors=[TimeoutError() for _ in range(5)]
+        adapter=Mock(client=True,receipt='GDI+ verificado')
+        adapter.sync.return_value='Conectado'
+        wake=Mock()
+        wake.wait.side_effect=[None,EndTest()]
+        with patch.object(main,'state',known), patch.object(main,'changed',wake), \
+             patch.object(config,'MODO_PLACAR',False), \
+             patch.object(main,'send',side_effect=[*send_errors,current,current]) as send, \
+             patch.object(main,'status',return_value=current) as status, \
+             patch.object(main.time,'sleep') as delay:
+            with self.assertRaises(EndTest):
+                main.control_obs(adapter)
+            self.assertIs(main.state,current)
+        self.assertEqual(send.call_count,7)
+        self.assertEqual(delay.call_args_list,[call(1),call(2),call(4),call(8),call(8)])
+        self.assertEqual(adapter.sync.call_args_list,[call(current),call(current)])
+        status.assert_called_once_with('obs','Conectado · GDI+ verificado')
+
     def test_all_channel_layouts(self):
         for index, channel in enumerate(CHANNELS):
             for slot in (RIO,LOOK,FED):

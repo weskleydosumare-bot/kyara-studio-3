@@ -5,10 +5,31 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestWorkerKeepsSceneAndResultsWithoutCalculatingDisplay(t *testing.T) {
+	s := &Studio{Data: defaults(), mode: "auto", dir: t.TempDir()}
+	primary := Slot{"PT", "14:20", "2026-12-23", "Canal", "abc"}
+	pair := Slot{"LOOK 14", "14:20", primary.Day, "Canal", "abc"}
+	s.liveRounds = []Slot{primary, pair}
+	s.Results = []Result{{Slot: primary, Prize: 2, Number: "0194"}, {Slot: pair, Prize: 1, Number: "0100"}}
+	now := primary.start().Add(-time.Hour)
+
+	display := s.state(now)
+	worker := s.snapshot(now, false)
+	if worker.Focus == nil || worker.Pair == nil || display.Focus == nil || display.Pair == nil || worker.Scene != "resultados" ||
+		worker.Stage != display.Stage || *worker.Focus != *display.Focus || *worker.Pair != *display.Pair ||
+		!slices.Equal(worker.Schedule, display.Schedule) || !slices.Equal(worker.Results, display.Results) {
+		t.Fatal("a resposta do motor divergiu da rodada exibida")
+	}
+	if worker.Delays != nil || len(display.Delays) == 0 {
+		t.Fatal("o histórico deve ser calculado nas consultas do painel")
+	}
+}
 
 func TestGrade(t *testing.T) {
 	s := &Studio{Data: defaults(), mode: "auto"}

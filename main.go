@@ -361,8 +361,8 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 409)
 		return
 	}
-	z := s.state(now)
 	if worker {
+		z := s.snapshot(now, false)
 		text := ""
 		var latest int64
 		for _, v := range s.Results {
@@ -373,7 +373,7 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		json.NewEncoder(w).Encode(map[string]any{"prefs": s.Settings, "captureID": s.captureID, "password": s.password, "scene": z.Scene, "latest": latest, "text": text, "day": z.Day, "slots": z.Schedule, "results": z.Results, "now": z.Now})
 	} else {
-		json.NewEncoder(w).Encode(z)
+		json.NewEncoder(w).Encode(s.state(now))
 	}
 }
 func validCrop(c [4]float64) bool {
