@@ -76,7 +76,7 @@ def trim_header(image):
     return image[max(0,ys.min()-py):ys.max()+py+1,max(0,xs.min()-px):xs.max()+px+1]
 
 
-def combine_rows(slot, readings):
+def combine_rows(slot, readings, *, confirm_confidence=False):
     """Preenche lacunas entre recortes da mesma tabela e descarta ambiguidades."""
     result, ambiguous = {}, set()
     message = 'Aguardando cabeçalho de '+slot['Name']
@@ -92,7 +92,7 @@ def combine_rows(slot, readings):
                 ambiguous.add(prize)
             elif not previous or candidate[1] > previous[1]:
                 result[prize] = candidate
-        if len(result) == 7:
+        if len(result) == 7 and (not confirm_confidence or all(score >= .90 for _,score in result.values())):
             break
     if result or ambiguous:
         message = f"{slot['Name']} · {len(result)}/7"
@@ -230,7 +230,7 @@ class Board:
                         values=scan(layout,area,extra)
                         yield self.decode(values,slot,k,announced,require_date=require_date,
                                           live=live,same_frame=same_frame and layout is PAIRED.get(k))
-            return combine_rows(slot,attempts())
+            return combine_rows(slot,attempts(),confirm_confidence=k==2 and not federal)
 
         anchor=next((s for s in slots if live and k in PAIRED and announced
                      and s['Name']==announced['Name'] and not s['Name'].startswith('LOOK ')),None)
