@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
-from threading import Event, Thread
+from threading import Event, Thread, Lock
 from urllib.parse import urlsplit, urlunsplit
 
 import config
@@ -24,6 +24,54 @@ SEM_LIVE = re.compile(
 
 class ErroCaptura(RuntimeError):
     pass
+
+
+_consultas = set()
+_consulta_lock = Lock()
+_encerrar_lock = Lock()
+_fechando = False
+
+
+def iniciar_processo(comando, **opcoes):
+    with _consulta_lock:
+        if _fechando:
+            raise ErroCaptura("O leitor está encerrando as consultas.")
+        processo = subprocess.Popen(comando, **opcoes)
+        _consultas.add(processo)
+        return processo
+
+
+def encerrar_processo(processo):
+    if processo.poll() is None:
+        if os.name == "nt":
+            # O python.exe do venv redireciona para outro processo. Kill apenas
+            # no redirecionador deixa Python e Deno consumindo recursos.
+            try:
+                subprocess.run(
+                    [os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32", "taskkill.exe"),
+                     "/PID", str(processo.pid), "/T", "/F"],
+                    capture_output=True, timeout=8, creationflags=subprocess.CREATE_NO_WINDOW,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        if processo.poll() is None:
+            processo.kill()
+
+
+def retirar_processo(processo):
+    with _consulta_lock:
+        _consultas.discard(processo)
+
+
+def encerrar_consultas():
+    global _fechando
+    # Outros threads que recebem 403 aguardam a limpeza antes de os._exit.
+    with _encerrar_lock:
+        with _consulta_lock:
+            _fechando = True
+            processos = list(_consultas)
+        for processo in processos:
+            encerrar_processo(processo)
 
 
 @dataclass(frozen=True)
@@ -61,15 +109,13 @@ def url_da_live(url):
     return urlunsplit((parsed.scheme, parsed.netloc, path, parsed.query, ""))
 
 
-def executar_consulta(comando, *, timeout, parada=None, **opcoes):
-    if parada is None:
-        return subprocess.run(comando, capture_output=True, timeout=timeout, **opcoes)
-    if parada.is_set():
+def executar_consulta(comando, *, timeout, parada=None, check=False, **opcoes):
+    if parada is not None and parada.is_set():
         return None
     prazo = time.monotonic() + timeout
-    with subprocess.Popen(comando, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **opcoes) as processo:
+    with iniciar_processo(comando, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **opcoes) as processo:
         try:
-            while not parada.is_set():
+            while parada is None or not parada.is_set():
                 restante = prazo - time.monotonic()
                 if restante <= 0:
                     raise subprocess.TimeoutExpired(comando, timeout)
@@ -77,10 +123,13 @@ def executar_consulta(comando, *, timeout, parada=None, **opcoes):
                     saida, erro = processo.communicate(timeout=min(restante, 0.25))
                 except subprocess.TimeoutExpired:
                     continue
-                return subprocess.CompletedProcess(comando, processo.returncode, saida, erro)
+                resultado = subprocess.CompletedProcess(comando, processo.returncode, saida, erro)
+                if check:
+                    resultado.check_returncode()
+                return resultado
         finally:
-            if processo.poll() is None:
-                processo.kill()
+            encerrar_processo(processo)
+            retirar_processo(processo)
 
 
 def resolver(url, *, so_live=True, parada=None):
@@ -175,7 +224,7 @@ def capturar(midia, parada, *, apenas_video=False, com_audio=True, tempo_real=Fa
     import av
 
     try:
-        processo = subprocess.Popen(
+        processo = iniciar_processo(
             comando_ffmpeg(midia, apenas_video=apenas_video, com_audio=com_audio, tempo_real=tempo_real),
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
@@ -210,8 +259,8 @@ def capturar(midia, parada, *, apenas_video=False, com_audio=True, tempo_real=Fa
             raise ErroCaptura("FFmpeg não recebeu vídeo e áudio legíveis. Confira a origem e a conexão.") from erro
     finally:
         encerrado.set()
-        if processo.poll() is None:
-            processo.kill()
+        encerrar_processo(processo)
         processo.stdout.close()
         processo.wait()
+        retirar_processo(processo)
         vigia.join()
