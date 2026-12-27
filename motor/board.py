@@ -518,6 +518,13 @@ class Verify:
             yield i,n,origin
 
     def video(self,rows,pts):
+        # A sexta posição é a soma final dos cinco primeiros prêmios. Durante
+        # a apuração alguns canais exibem uma soma parcial com alta confiança.
+        # Publicar somente o número lido quando ele confere com o quadro completo.
+        if 6 in rows and (not all(i in rows for i in range(1,6)) or
+                          rows[6][0]!=f'{sum(int(rows[i][0]) for i in range(1,6))%10000:04d}'):
+            rows={i:row for i,row in rows.items() if i!=6}
+            self.waiting=deque((item for item in self.waiting if item[1]!=6),maxlen=10)
         if not rows:
             self.waiting.clear()
         for prize in self.visual.keys()-rows.keys():

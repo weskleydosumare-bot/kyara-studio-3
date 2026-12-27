@@ -134,13 +134,28 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 			if a.Result.Origin == "" {
 				a.Result.Origin = "Leitura"
 			}
+			repairSixth := false
 			for _, saved := range s.Results {
 				if saved.key() == a.Result.key() && saved.Prize == a.Result.Prize && saved.Number != a.Result.Number {
+					repairSixth = strings.HasPrefix(saved.Origin, "OCR") && !s.sixthMatches(saved) && s.sixthMatches(a.Result) &&
+						(strings.HasPrefix(a.Result.Origin, "OCR") || strings.HasPrefix(a.Result.Origin, "Rio · ") || strings.HasPrefix(a.Result.Origin, "LOOK · "))
+					if repairSixth {
+						break
+					}
 					a.Note = "Conferir " + a.Result.Origin + " · salvo " + saved.Number + " · recebido " + a.Result.Number
 					break
 				}
 			}
-			if a.Note != "" && a.Result.Day == day(now) && a.Result.valid() {
+			if repairSixth {
+				var ok bool
+				ok, err = s.record(a.Result, now, true)
+				persist = persist || ok
+				if ok {
+					s.Pending = slices.DeleteFunc(s.Pending, func(v Review) bool {
+						return v.Result.key() == a.Result.key() && v.Result.Prize == 6
+					})
+				}
+			} else if a.Note != "" && a.Result.Day == day(now) && a.Result.valid() {
 				seen := false
 				for _, v := range s.Pending {
 					if v.Result.key() == a.Result.key() && v.Result.Prize == a.Result.Prize {

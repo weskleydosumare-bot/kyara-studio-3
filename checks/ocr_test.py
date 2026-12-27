@@ -27,8 +27,8 @@ DAY = '2026-12-23'
 RIO = dict(Name='PPT', Time='09:20', Day=DAY)
 LOOK = dict(RIO, Name='LOOK 09')
 FED = dict(RIO, Name='FEDERAL', Time='20:00')
-NUMBERS = ('0194', '0100', '0001', '5934', '5492', '8013', '982')
-FEDERAL_NUMBERS = ('05412', '81234', '00001', '15934', '55492', '8013', '982')
+NUMBERS = ('0194', '0100', '0001', '5934', '5492', '1721', '982')
+FEDERAL_NUMBERS = ('05412', '81234', '00001', '15934', '55492', '8073', '982')
 
 
 def table(channel, slot, *, model=False, wrong_date=False, felicidade_larga=False):
@@ -298,6 +298,17 @@ class OCRTests(unittest.TestCase):
         self.assertFalse(list(check.video(sample,3)))
         self.assertEqual(list(check.video(sample,4)),[(1,'0194','OCR em 3 quadros')])
         self.assertFalse(list(Verify().video({1:('0001',.84)},1)))
+
+    def test_sixth_prize_waits_for_complete_sum_and_never_invents_a_value(self):
+        check=Verify()
+        self.assertEqual(list(check.video({1:('8230',.99),6:('8230',.99)},0)),[(1,'8230','OCR')])
+        rows={i:(n,.99) for i,n in enumerate(('8230','7369','8941','0570','6896','8239','646'),1)}
+        self.assertNotIn(6,[p for p,_,_ in check.video(rows,1)])
+        rows[6]=('2006',.99)
+        self.assertEqual(list(check.video(rows,2)),[(6,'2006','OCR')])
+        self.assertFalse(list(check.video(rows,3)))
+        del rows[6]
+        self.assertFalse(list(check.video(rows,4)))
 
     def test_live_and_archived_results_use_same_reader_and_retry_publication(self):
         image,labels,expected=table(2,RIO)

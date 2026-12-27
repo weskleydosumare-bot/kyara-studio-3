@@ -426,6 +426,31 @@ func (s *Studio) record(r Result, now time.Time, replace bool) (bool, error) {
 	return s.recordPrize(r, now, replace, false)
 }
 
+// Confere o sexto prêmio lido; não cria um resultado quando ele está ausente.
+func (s *Studio) sixthMatches(r Result) bool {
+	if r.Prize != 6 || len(r.Number) != 4 {
+		return false
+	}
+	first := map[int]string{}
+	for _, v := range s.Results {
+		if v.key() == r.key() && v.Prize >= 1 && v.Prize <= 5 {
+			first[v.Prize] = v.Number
+		}
+	}
+	if len(first) != 5 {
+		return false
+	}
+	total := 0
+	for _, text := range first {
+		value, err := strconv.Atoi(text)
+		if err != nil {
+			return false
+		}
+		total += value
+	}
+	return r.Number == fmt.Sprintf("%04d", total%10000)
+}
+
 func (s *Studio) recordPrize(r Result, now time.Time, replace, live bool) (bool, error) {
 	if !r.valid() || r.Day != day(now) || !digits.MatchString(r.Number) || len(r.Number) < 3 || len(r.Number) > 5 || r.Prize < 1 || r.Prize > 7 {
 		return false, errors.New("Confira a rodada, a posição e o número.")
