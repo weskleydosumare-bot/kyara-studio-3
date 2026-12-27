@@ -153,7 +153,7 @@ def targets(slot,reader):
     daily={s['Name']:s for s in state['slots'] if s['Day']==slot['Day']}
     primary=daily.get(slot['Name'],slot)
     result=[primary]
-    if (CHANNELS.index(reader) in PAIRED or reader==CHANNELS[2]) and not slot['Name'].startswith('LOOK'):
+    if (CHANNELS.index(reader) in PAIRED or reader in (CHANNELS[2],CHANNELS[5])) and not slot['Name'].startswith('LOOK'):
         pair=daily.get('LOOK '+primary['Time'][:2])
         if pair and abs(slot_time(primary)-slot_time(pair))<=600:result.append(pair)
     return result
