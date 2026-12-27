@@ -16,7 +16,22 @@ func hide(cmd *exec.Cmd) {
 func startUpdateHelper(cmd *exec.Cmd) error {
 	// Mantém o aplicador fora do grupo da central que está prestes a encerrar.
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000 | 0x01000000 | 0x00000200}
-	return cmd.Start()
+	err := cmd.Start()
+	if errors.Is(err, syscall.ERROR_ACCESS_DENIED) {
+		// Uma central iniciada por um supervisor pode estar em um Job Object
+		// que proíbe BREAKAWAY. Respeitar esse limite e iniciar o auxiliar no
+		// mesmo job, sem exigir elevação ou permissões adicionais.
+		// Start pode preencher Process mesmo ao falhar no Windows. Criar um
+		// comando novo evita reutilizar esse estado de inicialização incompleto.
+		retry := exec.Command(cmd.Path, cmd.Args[1:]...)
+		retry.Env, retry.Dir = cmd.Env, cmd.Dir
+		retry.Stdin, retry.Stdout, retry.Stderr = cmd.Stdin, cmd.Stdout, cmd.Stderr
+		retry.ExtraFiles, retry.WaitDelay = cmd.ExtraFiles, cmd.WaitDelay
+		retry.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000 | 0x00000200}
+		*cmd = *retry
+		return cmd.Start()
+	}
+	return err
 }
 
 func waitUpdateParent(pid int, ready string) error {
