@@ -153,7 +153,7 @@ def targets(slot,reader):
     daily={s['Name']:s for s in state['slots'] if s['Day']==slot['Day']}
     primary=daily.get(slot['Name'],slot)
     result=[primary]
-    if (CHANNELS.index(reader) in PAIRED or reader==CHANNELS[2]) and not slot['Name'].startswith('LOOK'):
+    if (CHANNELS.index(reader) in PAIRED or reader in (CHANNELS[2],CHANNELS[5])) and not slot['Name'].startswith('LOOK'):
         pair=daily.get('LOOK '+primary['Time'][:2])
         if pair and abs(slot_time(primary)-slot_time(pair))<=600:result.append(pair)
     return result
@@ -591,30 +591,38 @@ def live():
             while current_capture() and time.monotonic()<end:time.sleep(.25)
 
 
+def control_obs(obs):
+    global state
+    delay=1
+    last_status=None
+    while True:
+        try:
+            snapshot=send()
+            if snapshot is None:raise OSError("Estado da central indisponível")
+            state=snapshot
+            if config.MODO_PLACAR:
+                snapshot['text']=placar
+                snapshot['prefs'].update(Port=config.OBS_PORTA,Source=config.OBS_FONTE,Switch=False)
+                snapshot['password']=config.OBS_SENHA or snapshot['password']
+            obs_status=obs.sync(snapshot)
+            message=obs_status+(' · '+obs.receipt if obs.receipt else '')
+            if message!=last_status and status('obs',message) is not None:
+                last_status=message
+        except Exception as ex:
+            log.warning("Central %s · nova tentativa em %s s",type(ex).__name__,delay)
+            time.sleep(delay)
+            delay=min(8,delay*2)
+            continue
+        delay=1
+        changed.wait(.5 if obs.client is not None else 3)
+        changed.clear()
+
+
 def run():
     global state,board
     state=send()
     obs=StudioOBS(url)
-    def control():
-        global state
-        fails=0
-        while True:
-            try:
-                state=send()
-                if config.MODO_PLACAR:
-                    state['text']=placar
-                    state['prefs'].update(Port=config.OBS_PORTA,Source=config.OBS_FONTE,Switch=False)
-                    state['password']=config.OBS_SENHA or state['password']
-                obs_status=obs.sync(state)
-                report('obs',obs_status+(' · '+obs.receipt if obs.receipt else ''))
-                fails=0
-            except Exception as ex:
-                log.warning("Central %s",type(ex).__name__)
-                fails+=1
-                if fails>=4:os._exit(1)
-            changed.wait(.5 if status_ok(obs) else 3)
-            changed.clear()
-    threading.Thread(target=control,daemon=True).start()
+    threading.Thread(target=control_obs,args=(obs,),daemon=True).start()
     if not config.MODO_PLACAR:
         import look,rio,history
         threading.Thread(target=history.monitor,args=(lambda:state,report),daemon=True).start()
@@ -633,9 +641,6 @@ def run():
     report('voice','Em espera' if state['prefs']['Voice'] else 'Desativada')
     if not config.MODO_PLACAR:threading.Thread(target=recover,daemon=True).start()
     live()
-
-def status_ok(obs):
-    return obs.client is not None
 
 if __name__=='__main__':
     whisper=None

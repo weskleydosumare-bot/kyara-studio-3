@@ -1,6 +1,7 @@
 """Leitura por quadro e posição. Coordenadas relativas a 480 × 270."""
 import config,re,threading
 from collections import deque
+from ocr_retry import CropReads, find_tesseract, recognize_digits
 # cabeçalho, coluna número, coluna grupo, centros das sete linhas, meia-altura
 LAYOUTS={
   0: ((96,14,153,27),(44,87),(98,119),[76,99,122,145,167,190,213],9),
@@ -79,8 +80,10 @@ def trim_header(image):
 def combine_rows(slot, readings, *, confirm_confidence=False):
     """Preenche lacunas entre recortes da mesma tabela e descarta ambiguidades."""
     result, ambiguous = {}, set()
+    reread = False
     message = 'Aguardando cabeçalho de '+slot['Name']
     for rows, detail in readings:
+        reread = reread or bool(rows and detail.endswith(' · releitura'))
         if not detail.startswith('Aguardando cabeçalho') or message.startswith('Aguardando cabeçalho'):
             message = detail
         for prize, candidate in rows.items():
@@ -98,6 +101,8 @@ def combine_rows(slot, readings, *, confirm_confidence=False):
         message = f"{slot['Name']} · {len(result)}/7"
         if ambiguous:
             message += ' · posições ambíguas'
+        if reread:
+            message += ' · releitura'
     return result, message
 
 
@@ -111,6 +116,7 @@ class Board:
             self.fast=False
             self.reader=self.load(False)
         self.lock=threading.Lock()
+        self.tesseract=find_tesseract()
 
     @staticmethod
     def cropped(frame,crop):
@@ -120,7 +126,7 @@ class Board:
             frame=frame[round(y*H):round((y+h)*H),round(x*W):round((x+w)*W)]
         return frame
 
-    def scan(self,frame,layout,crop=None,dy=0,extra=()):
+    def boxes(self,frame,layout,crop=None,dy=0,extra=()):
         import cv2
         im=cv2.resize(self.cropped(frame,crop),(1440,810),interpolation=cv2.INTER_CUBIC)
         (a,b,c,d),n,g,centers,r=layout
@@ -130,6 +136,10 @@ class Board:
                 boxes.append(im[(y+dy-r)*3:(y+dy+r)*3,l*3:u*3])
         for x1,y1,x2,y2 in extra:
             boxes.append(im[y1*3:y2*3,x1*3:x2*3])
+        return boxes
+
+    def scan(self,frame,layout,crop=None,dy=0,extra=()):
+        boxes=self.boxes(frame,layout,crop,dy,extra)
         return self.predict(boxes,len(boxes))
 
     def predict(self,boxes,batch_size):
@@ -142,24 +152,33 @@ class Board:
                 out=list(self.reader.predict(boxes,batch_size=batch_size))
         return [(x['rec_text'].strip(),round(float(x['rec_score']),4)) for x in out]
 
-    def scan_sixth(self,frame,crop):
+    def sixth_boxes(self,frame,crop,right=False):
         import cv2
         im=cv2.resize(self.cropped(frame,crop),(900,506),interpolation=cv2.INTER_CUBIC)
         # A faixa estreita cortava os dois últimos dígitos do ano da Federal.
         # Variar só a altura, mantendo a data inteira nos três recortes.
-        boxes=[trim_header(im[top:top+32,55:415]) for top in (87,90,98)]
+        x=450 if right else 0
+        boxes=[trim_header(im[top:top+32,55+x:415+x]) for top in (87,90,98)]
         for offset in (0,5,10):
             for row in range(7):
                 mid=164+round(row*49.5)+offset
-                boxes.extend([im[mid-20:mid+20,84:208],im[mid-20:mid+20,217:260]])
-        return self.predict(boxes,15)
+                boxes.extend([im[mid-20:mid+20,84+x:208+x],im[mid-20:mid+20,217+x:260+x]])
+        return boxes
+
+    def scan_sixth(self,frame,crop,right=False):
+        return self.predict(self.sixth_boxes(frame,crop,right),15)
 
     @staticmethod
-    def sixth(values,slot,*,live=False):
+    def sixth_title(title):
+        return re.sub(r'\bLK\s*[-–]?\s*G[O0][I1][ÁA]S\b','LOOK',title,flags=re.I)
+
+    @staticmethod
+    def sixth_headers(values,slot,*,live=False):
         from channel import parse
         heads=[]
         for title,score in values[:3]:
             if score<.86:continue
+            title=Board.sixth_title(title)
             if live:
                 identity=live_identity(title)
                 expected=(slot['Name'],slot['Day'])
@@ -170,17 +189,62 @@ class Board:
                 expected=(slot['Name'],slot['Day'],slot['Time'])
             if not identity:continue
             if identity!=expected:
-                return {},'Cabeçalhos divergentes'
+                return [],'Cabeçalhos divergentes'
             heads.append((title,score))
-        if not heads:return {},'Aguardando cabeçalho de '+slot['Name']
+        return heads, '' if heads else 'Aguardando cabeçalho de '+slot['Name']
+
+    @staticmethod
+    def sixth(values,slot,*,live=False):
+        heads,detail=Board.sixth_headers(values,slot,live=live)
+        if not heads:return {},detail
+        rows,_=Board.sixth_positions(values,slot,heads[0],live=live)
+        return rows,f"{slot['Name']} · {len(rows)}/7"
+
+    @staticmethod
+    def sixth_positions(values,slot,heading,*,live):
         variants={}
         for start in (3,17,31):
-            rows,_=Board.decode([heads[0]]+values[start:start+14],slot,5,live=live)
+            rows,_=Board.decode([heading]+values[start:start+14],slot,5,live=live)
             for i,(n,conf) in rows.items():
                 scores=variants.setdefault(i,{})
                 scores[n]=max(conf,scores.get(n,0))
         rows={i:next(iter(scores.items())) for i,scores in variants.items() if len(scores)==1}
-        return rows,f"{slot['Name']} · {len(rows)}/7"
+        return rows,variants.keys()-rows.keys()
+
+    def read_sixth(self,frame,slots,crops,reserve,*,live):
+        scanned={}
+        def attempts(slot):
+            passes=[]
+            for right in ((True,False) if slot['Name'].startswith('LOOK ') else (False,)):
+                for area in crops:
+                    key=(right,tuple(area) if area is not None else None)
+                    if key not in scanned:
+                        raw=self.scan_sixth(frame,area,True) if right else self.scan_sixth(frame,area)
+                        images=lambda area=area,right=right:self.sixth_boxes(frame,area,right)
+                        scanned[key]=CropReads(raw,images,self.predict,reserve)
+                    cells=scanned[key]
+                    passes.append(cells)
+                    yield self.sixth(cells.raw,slot,live=live)
+            if not hasattr(frame,'shape'):return
+            for cells in passes:
+                heads,detail=self.sixth_headers(cells.raw,slot,live=live)
+                recovered=not heads
+                if recovered:
+                    if detail=='Cabeçalhos divergentes' or not all(
+                        self.can_retry_header([self.sixth_title(title)],slot,live=live)
+                        for title,_ in cells.raw[:3]
+                    ):
+                        continue
+                    if not any(number_text(cells.raw[17+2*(p-1)][0],p,slot['Name']=='FEDERAL') for p in range(1,8)):
+                        continue
+                    processed=cells.retry(range(3))
+                    heads,_=self.sixth_headers([processed.get(i,cell) for i,cell in enumerate(cells.raw[:3])],slot,live=live)
+                    if not heads:continue
+                middle=range(17,31)
+                _,ambiguous=self.sixth_positions(cells.raw,slot,heads[0],live=live)
+                yield self.reread(cells,(0,*middle),[heads[0],*cells.raw[17:31]],slot,5,
+                                  live=live,header_recovered=recovered,excluded=ambiguous)
+        return [combine_rows(slot,attempts(slot),confirm_confidence=True) for slot in slots]
 
     def read(self,frame,slot,crop=None,channel=None,announced=None):
         return self.read_all(frame,[slot],crop,channel,announced)[0]
@@ -191,21 +255,23 @@ class Board:
         k=CHANNELS.index(channel or CHANNELS[0])
         if not slots:return []
         crops=[crop,None] if crop and any(crop) else [None]
+        tesseract=getattr(self,'tesseract',None)
+        calls=0
+        def reserve(images):
+            nonlocal calls
+            if not tesseract or calls>=2:return []
+            calls+=1
+            return recognize_digits(tesseract,images)
+
         if k==5:
-            samples = []
-            for area in crops:
-                values=self.scan_sixth(frame,area)
-                samples.append([self.sixth(values,slot,live=live) for slot in slots])
-                if any(len(rows)==7 for rows,_ in samples[-1]):break
-            return [combine_rows(slot, (sample[i] for sample in samples))
-                    for i,slot in enumerate(slots)]
+            return self.read_sixth(frame,slots,crops,reserve,live=live)
         scanned={}
         def scan(layout,area,extra):
             head,n,g,centers,radius=layout
             key=(head,n,g,tuple(centers),radius,tuple(area) if area is not None else None,extra)
             if key not in scanned:
-                scanned[key]=(self.scan(frame,layout,area,0,extra) if extra
-                              else self.scan(frame,layout,area))
+                raw=self.scan(frame,layout,area,0,extra) if extra else self.scan(frame,layout,area)
+                scanned[key]=CropReads(raw,lambda:self.boxes(frame,layout,area,0,extra),self.predict,reserve)
             return scanned[key]
 
         def read_slot(slot,*,same_frame=False):
@@ -219,7 +285,9 @@ class Board:
             areas=crops[::-1] if k==2 and not federal else crops
             if k==2 and not federal:
                 layouts.insert(0,FELICIDADE_QUADRO_LARGO)
+            options=dict(require_date=require_date,live=live)
             def attempts():
+                passes=[]
                 for layout in layouts:
                     extra=()
                     if k==0 and not federal:
@@ -227,10 +295,15 @@ class Board:
                     if k==2 and not federal:
                         extra=(FELICIDADE_DATA_LARGA if layout is FELICIDADE_QUADRO_LARGO else (291,41,339,51),)
                     for area in areas:
-                        values=scan(layout,area,extra)
-                        yield self.decode(values,slot,k,announced,require_date=require_date,
-                                          live=live,same_frame=same_frame and layout is PAIRED.get(k))
-            return combine_rows(slot,attempts(),confirm_confidence=k==2 and not federal)
+                        cells=scan(layout,area,extra)
+                        paired=same_frame and layout is PAIRED.get(k)
+                        passes.append((cells,paired))
+                        yield self.decode(cells.raw,slot,k,announced,same_frame=paired,**options)
+                if hasattr(frame, 'shape'):
+                    for cells,paired in passes:
+                        yield self.reread(cells,range(len(cells.raw)),cells.raw,slot,k,announced,
+                                          same_frame=paired,**options)
+            return combine_rows(slot,attempts(),confirm_confidence=True)
 
         anchor=next((s for s in slots if live and k in PAIRED and announced
                      and s['Name']==announced['Name'] and not s['Name'].startswith('LOOK ')),None)
@@ -249,7 +322,7 @@ class Board:
         return readings
 
     @staticmethod
-    def decode(values,slot,k,announced=None,*,require_date=False,live=False,same_frame=False):
+    def header_error(values,slot,k,announced=None,*,require_date=False,live=False,same_frame=False):
         from channel import parse,DATE,TIME
         from datetime import date
         heading,score=values[0]
@@ -258,9 +331,9 @@ class Board:
                  (announced['Name']==slot['Name'] if live else announced['Time']==slot['Time']))
         known_day=not require_date and (context or same_frame)
         if federal and k in (0,2) and not DATE.search(heading):
-            if (not known_day or announced['Name']!='FEDERAL' or '/' in heading
+            if (not context or not known_day or announced['Name']!='FEDERAL' or '/' in heading
                 or not live and not TIME.search(heading)):
-                return {},'Aguardando cabeçalho da Federal'
+                return 'Aguardando cabeçalho da Federal'
             heading+=' '+date.fromisoformat(slot['Day']).strftime('%d/%m/%Y')
         if k==2 and not federal:
             stamp,conf=values[15]
@@ -268,13 +341,13 @@ class Board:
             printed=DATE.fullmatch(stamp)
             stamped=printed if conf>=.80 else None
             if dated and stamped and parse('PT 12:00 '+dated[0])!=parse('PT 12:00 '+stamped[0]):
-                return {},'Datas divergentes'
+                return 'Datas divergentes'
             if not dated and printed:
                 printed_slot=parse('PT 12:00 '+printed[0])
                 if not printed_slot or printed_slot['Day']!=slot['Day']:
-                    return {},'Datas divergentes'
+                    return 'Datas divergentes'
             if not dated and not stamped and not (live and known_day and '/' not in heading):
-                return {},'Aguardando data de '+slot['Name']
+                return 'Aguardando data de '+slot['Name']
             if not dated and stamped:heading+=' '+stamp
         if k==0 and not federal:
             # No quadro sem relógio, só aceitar a sigla se o título datado
@@ -287,11 +360,11 @@ class Board:
                     primary.upper()!=announced['Name'] or short.upper()!=label or
                     re.search(r'[0-9:/]',heading) or
                     (heading.strip(' -').upper() not in ('',label))):
-                    return {},'Aguardando cabeçalho de '+slot['Name']
+                    return 'Aguardando cabeçalho de '+slot['Name']
                 heading=short+' '+announced['Time']
                 score=conf
             if not DATE.search(heading):
-                if not known_day or '/' in heading:return {},'Aguardando data de '+slot['Name']
+                if not known_day or '/' in heading:return 'Aguardando data de '+slot['Name']
                 heading+=' '+date.fromisoformat(slot['Day']).strftime('%d/%m/%Y')
         if k==3 and not require_date and context and re.search(r'\d\d/\d\d$',heading):
             heading+='/'+slot['Day'][:4]
@@ -300,26 +373,137 @@ class Board:
         waiting='Aguardando cabeçalho de '+slot['Name']
         if live:
             identity=live_identity(heading,slot['Name'] if context else '')
-            if score<.80 or identity!=(slot['Name'],slot['Day']):return {},waiting
+            if score<.80 or identity!=(slot['Name'],slot['Day']):return waiting
         else:
             heading=with_federal_time(heading,slot)
             if federal and (len(DATE.findall(heading))!=1 or len(TIME.findall(heading))!=1):
-                return {},'Aguardando cabeçalho da Federal'
+                return 'Aguardando cabeçalho da Federal'
             header=parse(heading)
-            if not header or score<.80 or any(header[v]!=slot[v] for v in ('Name','Day')):return {},waiting
+            if not header or score<.80 or any(header[v]!=slot[v] for v in ('Name','Day')):return waiting
             if header['Time']!=slot['Time']:
-                return {},f"{slot['Name']} · quadro {header['Time']} · agenda {slot['Time']}"
-        found={}
-        for i in range(1,8):
-            (n,c),(g,conf)=values[2*i-1:2*i+1]
-            if i==6 and re.fullmatch(r'\d{1,2}\.?\d{3}',n):n=n.replace('.','')[-4:]
-            if i<=5 and re.fullmatch(r'\d{1,2}\.\d{3}',n):n=n.replace('.','')
-            length=3 if i==7 else 4
-            if slot['Name']=='FEDERAL' and i<=5 and len(n)==5:length=5
-            if not re.fullmatch('[0-9]{'+str(length)+'}',n):continue
-            if not re.fullmatch('[0-9]{1,2}',g) or int(g)!=animal(n) or conf<.80:continue
-            if c>=config.CONFIANCA_OCR_MINIMA:found[i]=(n,c)
+                return f"{slot['Name']} · quadro {header['Time']} · agenda {slot['Time']}"
+        return None
+
+    @staticmethod
+    def decode(values,slot,k,announced=None,**options):
+        issue=Board.header_error(values,slot,k,announced,**options)
+        if issue:return {},issue
+        federal=slot['Name']=='FEDERAL'
+        found={i:row for i in range(1,8) if (row:=read_row(*values[2*i-1:2*i+1],i,federal))}
         return found,f"{slot['Name']} · {len(found)}/7"
+
+    @staticmethod
+    def can_retry_header(headings,slot,*,live):
+        from channel import DATE,parse
+        from datetime import date
+        for heading in headings:
+            for stamp in DATE.finditer(heading):
+                printed=parse('PT 12:00 '+stamp[0])
+                if not printed or printed['Day']!=slot['Day']:return False
+        title=headings[0]
+        if not DATE.search(title):
+            title+=' '+date.fromisoformat(slot['Day']).strftime('%d/%m/%Y')
+        if live:
+            seen=live_identity(title,slot['Name'])
+            return not seen or seen==(slot['Name'],slot['Day'])
+        seen=parse(with_federal_time(title,slot))
+        return not seen or all(seen[key]==slot[key] for key in ('Name','Day','Time'))
+
+    def reread(self,cells,indices,values,slot,k,announced=None,*,header_recovered=False,excluded=(),live=False,**options):
+        federal=slot['Name']=='FEDERAL'
+        issue=self.header_error(values,slot,k,announced,live=live,**options)
+        if issue:
+            headings=(0,15) if k==2 and not federal else (0,)
+            if not self.can_retry_header([values[i][0] for i in headings],slot,live=live):
+                return {},issue
+            if not any(number_text(values[2*i-1][0],i,federal) for i in range(1,8)):
+                return {},issue
+            changed=cells.retry([indices[i] for i in headings])
+            replacements=[{i:changed[indices[i]]} for i in headings if indices[i] in changed]
+            if len(replacements)>1:replacements.append({i:changed[indices[i]] for i in headings})
+            for replacement in replacements:
+                alternative=[replacement.get(i,cell) for i,cell in enumerate(values)]
+                if not self.header_error(alternative,slot,k,announced,live=live,**options):
+                    values=alternative
+                    header_recovered=True
+                    break
+            else:
+                return {},issue
+
+        found={}
+        needed={}
+        for prize in range(1,8):
+            if prize in excluded:continue
+            index=2*prize-1
+            number,group=values[index:index+2]
+            row=read_row(number,group,prize,federal)
+            if row:
+                found[prize]=row
+                if row[1]>=.90:continue
+            parsed=number_text(number[0],prize,federal)
+            group_id=read_group(group)
+            inconsistent=bool(parsed and group_id is not None and group_id!=animal(parsed))
+            fields=[]
+            if not parsed or number[1]<.90 or inconsistent:fields.append(index)
+            if group_id is None or inconsistent:fields.append(index+1)
+            needed[prize]=fields
+        improved=header_recovered
+        focused=cells.retry([indices[i] for needed_cells in needed.values() for i in needed_cells])
+        reserve={}
+        for prize in needed:
+            index=2*prize-1
+            number,group=values[index:index+2]
+            numbers=(number,focused.get(indices[index],number))
+            groups=(group,focused.get(indices[index+1],group))
+            candidates={}
+            for n in numbers:
+                for g in groups:
+                    row=read_row(n,g,prize,federal)
+                    if row:candidates[row[0]]=max(row[1],candidates.get(row[0],0))
+            if len(candidates)==1:
+                n,score=next(iter(candidates.items()))
+                if prize not in found or score>found[prize][1]:
+                    found[prize]=(n,min(score,.94))
+                    improved=True
+            elif not candidates and prize not in found:
+                good_numbers={n for n in numbers if n[1]>=config.CONFIANCA_OCR_MINIMA and number_text(n[0],prize,federal)}
+                good_groups={read_group(g) for g in groups if read_group(g) is not None}
+                digits={number_text(n[0],prize,federal) for n in good_numbers}
+                if len(digits)==1 and not good_groups:
+                    reserve[indices[index+1]]=(prize,max(good_numbers,key=lambda n:n[1]),False)
+                elif len(good_groups)==1 and not digits:
+                    reserve[indices[index]]=(prize,(str(next(iter(good_groups))),.90),True)
+        for index,recognized in cells.fallback(list(reserve)).items():
+            prize,other,is_number=reserve[index]
+            number,group=(recognized,other) if is_number else (other,recognized)
+            row=read_row(number,group,prize,federal)
+            if row:
+                found[prize]=(row[0],min(row[1],.90))
+                improved=True
+        if header_recovered:
+            found={prize:(number,min(score,.94)) for prize,(number,score) in found.items()}
+        detail=f"{slot['Name']} · {len(found)}/7"
+        return found,detail+(' · releitura' if improved and found else '')
+
+
+def number_text(text,position,federal):
+    if position==6 and re.fullmatch(r'\d{1,2}\.?\d{3}',text):text=text.replace('.','')[-4:]
+    if position<=5 and re.fullmatch(r'\d{1,2}\.\d{3}',text):text=text.replace('.','')
+    length=3 if position==7 else 5 if federal and position<=5 and len(text)==5 else 4
+    return text if re.fullmatch('[0-9]{'+str(length)+'}',text) else None
+
+
+def read_group(group):
+    text,score=group
+    if score>=.80 and re.fullmatch('[0-9]{1,2}',text) and 1<=int(text)<=25:return int(text)
+    return None
+
+
+def read_row(number,group,position,federal):
+    text,score=number
+    digits=number_text(text,position,federal)
+    if digits and score>=config.CONFIANCA_OCR_MINIMA and read_group(group)==animal(digits):return digits,score
+    return None
 
 class Verify:
     def __init__(self):
@@ -334,6 +518,13 @@ class Verify:
             yield i,n,origin
 
     def video(self,rows,pts):
+        # A sexta posição é a soma final dos cinco primeiros prêmios. Durante
+        # a apuração alguns canais exibem uma soma parcial com alta confiança.
+        # Publicar somente o número lido quando ele confere com o quadro completo.
+        if 6 in rows and (not all(i in rows for i in range(1,6)) or
+                          rows[6][0]!=f'{sum(int(rows[i][0]) for i in range(1,6))%10000:04d}'):
+            rows={i:row for i,row in rows.items() if i!=6}
+            self.waiting=deque((item for item in self.waiting if item[1]!=6),maxlen=10)
         if not rows:
             self.waiting.clear()
         for prize in self.visual.keys()-rows.keys():

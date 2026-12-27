@@ -10,7 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 import cv2
 import numpy as np
@@ -20,14 +20,15 @@ from board import Board, FEDERAL, FELICIDADE_DATA_LARGA, FELICIDADE_QUADRO_LARGO
 from channel import CHANNELS
 import config
 import main
+from ocr_retry import recognize_digits
 from stream_capture import Entrada, Midia
 
 DAY = '2026-12-23'
 RIO = dict(Name='PPT', Time='09:20', Day=DAY)
 LOOK = dict(RIO, Name='LOOK 09')
 FED = dict(RIO, Name='FEDERAL', Time='20:00')
-NUMBERS = ('0194', '0100', '0001', '5934', '5492', '8013', '982')
-FEDERAL_NUMBERS = ('05412', '81234', '00001', '15934', '55492', '8013', '982')
+NUMBERS = ('0194', '0100', '0001', '5934', '5492', '1721', '982')
+FEDERAL_NUMBERS = ('05412', '81234', '00001', '15934', '55492', '8073', '982')
 
 
 def table(channel, slot, *, model=False, wrong_date=False, felicidade_larga=False):
@@ -103,6 +104,30 @@ def marked_board(labels):
 
 
 class OCRTests(unittest.TestCase):
+    def test_obs_control_recovers_after_repeated_central_timeouts(self):
+        class EndTest(BaseException):
+            pass
+
+        known={'prefs':{'Running':True},'text':'PTN'}
+        current={'prefs':{'Running':True},'text':'LOOK'}
+        send_errors=[TimeoutError() for _ in range(5)]
+        adapter=Mock(client=True,receipt='GDI+ verificado')
+        adapter.sync.return_value='Conectado'
+        wake=Mock()
+        wake.wait.side_effect=[None,EndTest()]
+        with patch.object(main,'state',known), patch.object(main,'changed',wake), \
+             patch.object(config,'MODO_PLACAR',False), \
+             patch.object(main,'send',side_effect=[*send_errors,current,current]) as send, \
+             patch.object(main,'status',return_value=current) as status, \
+             patch.object(main.time,'sleep') as delay:
+            with self.assertRaises(EndTest):
+                main.control_obs(adapter)
+            self.assertIs(main.state,current)
+        self.assertEqual(send.call_count,7)
+        self.assertEqual(delay.call_args_list,[call(1),call(2),call(4),call(8),call(8)])
+        self.assertEqual(adapter.sync.call_args_list,[call(current),call(current)])
+        status.assert_called_once_with('obs','Conectado · GDI+ verificado')
+
     def test_all_channel_layouts(self):
         for index, channel in enumerate(CHANNELS):
             for slot in (RIO,LOOK,FED):
@@ -197,6 +222,68 @@ class OCRTests(unittest.TestCase):
             for candidate,(rows,_) in zip((look,cor),readings):
                 self.assertEqual([rows[i][0] for i in sorted(rows)],list(expected) if candidate==slot else [])
 
+    def test_retry_only_reads_uncertain_header_and_group(self):
+        values=[('LOOK 09:20',.79)]+[(text,.99) for n in NUMBERS for text in (n,str(animal(n)))]
+        values.append(('23/12/2026',.99))
+        values[4]=(values[4][0],.79)
+        cells=Mock()
+        cells.retry.side_effect=[{0:('LOOK 09:20',.99)},{4:(values[4][0],.99)}]
+        cells.fallback.return_value={}
+        reader=Board.__new__(Board)
+        rows,detail=reader.reread(cells,range(len(values)),values,LOOK,2,require_date=True,live=True)
+        self.assertEqual(cells.retry.call_args_list,[call([0,15]),call([4])])
+        self.assertEqual([rows[i][0] for i in sorted(rows)],list(NUMBERS))
+        self.assertIn('releitura',detail)
+        verifier=Verify()
+        self.assertFalse(list(verifier.video(rows,0)))
+        self.assertFalse(list(verifier.video(rows,1)))
+        self.assertEqual([n for _,n,_ in verifier.video(rows,2)],list(NUMBERS))
+        cells.reset_mock()
+        values[15]=('22/12/2026',.79)
+        self.assertFalse(reader.reread(cells,range(len(values)),values,LOOK,2,LOOK,live=True)[0])
+        cells.retry.assert_not_called()
+        cells.fallback.assert_not_called()
+
+    def test_tesseract_can_fill_one_missing_field_and_must_agree_with_the_group(self):
+        values=[('LOOK 09:20 23/12/2026',.99)]+[(text,.99) for n in NUMBERS for text in (n,str(animal(n)))]
+        values[1]=('',0)
+        values[3:5]=[('',0),('',0)]
+        cells=Mock()
+        cells.retry.return_value={}
+        cells.fallback.return_value={1:('0194',.90)}
+        reader=Board.__new__(Board)
+        rows,_=reader.reread(cells,range(len(values)),values,LOOK,1,live=True)
+        cells.fallback.assert_called_once_with([1])
+        self.assertEqual(rows[1],('0194',.90))
+        self.assertNotIn(2,rows)
+        self.assertNotIn(1,[p for p,_,_ in Verify().video(rows,0)])
+        cells.fallback.return_value={1:('0184',.90)}
+        rows,_=reader.reread(cells,range(len(values)),values,LOOK,1,live=True)
+        self.assertNotIn(1,rows)
+
+    def test_tesseract_batch_keeps_blank_cells_in_order(self):
+        images=[np.full((40,90),255,dtype=np.uint8) for _ in range(3)]
+        with patch('ocr_retry.subprocess.run') as run:
+            run.return_value.stdout=b'0194\n\f\f0001\n'
+            self.assertEqual([value for value,_ in recognize_digits('tesseract',images)],['0194','','0001'])
+            run.return_value.stdout=b'0194\n\f0001\n'
+            self.assertFalse(recognize_digits('tesseract',images))
+
+    def test_xerifao_keeps_rio_and_look_in_their_own_columns(self):
+        left,labels,expected=table(5,RIO)
+        right,right_labels,_=table(5,LOOK)
+        first_marker=min(right_labels)
+        right_labels[first_marker]='LK-G0IAS 09:23 23/12/2026'
+        right_labels[first_marker+1]='0994'
+        right_labels[first_marker+2]=str(animal('0994')).zfill(2)
+        for marker,label in right_labels.items():
+            right[right==marker]=marker+60
+            labels[marker+60]=label
+        left[:,450:]=right[:,:450]
+        readings=marked_board(labels).read_all(left,[RIO,LOOK],channel=CHANNELS[5],live=True)
+        self.assertEqual([readings[0][0][i][0] for i in range(1,8)],list(expected))
+        self.assertEqual([readings[1][0][i][0] for i in range(1,8)],['0994',*expected[1:]])
+
     def test_silent_visual_confirmation_does_not_count_duplicate_frames(self):
         check=Verify()
         sample={1:('0194',.92)}
@@ -211,6 +298,17 @@ class OCRTests(unittest.TestCase):
         self.assertFalse(list(check.video(sample,3)))
         self.assertEqual(list(check.video(sample,4)),[(1,'0194','OCR em 3 quadros')])
         self.assertFalse(list(Verify().video({1:('0001',.84)},1)))
+
+    def test_sixth_prize_waits_for_complete_sum_and_never_invents_a_value(self):
+        check=Verify()
+        self.assertEqual(list(check.video({1:('8230',.99),6:('8230',.99)},0)),[(1,'8230','OCR')])
+        rows={i:(n,.99) for i,n in enumerate(('8230','7369','8941','0570','6896','8239','646'),1)}
+        self.assertNotIn(6,[p for p,_,_ in check.video(rows,1)])
+        rows[6]=('2006',.99)
+        self.assertEqual(list(check.video(rows,2)),[(6,'2006','OCR')])
+        self.assertFalse(list(check.video(rows,3)))
+        del rows[6]
+        self.assertFalse(list(check.video(rows,4)))
 
     def test_live_and_archived_results_use_same_reader_and_retry_publication(self):
         image,labels,expected=table(2,RIO)

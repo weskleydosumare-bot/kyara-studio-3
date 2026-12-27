@@ -229,6 +229,9 @@ func match(g Guess, r Result) (bool, bool) {
 	return hit, hit && first
 }
 func (s *Studio) state(now time.Time) State {
+	return s.snapshot(now, true)
+}
+func (s *Studio) snapshot(now time.Time, display bool) State {
 	now = now.In(zone)
 	if !s.autoAt.IsZero() && !now.Before(s.autoAt) {
 		s.mode = "auto"
@@ -236,43 +239,13 @@ func (s *Studio) state(now time.Time) State {
 	}
 	z := State{Channels: channels, BootID: s.bootID, CaptureID: s.captureID, PreviewID: s.previewID, Version: version, Now: now.UnixMilli(), Clock: now.Format("15:04:05"), Day: day(now), Mode: s.mode, Scene: "espera", Stage: "Espera", Status: s.status, Last: s.last, Checked: s.checked, Conflict: s.conflict, Hits: []Hit{}, LateHits: []Hit{}}
 	z.Data = Data{Settings: s.Settings, Schedule: s.agenda(now), Results: []Result{}, Guesses: []Guess{}, Pending: []Review{}, Music: s.Music}
-	for _, q := range s.Pending {
-		if q.Result.Day == z.Day {
-			z.Pending = append(z.Pending, q)
-		}
-	}
-	z.Guesses = guessesForDay(s.Guesses, z.Day)
-	z.Picks = s.guessSheet(z.Day, z.Guesses)
-	firstPublished := make(map[string]int64)
 	for _, r := range s.Results {
 		if r.Day == z.Day {
 			z.Results = append(z.Results, r)
-			published := r.FirstAt
-			if published == 0 {
-				published = r.At
-			}
-			if published == 0 {
-				published = r.start().UnixMilli()
-			}
-			if firstPublished[r.Name] == 0 || published < firstPublished[r.Name] {
-				firstPublished[r.Name] = published
-			}
 		}
 	}
-	for _, r := range z.Results {
-		for _, g := range z.Guesses {
-			if ok, b := match(g, r); ok {
-				placed := g.PlacedAt
-				if placed == 0 {
-					placed = g.ID
-				}
-				if placed >= firstPublished[r.Name] {
-					z.LateHits = append(z.LateHits, Hit{g, r, false})
-				} else {
-					z.Hits = append(z.Hits, Hit{g, r, b})
-				}
-			}
-		}
+	if display {
+		s.fillDisplay(&z, now)
 	}
 	sort.SliceStable(z.Results, func(i, j int) bool {
 		a, b := z.Results[i], z.Results[j]
@@ -281,10 +254,6 @@ func (s *Studio) state(now time.Time) State {
 		}
 		return a.Time > b.Time
 	})
-	z.Delays = s.rankings(now)
-	if v, err := os.Stat(filepath.Join(s.dir, "media", "kiara.webm")); err == nil && v.Mode().IsRegular() && v.Size() > 0 {
-		z.VideoReady = true
-	}
 	for _, a := range z.Schedule {
 		delta := now.Sub(a.start())
 		if delta < 0 && z.Next == nil {
@@ -353,6 +322,49 @@ func (s *Studio) state(now time.Time) State {
 	}
 	return z
 }
+
+func (s *Studio) fillDisplay(z *State, now time.Time) {
+	for _, pending := range s.Pending {
+		if pending.Result.Day == z.Day {
+			z.Pending = append(z.Pending, pending)
+		}
+	}
+	z.Guesses = guessesForDay(s.Guesses, z.Day)
+	z.Picks = s.guessSheet(z.Day, z.Guesses)
+	firstPublished := make(map[string]int64)
+	for _, r := range z.Results {
+		published := r.FirstAt
+		if published == 0 {
+			published = r.At
+		}
+		if published == 0 {
+			published = r.start().UnixMilli()
+		}
+		if firstPublished[r.Name] == 0 || published < firstPublished[r.Name] {
+			firstPublished[r.Name] = published
+		}
+	}
+	for _, r := range z.Results {
+		for _, g := range z.Guesses {
+			if ok, bingo := match(g, r); ok {
+				placed := g.PlacedAt
+				if placed == 0 {
+					placed = g.ID
+				}
+				if placed >= firstPublished[r.Name] {
+					z.LateHits = append(z.LateHits, Hit{g, r, false})
+				} else {
+					z.Hits = append(z.Hits, Hit{g, r, bingo})
+				}
+			}
+		}
+	}
+	z.Delays = s.rankings(now)
+	if file, err := os.Stat(filepath.Join(s.dir, "media", "kiara.webm")); err == nil && file.Mode().IsRegular() && file.Size() > 0 {
+		z.VideoReady = true
+	}
+}
+
 func absDuration(v time.Duration) time.Duration {
 	if v < 0 {
 		return -v
@@ -412,6 +424,31 @@ func (s *Studio) addGuesses(list []Guess, now time.Time) error {
 
 func (s *Studio) record(r Result, now time.Time, replace bool) (bool, error) {
 	return s.recordPrize(r, now, replace, false)
+}
+
+// Confere o sexto prêmio lido; não cria um resultado quando ele está ausente.
+func (s *Studio) sixthMatches(r Result) bool {
+	if r.Prize != 6 || len(r.Number) != 4 {
+		return false
+	}
+	first := map[int]string{}
+	for _, v := range s.Results {
+		if v.key() == r.key() && v.Prize >= 1 && v.Prize <= 5 {
+			first[v.Prize] = v.Number
+		}
+	}
+	if len(first) != 5 {
+		return false
+	}
+	total := 0
+	for _, text := range first {
+		value, err := strconv.Atoi(text)
+		if err != nil {
+			return false
+		}
+		total += value
+	}
+	return r.Number == fmt.Sprintf("%04d", total%10000)
 }
 
 func (s *Studio) recordPrize(r Result, now time.Time, replace, live bool) (bool, error) {
