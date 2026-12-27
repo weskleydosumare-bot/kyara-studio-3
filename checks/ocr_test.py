@@ -139,6 +139,20 @@ class OCRTests(unittest.TestCase):
             self.assertEqual(len(accepted[0][0]),0 if wrong_date else 7)
             self.assertFalse(accepted[1][0])
 
+    def test_look_date_fallback_needs_a_dated_live_and_visual_round(self):
+        values=[('LOOK 09:20',.99)]
+        for number in NUMBERS:
+            values.extend(((number,.99),(str(animal(number)),.99)))
+        values.append(('',0))
+        rows,_=Board.decode(values,LOOK,2,RIO)
+        self.assertEqual([rows[i][0] for i in sorted(rows)],list(NUMBERS))
+        self.assertFalse(Board.decode(values,LOOK,2,RIO,require_date=True)[0])
+        self.assertFalse(Board.decode(values,LOOK,2,dict(RIO,Day='2026-12-22'))[0])
+        self.assertFalse(Board.decode(values,LOOK,2,None)[0])
+        self.assertFalse(Board.decode([('LOOK 09:20 22/12/2026',.99)]+values[1:],LOOK,2,RIO)[0])
+        self.assertFalse(Board.decode([('LOOK 09:20 23/12/',.99)]+values[1:],LOOK,2,RIO)[0])
+        self.assertFalse(Board.decode([('LOOK 11:20',.99)]+values[1:],LOOK,2,RIO)[0])
+
     def test_silent_visual_confirmation_does_not_count_duplicate_frames(self):
         check=Verify()
         sample={1:('0194',.92)}

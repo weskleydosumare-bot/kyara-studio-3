@@ -219,8 +219,16 @@ class Board:
             if dated and stamped and parse('PT 12:00 '+dated[0])!=parse('PT 12:00 '+stamped[0]):
                 return {},'Datas divergentes'
             if not dated and not stamped:
-                return {},'Aguardando data de '+slot['Name']
-            if not dated:heading+=' '+stamp
+                # A data isolada pode ficar ilegível durante a transmissão. Um
+                # título de live datado, da mesma rodada (ou sua LOOK pareada),
+                # permite completar a data somente se o cabeçalho visual ainda
+                # identificar a rodada e o horário. Na busca por título genérico,
+                # a data no próprio quadro continua obrigatória.
+                if (require_date or not context or '/' in heading or
+                    not TIME.search(heading)):
+                    return {},'Aguardando data de '+slot['Name']
+                heading+=' '+date.fromisoformat(slot['Day']).strftime('%d/%m/%Y')
+            if not dated and stamped:heading+=' '+stamp
         if k==0 and not federal:
             # No quadro sem relógio, só aceitar a sigla se o título datado
             # identificar a rodada e a coluna da esquerda também corresponder.
