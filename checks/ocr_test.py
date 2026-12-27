@@ -160,6 +160,16 @@ class OCRTests(unittest.TestCase):
         rows,_=marked_board(labels).read_all(image,[RIO],channel=CHANNELS[2],live=True,require_date=True)[0]
         self.assertEqual([rows[i][0] for i in sorted(rows)],list(expected))
 
+    def test_low_confidence_conflicting_printed_date_is_not_inferred_from_live(self):
+        values=[('LOOK 09:20',.99)]
+        for number in NUMBERS:
+            values.extend(((number,.99),(str(animal(number)),.99)))
+        accepted,_=Board.decode(values+[('',0)],LOOK,2,LOOK,live=True)
+        self.assertEqual([accepted[i][0] for i in sorted(accepted)],list(NUMBERS))
+        self.assertFalse(Board.decode(values+[('22/12/2026',.79)],LOOK,2,LOOK,live=True)[0])
+        self.assertFalse(Board.decode(values+[('31/02/2026',.79)],LOOK,2,LOOK,live=True)[0])
+        self.assertFalse(Board.decode(values+[('',0)],LOOK,2,None,live=True,require_date=True)[0])
+
     def test_live_can_read_the_second_table_using_the_visible_primary_and_dated_title(self):
         ptn=dict(RIO,Name='PTN',Time='19:30')
         look=dict(LOOK,Name='LOOK 19',Time='19:20')
