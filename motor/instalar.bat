@@ -12,6 +12,16 @@ if not defined PYTHON_EXE (
 )
 if not defined PYTHON_EXE goto :erro_python
 
+set "ETAPA=Microsoft Visual C++ x64"
+> "etapa.txt" echo Instalando %ETAPA%
+"%PYTHON_EXE%" %PYTHON_ARG% -c "import ctypes; ctypes.WinDLL('msvcp140.dll'); ctypes.WinDLL('vcruntime140_1.dll')" >nul 2>&1
+if errorlevel 1 (
+    winget install --id Microsoft.VCRedist.2015+.x64 --exact --source winget --silent --disable-interactivity --accept-package-agreements --accept-source-agreements
+    if errorlevel 1 goto :erro
+    "%PYTHON_EXE%" %PYTHON_ARG% -c "import ctypes; ctypes.WinDLL('msvcp140.dll'); ctypes.WinDLL('vcruntime140_1.dll')" >nul 2>&1
+    if errorlevel 1 goto :erro
+)
+
 set "ETAPA=FFmpeg"
 > "etapa.txt" echo Instalando %ETAPA%
 where ffmpeg >nul 2>&1

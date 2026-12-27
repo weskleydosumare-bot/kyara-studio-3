@@ -17,7 +17,7 @@ A compilação incorpora a interface e o motor. Os arquivos BAT da raiz usam o e
 ## Primeira execução
 
 1. Instale o OBS Studio e o Instalador de Aplicativo do Windows para ter acesso a `winget`.
-2. Abra o executável e acompanhe **Leitor da live**. A preparação usa internet para instalar Python 3.11 x64, FFmpeg, Deno, bibliotecas e modelos locais. Se necessário, instale FFmpeg separadamente com `winget install --id Gyan.FFmpeg --exact --source winget`.
+2. Abra o executável e acompanhe **Leitor da live**. A preparação usa internet para instalar Python 3.11 x64, FFmpeg, Deno, bibliotecas e modelos locais. Quando faltam as bibliotecas do Microsoft Visual C++ x64, instala o pacote oficial pelo winget antes de carregar voz, OCR e OBS; o Windows pode solicitar autorização de administrador. Se necessário, instale FFmpeg separadamente com `winget install --id Gyan.FFmpeg --exact --source winget`.
 3. No OBS, ative o servidor WebSocket v5 com autenticação. Na central, em **OBS e ajustes**, confira a porta 4455 e forneça a senha localmente. A opção para lembrar a senha usa a proteção de dados do Windows.
 4. Deixe a mesa em **Automático**. Se outro programa já iniciar o OBS, desative a abertura do OBS pela Kyara. O leitor aguarda a conexão e volta a tentar em caso de queda.
 
