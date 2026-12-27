@@ -278,6 +278,22 @@ with ThreadPoolExecutor(max_workers=1) as pool, patch('stream_capture.subprocess
     assert processes[0].poll() is not None
 print('Retorno ao canal preferencial e cancelamento da consulta antiga OK')
 
+from urllib.error import HTTPError
+class WorkerExited(BaseException):pass
+shutdown_order=[]
+def exit_worker(code):
+    shutdown_order.append(('exit',code))
+    raise WorkerExited()
+with patch.object(main,'url','http://127.0.0.1:18863',create=True), \
+     patch.object(main,'token','ensaio',create=True), \
+     patch.object(main.http,'open',side_effect=HTTPError('local',403,'token encerrado',{},None)), \
+     patch.object(main,'encerrar_consultas',side_effect=lambda:shutdown_order.append(('cleanup',None))), \
+     patch.object(main.os,'_exit',side_effect=exit_worker):
+    try:main.send()
+    except WorkerExited:pass
+assert shutdown_order==[('cleanup',None),('exit',1)]
+print('Token encerrado elimina consultas antes de encerrar o leitor')
+
 for message in (
     'Este evento ao vivo começará em 91 minutos.',
     'O canal não está ao vivo no momento.',

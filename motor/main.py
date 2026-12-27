@@ -7,7 +7,7 @@ from urllib.error import HTTPError
 from uuid import uuid4
 import config
 from channel import catalog,merge_catalogs,parse,live_slot,archived_frame,CHANNELS,DATE,ZONE
-from stream_capture import ErroCaptura,resolver,capturar
+from stream_capture import ErroCaptura,resolver,capturar,encerrar_consultas
 from obs_updater import StudioOBS
 from voice_runtime import preparar_voz
 from board import Board, Verify, OcrAudit
@@ -32,7 +32,9 @@ def send(**data):
         if data.get('Result') or data.get('Last') or data.get('LiveRounds'):changed.set()
         return info
     except HTTPError as e:
-        if e.code==403:os._exit(1)
+        if e.code==403:
+            encerrar_consultas()
+            os._exit(1)
         if e.code==409:return None
         raise
 

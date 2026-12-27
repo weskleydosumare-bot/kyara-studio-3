@@ -94,13 +94,13 @@ def catalog(channel, *, parada=None):
 
 def archived_frame(video, fractions=(.96,.92,.88)):
     import cv2, numpy as np, config
-    from stream_capture import Entrada, entrada_ffmpeg
+    from stream_capture import Entrada, entrada_ffmpeg, executar_consulta
     from urllib.parse import urlsplit
     if not re.fullmatch(r'[-_a-zA-Z0-9]{11}',video):return
-    p=subprocess.run([sys.executable,'-m','yt_dlp','--ignore-config','--no-playlist','--no-warnings',
+    p=executar_consulta([sys.executable,'-m','yt_dlp','--ignore-config','--no-playlist','--no-warnings',
        '--skip-download','-J','--socket-timeout','8','--extractor-retries','0','--js-runtimes','deno',
        '-f','bv[height<=720]/b[height<=720]','--',
-       'https://www.youtube.com/watch?v='+video],capture_output=True,creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0,timeout=35,check=True)
+       'https://www.youtube.com/watch?v='+video],creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0,timeout=35,check=True)
     info=json.loads(p.stdout)
     if info.get('live_status')!='was_live' or not info.get('duration'):return
     source=info.get('url','')
@@ -108,9 +108,9 @@ def archived_frame(video, fractions=(.96,.92,.88)):
     entrada=Entrada(source, info.get('http_headers') or {})
     for part in fractions:
         try:
-            frame=subprocess.run([config.FFMPEG,'-v','error','-nostdin','-ss',str(round(info['duration']*part)),
+            frame=executar_consulta([config.FFMPEG,'-v','error','-nostdin','-ss',str(round(info['duration']*part)),
                 *entrada_ffmpeg(entrada),'-map','0:v:0','-an','-frames:v','1','-c:v','png','-f','image2pipe','pipe:1'],
-                capture_output=True,creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0,timeout=25)
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0,timeout=25)
         except subprocess.TimeoutExpired:
             continue
         if frame.returncode==0 and frame.stdout:
