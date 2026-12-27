@@ -303,7 +303,9 @@ func scheduleUpdate(ctx context.Context, stage string, plan updatePlan) (func(),
 		case <-time.After(time.Second):
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	// Dar tempo ao Windows para abrir e verificar o auxiliar antes de encerrar
+	// a central. O cancelamento da requisição continua interrompendo a espera.
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
