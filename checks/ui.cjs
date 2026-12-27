@@ -33,6 +33,7 @@ async function test(){
   const errors=[]
   page.on('pageerror',e=>errors.push(e.message))
   page.setDefaultTimeout(6000)
+  page.setDefaultNavigationTimeout(30000)
   await page.goto(base+'/#leitor')
   await page.locator('#health').getByText('Modo manual').waitFor()
   assert.equal(await page.locator('#noframe').isVisible(),true)
@@ -102,6 +103,13 @@ async function test(){
   await page.locator('#guardian-componentes').getByText('Modo manual').waitFor()
   assert.equal(await page.locator('#guardian-federal-total').innerText(),'0/7')
   assert.equal(await page.locator('#guardian-canais .guardian-row').count(),6)
+  await page.locator('#guardian-resultados-status').getByText(/Última conferência/).waitFor()
+  assert.equal(await page.locator('#guardian-resultados > .guardian-row').count(),2)
+  assert.match(await page.innerText('#guardian-resultados'),new RegExp(initial.Day))
+  const verification=await (await fetch(base+'/api/guardian/resultados')).json()
+  assert.equal(verification.GraceMinutes,15)
+  assert.equal(verification.IntervalSeconds,60)
+  assert.equal(verification.Days.length,2)
   await page.locator('#guardian-ai').getByRole('heading',{name:'KIARA GUARDIAN AI'}).waitFor()
   assert.equal(await page.locator('#guardian-ai-analyze').isDisabled(),true)
   let localAIAvailable=false

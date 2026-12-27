@@ -17,7 +17,7 @@ A compilação incorpora a interface e o motor. Os arquivos BAT da raiz usam o e
 ## Primeira execução
 
 1. Instale o OBS Studio e o Instalador de Aplicativo do Windows para ter acesso a `winget`.
-2. Abra o executável e acompanhe **Leitor da live**. A preparação usa internet para instalar Python 3.11 x64, FFmpeg, Deno, bibliotecas e modelos locais. Se necessário, instale FFmpeg separadamente com `winget install --id Gyan.FFmpeg --exact --source winget`.
+2. Abra o executável e acompanhe **Leitor da live**. A preparação usa internet para instalar Python 3.11 x64, FFmpeg, Deno, bibliotecas e modelos locais. Quando faltam as bibliotecas do Microsoft Visual C++ x64, instala o pacote oficial pelo winget antes de carregar voz, OCR e OBS; o Windows pode solicitar autorização de administrador. Se necessário, instale FFmpeg separadamente com `winget install --id Gyan.FFmpeg --exact --source winget`.
 3. No OBS, ative o servidor WebSocket v5 com autenticação. Na central, em **OBS e ajustes**, confira a porta 4455 e forneça a senha localmente. A opção para lembrar a senha usa a proteção de dados do Windows.
 4. Deixe a mesa em **Automático**. Se outro programa já iniciar o OBS, desative a abertura do OBS pela Kyara. O leitor aguarda a conexão e volta a tentar em caso de queda.
 
@@ -85,6 +85,10 @@ Em **Kyara Guardian**, confira o motor, OBS, OCR, voz, portais e os seis canais.
 Em **KIARA GUARDIAN AI**, consulte os modelos já instalados no Ollama local e escolha um componente. O assessor usa uma observação técnica do Guardian e devolve hipóteses para conferência. A consulta vai apenas ao endereço local do Ollama e exige um modelo local disponível. A supervisão por regras continua em operação quando o Ollama está indisponível.
 
 O **Laboratório de OCR** lê uma imagem PNG ou JPEG local com o mesmo PaddleOCR da captura. Informe o canal, a rodada, a data, o horário e, se tiver, o gabarito. O ensaio fica fora dos resultados e do OBS.
+
+A **Conferência automática dos resultados** roda na abertura e a cada minuto, mesmo com o painel fechado. Confere hoje e ontem, as sete posições únicas por rodada, grupos, duplicatas, sexto prêmio observado e as duplas Rio + LOOK com até dez minutos de diferença. A Federal é conferida separadamente. Após quinze minutos do horário da agenda, marca as posições ausentes; horários estimados aparecem em separado, sem tratar a grade de reserva como anúncio confirmado. O relatório também registra prêmios removidos ou alterados desde a leitura anterior, inclusive após reiniciar e na virada do dia. Uma alteração pode ser uma correção autorizada e exige conferência. Esse processo não publica nem substitui resultados. O arquivo local `guardian-resultados.json` retém trinta dias de relatórios, sem palpites ou credenciais. O diagnóstico e `GET /api/guardian/resultados` incluem hoje e ontem. A central precisa estar aberta para conferir; o início automático com o Windows permite retomar após ligar o PC.
+
+A homologação do GitHub também executa diariamente às 06h45 de Fortaleza, além de cada PR e alteração da branch principal. Falhas da infraestrutura ou de fontes externas são registradas como falhas, sem declarar aprovação automática.
 
 Em **Atualização**, a Kyara consulta as versões estáveis do GitHub. **Baixar e instalar** fica disponível no Windows quando a publicação oficial inclui `Kyara-Studio-3-Windows.zip` com o executável, `SHA512.txt` e o resumo SHA-256 do ZIP registrado no GitHub. O instalador confere o ZIP e o SHA-512 do executável, mantém uma cópia da versão anterior e reabre a central com o mesmo perfil. Faça a instalação durante uma pausa da apuração.
 

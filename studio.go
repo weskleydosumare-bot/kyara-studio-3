@@ -71,17 +71,18 @@ type Data struct {
 	Music      Music
 }
 type Studio struct {
-	guardian    guardianJournal
-	guardianOCR sync.Mutex
-	guardianAI  sync.Mutex
-	guessImport sync.Mutex
-	updateMu    sync.Mutex
-	manual      bool
-	updating    bool
-	autoAt      time.Time
-	liveRounds  []Slot
-	archive     []PriorWinner
-	publicRanks map[string]PublicRanking
+	guardian     guardianJournal
+	verification resultVerification
+	guardianOCR  sync.Mutex
+	guardianAI   sync.Mutex
+	guessImport  sync.Mutex
+	updateMu     sync.Mutex
+	manual       bool
+	updating     bool
+	autoAt       time.Time
+	liveRounds   []Slot
+	archive      []PriorWinner
+	publicRanks  map[string]PublicRanking
 	sync.Mutex
 	Data
 	dir, password, token, mode, address string

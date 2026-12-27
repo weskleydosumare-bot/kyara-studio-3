@@ -1,0 +1,321 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+const verificationGrace = 15 * time.Minute
+
+type verificationSlot struct {
+	Slot
+	Count     int
+	Missing   []int
+	State     string
+	Estimated bool
+}
+
+type verificationPair struct {
+	Rio, Look           string
+	RioTime, LookTime   string
+	RioCount, LookCount int
+	State               string
+}
+
+type verificationIssue struct {
+	Kind, Round, Detail string
+	Prize               int
+	At                  time.Time
+}
+
+type verificationDay struct {
+	Day, State                               string
+	At                                       time.Time
+	Due, Complete, Missing, EstimatedMissing int
+	Slots                                    []verificationSlot
+	Pairs                                    []verificationPair
+	Issues                                   []verificationIssue
+	Changes                                  []verificationIssue
+}
+
+type verificationReport struct {
+	At                            time.Time
+	IntervalSeconds, GraceMinutes int
+	Days                          []verificationDay
+	StorageError                  string
+}
+
+type verificationDisk struct {
+	Schema   int
+	Baseline map[string]Result
+	Days     map[string]verificationDay
+}
+
+type resultVerification struct {
+	sync.Mutex
+	verificationDisk
+	report       verificationReport
+	storageError string
+}
+
+func verificationKey(r Result) string { return fmt.Sprintf("%s/%d", r.key(), r.Prize) }
+
+func (v *resultVerification) load(path string) {
+	v.verificationDisk = verificationDisk{Schema: 1, Baseline: map[string]Result{}, Days: map[string]verificationDay{}}
+	info, err := os.Stat(path)
+	if os.IsNotExist(err) {
+		return
+	}
+	if err != nil || info.Size() > 4<<20 {
+		v.storageError = "Não foi possível ler o histórico da conferência."
+		return
+	}
+	data, err := os.ReadFile(path)
+	var disk verificationDisk
+	if err != nil || json.Unmarshal(data, &disk) != nil || disk.Schema != 1 || disk.Baseline == nil || disk.Days == nil {
+		v.storageError = "Histórico da conferência inválido; o arquivo original foi preservado."
+		return
+	}
+	v.verificationDisk = disk
+}
+
+// Confere os dados existentes. Nunca publica, calcula um prêmio ausente ou altera o perfil.
+func verifyResultDay(now time.Time, date string, schedule []Slot, results []Result) verificationDay {
+	d := verificationDay{Day: date, At: now, State: "Aguardando", Slots: []verificationSlot{}, Pairs: []verificationPair{}, Issues: []verificationIssue{}, Changes: []verificationIssue{}}
+	bySlot := map[string]map[int]Result{}
+	slots := map[string]Slot{}
+	for _, a := range schedule {
+		if a.Day == date && a.valid() {
+			slots[a.key()] = a
+		}
+	}
+	addIssue := func(kind string, r Result, detail string) {
+		d.Issues = append(d.Issues, verificationIssue{Kind: kind, Round: r.Name, Prize: r.Prize, Detail: detail, At: now})
+	}
+	for _, r := range results {
+		if r.Day != date {
+			continue
+		}
+		if !r.valid() || !digits.MatchString(r.Number) || len(r.Number) < 3 || len(r.Number) > 5 || r.Prize < 1 || r.Prize > 7 {
+			addIssue("invalido", r, "Posição, número ou rodada inválidos.")
+			continue
+		}
+		if r.Group != group(r.Number) {
+			addIssue("grupo", r, "O grupo difere dos algarismos finais do número.")
+		}
+		if _, found := slots[r.key()]; !found {
+			slots[r.key()] = r.Slot
+		}
+		if bySlot[r.key()] == nil {
+			bySlot[r.key()] = map[int]Result{}
+		}
+		if previous, exists := bySlot[r.key()][r.Prize]; exists {
+			detail := "Posição repetida no perfil."
+			if previous.Number != r.Number {
+				detail = "Dois números diferentes na mesma posição."
+			}
+			addIssue("duplicado", r, detail)
+			continue
+		}
+		bySlot[r.key()][r.Prize] = r
+		if r.Time != slots[r.key()].Time {
+			addIssue("horario", r, "O horário salvo difere da agenda desta rodada.")
+		}
+	}
+	for _, a := range slots {
+		rows := bySlot[a.key()]
+		row := verificationSlot{Slot: a, Count: len(rows), Missing: []int{}, State: "Agendada", Estimated: strings.HasPrefix(a.Source, "Estimativa")}
+		for prize := 1; prize <= 7; prize++ {
+			if _, exists := rows[prize]; !exists {
+				row.Missing = append(row.Missing, prize)
+			}
+		}
+		due := !now.Before(a.start().Add(verificationGrace))
+		if row.Count == 7 {
+			row.State = "Completa"
+		} else if !now.Before(a.start()) {
+			row.State = "Apuração"
+		}
+		if due {
+			d.Due++
+			if row.Count == 7 {
+				d.Complete++
+			} else {
+				row.State = "Incompleta"
+				if row.Estimated {
+					d.EstimatedMissing += len(row.Missing)
+				} else {
+					d.Missing += len(row.Missing)
+				}
+			}
+		}
+		// Confere a soma apenas quando as seis posições foram observadas.
+		if sixth, exists := rows[6]; exists && len(rows) >= 6 {
+			probe := Studio{Data: Data{Results: slices.Collect(maps.Values(rows))}}
+			allFirst := true
+			for i := 1; i <= 5; i++ {
+				if _, ok := rows[i]; !ok {
+					allFirst = false
+				}
+			}
+			if allFirst && !probe.sixthMatches(sixth) {
+				addIssue("sexto", sixth, "O sexto prêmio difere da soma dos cinco primeiros; confira a fonte.")
+			}
+		}
+		d.Slots = append(d.Slots, row)
+	}
+	sort.Slice(d.Slots, func(i, j int) bool { return d.Slots[i].Time+d.Slots[i].Name < d.Slots[j].Time+d.Slots[j].Name })
+	used := map[string]bool{}
+	for _, rio := range d.Slots {
+		if !slices.Contains([]string{"PPT", "PTM", "PT", "PTV", "PTN", "COR"}, rio.Name) {
+			continue
+		}
+		best := -1
+		for i, look := range d.Slots {
+			if !look.look() || used[look.key()] || absDuration(rio.start().Sub(look.start())) > 10*time.Minute {
+				continue
+			}
+			if best < 0 || absDuration(rio.start().Sub(look.start())) < absDuration(rio.start().Sub(d.Slots[best].start())) {
+				best = i
+			}
+		}
+		if best < 0 {
+			continue
+		}
+		look := d.Slots[best]
+		used[look.key()] = true
+		pair := verificationPair{Rio: rio.Name, Look: look.Name, RioTime: rio.Time, LookTime: look.Time, RioCount: rio.Count, LookCount: look.Count, State: "Agendada"}
+		if rio.Count == 7 && look.Count == 7 {
+			pair.State = "Completa"
+		} else if !now.Before(maxTime(rio.start(), look.start()).Add(verificationGrace)) {
+			pair.State = "Incompleta"
+		} else if !now.Before(minTime(rio.start(), look.start())) {
+			pair.State = "Apuração"
+		}
+		d.Pairs = append(d.Pairs, pair)
+	}
+	sort.Slice(d.Issues, func(i, j int) bool {
+		a, b := d.Issues[i], d.Issues[j]
+		return a.Round+fmt.Sprint(a.Prize)+a.Kind < b.Round+fmt.Sprint(b.Prize)+b.Kind
+	})
+	switch {
+	case len(d.Issues) > 0 || d.Missing > 0:
+		d.State = "Atenção"
+	case d.EstimatedMissing > 0:
+		d.State = "Conferir estimativas"
+	case d.Due > 0:
+		d.State = "Em dia"
+	}
+	return d
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+func maxTime(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
+func (s *Studio) verifyResults(now time.Time) verificationReport {
+	// Copia curta sob o lock da central; a conferência e a gravação não bloqueiam o leitor.
+	s.Lock()
+	results := slices.Clone(s.Results)
+	schedule := append(s.agenda(now.AddDate(0, 0, -1)), s.agenda(now)...)
+	s.Unlock()
+	v := &s.verification
+	v.Lock()
+	defer v.Unlock()
+	if v.Days == nil {
+		v.verificationDisk = verificationDisk{Schema: 1, Days: map[string]verificationDay{}, Baseline: map[string]Result{}}
+	}
+	report := verificationReport{At: now, IntervalSeconds: 60, GraceMinutes: 15, Days: []verificationDay{}, StorageError: v.storageError}
+	oldest := day(now.AddDate(0, 0, -1))
+	current := map[string]Result{}
+	for _, r := range results {
+		if r.Day >= oldest && r.Day <= day(now) {
+			current[verificationKey(r)] = r
+		}
+	}
+	for _, date := range []string{day(now), oldest} {
+		d := verifyResultDay(now, date, schedule, results)
+		d.Changes = slices.Clone(v.Days[date].Changes)
+		for key, before := range v.Baseline {
+			if before.Day != date {
+				continue
+			}
+			after, exists := current[key]
+			kind, detail := "", ""
+			if !exists {
+				kind, detail = "removido", "Um prêmio registrado na conferência anterior deixou de existir."
+			} else if after.Number != before.Number || after.Time != before.Time || after.Group != before.Group {
+				kind, detail = "alterado", "Um prêmio mudou desde a conferência anterior; confira se houve correção autorizada."
+			}
+			if kind != "" {
+				d.Changes = append(d.Changes, verificationIssue{Kind: kind, Round: before.Name, Prize: before.Prize, Detail: detail, At: now})
+			}
+		}
+		if len(d.Changes) > 80 {
+			d.Changes = d.Changes[len(d.Changes)-80:]
+		}
+		v.Days[date] = d
+		report.Days = append(report.Days, d)
+	}
+	v.Baseline = current
+	for date := range v.Days {
+		if date < day(now.AddDate(0, 0, -30)) || date > day(now) {
+			delete(v.Days, date)
+		}
+	}
+	if v.storageError == "" {
+		data, err := json.MarshalIndent(v.verificationDisk, "", "  ")
+		path := filepath.Join(s.dir, "guardian-resultados.json")
+		if err == nil {
+			err = os.WriteFile(path+".tmp", data, 0600)
+		}
+		if err == nil {
+			err = os.Rename(path+".tmp", path)
+		}
+		if err != nil {
+			report.StorageError = "Não foi possível salvar a conferência no perfil local."
+		}
+	}
+	v.report = report
+	return report
+}
+
+func (s *Studio) observeResults(ctx context.Context) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		s.verifyResults(time.Now().In(zone))
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *Studio) verificationStatus(w http.ResponseWriter, r *http.Request) {
+	s.verification.Lock()
+	report := s.verification.report
+	s.verification.Unlock()
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	json.NewEncoder(w).Encode(report)
+}

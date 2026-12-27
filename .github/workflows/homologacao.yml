@@ -5,6 +5,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: '45 9 * * *'
 permissions:
   contents: read
 jobs:
