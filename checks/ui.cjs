@@ -66,6 +66,34 @@ async function test(){
   await page.waitForSelector('#video:not([hidden])')
   await page.locator('#health').getByText('Modo manual').waitFor()
 
+  // Uma resposta lenta ocupa só uma consulta e uma falha breve preserva a imagem da mesma live.
+  const originalFrame=await page.locator('#video').getAttribute('src')
+  let releaseSlow,slowStarted,previewRequests=0
+  const slow=new Promise(resolve=>{releaseSlow=resolve})
+  const started=new Promise(resolve=>{slowStarted=resolve})
+  const slowFrame=async route=>{
+   if(++previewRequests!==1)return route.continue()
+   slowStarted()
+   await slow
+   await route.fulfill({status:503,body:'consulta de ensaio'}).catch(()=>{})
+  }
+  await page.route('**/frame.jpg?*',slowFrame)
+  try{
+   await Promise.race([started,delay(7000).then(()=>{throw Error('A prévia parou de consultar o quadro')})])
+   await delay(3200)
+   assert.equal(previewRequests,1,'Uma consulta lenta iniciou requisições sobrepostas')
+   const failed=page.waitForResponse(r=>new URL(r.url()).pathname==='/frame.jpg'&&r.status()===503)
+   releaseSlow()
+   await failed
+   assert.equal(await page.locator('#video').getAttribute('src'),originalFrame)
+   assert.equal(await page.locator('#video').isVisible(),true)
+  }finally{
+   releaseSlow()
+   await page.unroute('**/frame.jpg?*',slowFrame)
+  }
+  fs.writeFileSync(frameFile,jpeg)
+  await page.waitForFunction(previous=>document.querySelector('#video').src!==previous,originalFrame)
+
   // O navegador pode cancelar o recorte sem entregar pointerup.
   const preview=page.locator('#frame')
   const bounds=await preview.boundingBox()
@@ -79,6 +107,7 @@ async function test(){
    await page.waitForSelector('#box:not([hidden])')
    const src=await page.locator('#video').getAttribute('src')
    await preview.dispatchEvent('pointercancel',{pointerId:Number(await preview.getAttribute('data-test-pointer')),pointerType:'mouse'})
+   fs.writeFileSync(frameFile,jpeg)
    await page.waitForFunction(previous=>document.querySelector('#video').getAttribute('src')!==previous,src)
    assert.equal(await page.locator('#box').isVisible(),false)
    assert.equal(await page.locator('#crop').isDisabled(),true)
@@ -86,17 +115,18 @@ async function test(){
    await page.mouse.up()
   }
 
-  reader=initial.Channels[1]
   previewID='a'.repeat(32)
+  const alternate=page.waitForRequest(r=>new URL(r.url()).pathname==='/frame.jpg'&&new URL(r.url()).searchParams.get('previa')===previewID)
+  reader=initial.Channels[1]
   await page.locator('#crop-channel').getByText(/canal alternativo/).waitFor()
-  await page.waitForFunction(id=>new URL(document.querySelector('#video').src,location.href).searchParams.get('previa')===id,previewID)
+  await alternate
   await page.locator('#noframe:not([hidden])').waitFor()
   assert.equal(await page.locator('#crop').isDisabled(),true)
   await page.unroute('**/api/state')
   fs.unlinkSync(frameFile)
   await page.waitForSelector('#noframe:not([hidden])')
   assert.deepEqual(errors,[])
-  console.log('Leitor da live recarrega com e sem quadro e volta após recorte cancelado')
+  console.log('Leitor da live recupera a imagem após consulta lenta, falha e recorte cancelado')
   await page.locator('nav [data-go="guardian"]').click()
   await page.locator('#guardian-componentes').getByText('Modo manual').waitFor()
   await page.reload()

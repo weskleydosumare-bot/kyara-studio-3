@@ -34,10 +34,16 @@ func TestVerificacaoAusentesPrazoEDuplas(t *testing.T) {
 	if d.Due != 2 || d.Complete != 1 || d.Missing != 7 || d.State != "Atenção" || d.Pairs[0].State != "Incompleta" {
 		t.Fatal("dupla incompleta", d)
 	}
-	rows = append(rows, verificationFixture(look)...)
+	lookRows := verificationFixture(look)
+	lookRows[4].Origin = "LOOK · Fácil"
+	lookRows[5].Origin = "LOOK · Fácil"
+	rows = append(rows, lookRows...)
 	d = verifyResultDay(now.Add(6*time.Minute), day(now), []Slot{rio, look, future}, rows)
 	if d.Complete != 2 || d.Missing != 0 || d.Pairs[0].State != "Completa" || len(d.Issues) != 0 {
 		t.Fatal("dupla completa", d)
+	}
+	if d.OCRCount != 12 || d.Pairs[0].RioOCR != 7 || d.Pairs[0].LookOCR != 5 {
+		t.Fatal("publicações de portal contadas como OCR", d)
 	}
 }
 
@@ -87,14 +93,18 @@ func TestVerificacaoPersistenciaViradaERegressoes(t *testing.T) {
 	restarted.Results = slices.Clone(s.Results)
 	restarted.Results[0].Number = "9999"
 	restarted.Results[0].Group = group("9999")
+	restarted.Results[2].Origin = "Rio · Certo"
 	restarted.Results = restarted.Results[:6]
 	report := restarted.verifyResults(now.AddDate(0, 0, 1))
 	yesterday := report.Days[1]
-	if yesterday.Day != day(now) || len(yesterday.Changes) != 2 {
+	if yesterday.Day != day(now) || yesterday.OCRCount != 5 || len(yesterday.Changes) != 3 ||
+		!slices.ContainsFunc(yesterday.Changes, func(issue verificationIssue) bool {
+			return issue.Kind == "origem" && issue.Prize == 3
+		}) {
 		t.Fatal("virada/reabertura", yesterday)
 	}
 	report = restarted.verifyResults(now.AddDate(0, 0, 1).Add(time.Minute))
-	if len(report.Days[1].Changes) != 2 {
+	if len(report.Days[1].Changes) != 3 {
 		t.Fatal("eventos repetidos", report)
 	}
 	body, _ := os.ReadFile(path)

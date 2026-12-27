@@ -19,16 +19,17 @@ const verificationGrace = 15 * time.Minute
 
 type verificationSlot struct {
 	Slot
-	Count     int
-	Missing   []int
-	State     string
-	Estimated bool
+	Count, OCRCount int
+	Missing         []int
+	State           string
+	Estimated       bool
 }
 
 type verificationPair struct {
 	Rio, Look           string
 	RioTime, LookTime   string
 	RioCount, LookCount int
+	RioOCR, LookOCR     int
 	State               string
 }
 
@@ -39,13 +40,13 @@ type verificationIssue struct {
 }
 
 type verificationDay struct {
-	Day, State                               string
-	At                                       time.Time
-	Due, Complete, Missing, EstimatedMissing int
-	Slots                                    []verificationSlot
-	Pairs                                    []verificationPair
-	Issues                                   []verificationIssue
-	Changes                                  []verificationIssue
+	Day, State                                         string
+	At                                                 time.Time
+	Due, Complete, Missing, EstimatedMissing, OCRCount int
+	Slots                                              []verificationSlot
+	Pairs                                              []verificationPair
+	Issues                                             []verificationIssue
+	Changes                                            []verificationIssue
 }
 
 type verificationReport struct {
@@ -136,10 +137,13 @@ func verifyResultDay(now time.Time, date string, schedule []Slot, results []Resu
 		rows := bySlot[a.key()]
 		row := verificationSlot{Slot: a, Count: len(rows), Missing: []int{}, State: "Agendada", Estimated: strings.HasPrefix(a.Source, "Estimativa")}
 		for prize := 1; prize <= 7; prize++ {
-			if _, exists := rows[prize]; !exists {
+			if result, exists := rows[prize]; !exists {
 				row.Missing = append(row.Missing, prize)
+			} else if strings.HasPrefix(result.Origin, "OCR") {
+				row.OCRCount++
 			}
 		}
+		d.OCRCount += row.OCRCount
 		due := !now.Before(a.start().Add(verificationGrace))
 		if row.Count == 7 {
 			row.State = "Completa"
@@ -195,6 +199,7 @@ func verifyResultDay(now time.Time, date string, schedule []Slot, results []Resu
 		look := d.Slots[best]
 		used[look.key()] = true
 		pair := verificationPair{Rio: rio.Name, Look: look.Name, RioTime: rio.Time, LookTime: look.Time, RioCount: rio.Count, LookCount: look.Count, State: "Agendada"}
+		pair.RioOCR, pair.LookOCR = rio.OCRCount, look.OCRCount
 		if rio.Count == 7 && look.Count == 7 {
 			pair.State = "Completa"
 		} else if !now.Before(maxTime(rio.start(), look.start()).Add(verificationGrace)) {
@@ -265,6 +270,8 @@ func (s *Studio) verifyResults(now time.Time) verificationReport {
 				kind, detail = "removido", "Um prêmio registrado na conferência anterior deixou de existir."
 			} else if after.Number != before.Number || after.Time != before.Time || after.Group != before.Group {
 				kind, detail = "alterado", "Um prêmio mudou desde a conferência anterior; confira se houve correção autorizada."
+			} else if strings.HasPrefix(before.Origin, "OCR") && !strings.HasPrefix(after.Origin, "OCR") {
+				kind, detail = "origem", "A posição perdeu o registro de publicação por OCR."
 			}
 			if kind != "" {
 				d.Changes = append(d.Changes, verificationIssue{Kind: kind, Round: before.Name, Prize: before.Prize, Detail: detail, At: now})

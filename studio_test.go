@@ -11,6 +11,46 @@ import (
 	"time"
 )
 
+func TestPreviewValidatesChangedAndExpiredFrames(t *testing.T) {
+	s := &Studio{dir: t.TempDir(), address: "127.0.0.1:18863", captureID: "ensaio"}
+	path := s.previewPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("quadro"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	router := s.routes()
+	frame := func(tag string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest("GET", "http://"+s.address+"/frame.jpg?captura="+s.captureID, nil)
+		request.Header.Set("If-None-Match", tag)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, request)
+		return w
+	}
+	initial := frame("")
+	tag := initial.Header().Get("ETag")
+	if initial.Code != 200 || tag == "" || initial.Body.String() != "quadro" {
+		t.Fatal("quadro atual sem validação", initial.Code, tag, initial.Body)
+	}
+	if same := frame(tag); same.Code != 304 || same.Body.Len() != 0 {
+		t.Fatal("quadro inalterado foi transferido novamente", same.Code, same.Body)
+	}
+	if err := os.WriteFile(path, []byte("outro quadro"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if next := frame(tag); next.Code != 200 || next.Body.String() != "outro quadro" {
+		t.Fatal("quadro atualizado não foi servido", next.Code, next.Body)
+	}
+	old := time.Now().Add(-11 * time.Second)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if expired := frame(tag); expired.Code != 404 {
+		t.Fatal("quadro vencido continua disponível", expired.Code)
+	}
+}
+
 func TestWorkerKeepsSceneAndResultsWithoutCalculatingDisplay(t *testing.T) {
 	s := &Studio{Data: defaults(), mode: "auto", dir: t.TempDir()}
 	primary := Slot{"PT", "14:20", "2026-12-23", "Canal", "abc"}

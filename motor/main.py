@@ -320,7 +320,7 @@ def speak(inp,out,stop,*,notify=None):
         log.warning("Voz %s",type(e).__name__)
         notify('voice','Falha · OCR continua')
 
-def feed(media,video,audio,stop,*,com_audio=True,finished=None,notify=None):
+def feed(media,video,audio,stop,*,com_audio=True,finished=None,notify=None,preview=None):
     if notify is None:notify=status
     try:
         import av,numpy as np
@@ -333,10 +333,14 @@ def feed(media,video,audio,stop,*,com_audio=True,finished=None,notify=None):
                 for f in capturar(media,stop,com_audio=use_audio):
                     if isinstance(f,av.VideoFrame):
                         received_video=True
+                        at=time.monotonic()
+                        frame=f.to_ndarray(format='bgr24')
+                        if preview is not None and not stop.is_set():
+                            preview(frame)
                         if video.full():
                             try:video.get_nowait()
                             except queue.Empty:pass
-                        video.put((f.to_ndarray(format='bgr24'),f.time,time.monotonic()))
+                        video.put((frame,f.time,at))
                     elif use_audio:
                         if start is None or abs(start+len(buf)/16000-f.time)>.2:
                             start=f.time
@@ -400,11 +404,11 @@ def save_preview(frame,capture_id,preview_id=''):
     target=preview_path(capture_id,preview_id)
     temporary=target.with_suffix('.tmp')
     try:
-        ok,image=cv2.imencode('.jpg',frame)
+        ok,image=cv2.imencode('.jpg',frame,[cv2.IMWRITE_JPEG_QUALITY,85])
         if ok:
             image.tofile(temporary)
             os.replace(temporary,target)
-    except OSError:
+    except (OSError,cv2.error):
         pass
 
 def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,preview_id=''):
@@ -414,6 +418,8 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
     stop,finished=threading.Event(),threading.Event()
     def notify(key,value,**data):
         if not stop.is_set():return capture_status(channel,capture_id,key,value,PreviewID=preview_id,**data)
+    def publish_preview(frame):
+        save_preview(frame,capture_id,preview_id)
     video,audio,words=queue.Queue(1),queue.Queue(2),queue.Queue()
     generic=config.MODO_PLACAR
     if generic:
@@ -431,7 +437,8 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
     tasks=[]
     try:
         tasks=[threading.Thread(target=feed,args=(media,video,audio,stop),
-                                kwargs={'com_audio':enabled,'finished':finished,'notify':notify},daemon=True)]
+                                kwargs={'com_audio':enabled,'finished':finished,'notify':notify,
+                                        'preview':publish_preview},daemon=True)]
         if enabled:tasks.append(threading.Thread(target=speak,args=(audio,words,stop),kwargs={'notify':notify},daemon=True))
         else:notify('voice','Desativada')
         for t in tasks:t.start()
@@ -443,7 +450,6 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
             except queue.Empty:continue
             if not watching(channel,capture_id):break
             if time.monotonic()-at>8:continue
-            save_preview(frame,capture_id,preview_id)
             heard=[]
             while not words.empty():
                 vals,t=words.get()

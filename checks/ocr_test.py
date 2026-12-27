@@ -315,8 +315,9 @@ class OCRTests(unittest.TestCase):
         kind=CHANNELS[2]
         snapshot={'day':DAY,'slots':[RIO,LOOK], 'results':[],
                   'prefs':{'Running':True,'Channel':kind,'Crop':None,'Voice':False}}
-        def feed(media,video,audio,stop,*,com_audio,finished,notify):
+        def feed(media,video,audio,stop,*,com_audio,finished,notify,preview):
             self.assertFalse(com_audio)
+            preview(image)
             video.put((image,1,time.monotonic()))
             finished.set()
         attempts=[]
@@ -355,13 +356,54 @@ class OCRTests(unittest.TestCase):
             subprocess.run([config.FFMPEG,'-v','error','-nostdin','-f','lavfi',
                             '-i','testsrc2=size=320x240:rate=12','-t','4','-c:v',
                             'mpeg4','-threads','2','-an',str(clip)],check=True,timeout=20)
-            video,audio=queue.Queue(20),queue.Queue(5)
+            video,audio=queue.Queue(1),queue.Queue(5)
             ended=threading.Event()
-            main.feed(Midia('fixture',(Entrada(str(clip)),),local=True),video,audio,ended)
+            previewed=[]
+            main.feed(Midia('fixture',(Entrada(str(clip)),),local=True),video,audio,ended,
+                      preview=lambda frame:previewed.append(frame.shape))
             self.assertTrue(ended.is_set())
-            self.assertGreaterEqual(video.qsize(),4)
+            self.assertGreaterEqual(len(previewed),4)
+            self.assertTrue(all(shape==(240,320,3) for shape in previewed))
+            self.assertEqual(video.qsize(),1)
             self.assertTrue(audio.empty())
             self.assertEqual(video.get_nowait()[0].shape,(240,320,3))
+
+    def test_audio_does_not_mask_missing_video(self):
+        from fractions import Fraction
+        from io import BytesIO
+        import av
+        import stream_capture
+
+        killed,stopped=threading.Event(),threading.Event()
+        process=Mock(stdout=BytesIO())
+        process.poll.side_effect=lambda:1 if killed.is_set() else None
+        process.wait.return_value=1
+        process.kill.side_effect=killed.set
+        audio=av.AudioFrame(format='s16',layout='mono',samples=32)
+        audio.pts=0
+        audio.time_base=Fraction(1,16000)
+        container=Mock()
+        container.__enter__=Mock(return_value=container)
+        container.__exit__=Mock(return_value=False)
+
+        def decode():
+            while not stopped.is_set() and not killed.wait(.02):
+                yield audio
+
+        container.decode.side_effect=decode
+        safety=threading.Timer(2,stopped.set)
+        safety.start()
+        try:
+            with patch.object(av,'open',return_value=container), \
+                 patch.object(stream_capture,'iniciar_processo',return_value=process), \
+                 patch.object(stream_capture,'encerrar_processo'), \
+                 patch.object(stream_capture,'retirar_processo'), \
+                 patch.object(stream_capture,'TEMPO_SEM_VIDEO',.15):
+                with self.assertRaises(stream_capture.ErroCaptura):
+                    list(stream_capture.capturar(Midia('fixture',(Entrada('fixture'),)),stopped))
+            process.kill.assert_called_once()
+        finally:
+            safety.cancel()
 
     def test_capture_retries_video_when_combined_stream_cannot_open_audio(self):
         import av

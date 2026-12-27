@@ -13,6 +13,7 @@ from urllib.parse import urlsplit, urlunsplit
 import config
 
 TAXA_AUDIO = 16_000
+TEMPO_SEM_VIDEO = 25
 SEM_LIVE = re.compile(
     r"not currently live|not live at the moment|live event will begin|"
     r"will begin in|this live event has ended|is offline|premieres in|"
@@ -233,11 +234,11 @@ def capturar(midia, parada, *, apenas_video=False, com_audio=True, tempo_real=Fa
         raise ErroCaptura("FFmpeg não encontrado. Execute instalar.bat ou ajuste FFMPEG.") from erro
 
     encerrado = Event()
-    ultimo_quadro = time.monotonic()
+    ultimo_video = time.monotonic()
 
     def vigiar():
         while not encerrado.wait(0.25):
-            if parada.is_set() or time.monotonic() - ultimo_quadro > 25:
+            if parada.is_set() or time.monotonic() - ultimo_video > TEMPO_SEM_VIDEO:
                 if processo.poll() is None:
                     processo.kill()
                 return
@@ -247,10 +248,11 @@ def capturar(midia, parada, *, apenas_video=False, com_audio=True, tempo_real=Fa
     try:
         with av.open(FluxoAoVivo(processo.stdout), format="nut", options={"probesize": "65536", "analyzeduration": "1000000"}) as video:
             for quadro in video.decode():
-                ultimo_quadro = time.monotonic()
                 if parada.is_set():
                     break
                 if quadro.time is not None:
+                    if isinstance(quadro, av.VideoFrame):
+                        ultimo_video = time.monotonic()
                     yield quadro
         if not parada.is_set() and processo.wait(timeout=2):
             raise ErroCaptura("O FFmpeg perdeu o sinal ou encontrou um formato indisponível.")
