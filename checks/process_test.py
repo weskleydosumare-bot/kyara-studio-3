@@ -34,7 +34,7 @@ def alive(pid):
 with tempfile.TemporaryDirectory() as folder:
     for mode in ['cancelar','timeout','encerrar']:
         path=Path(folder)/(mode+'.json')
-        code="import pathlib,subprocess,sys,time,json,os;p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)']);pathlib.Path(sys.argv[1]).write_text(json.dumps([os.getpid(),p.pid]));time.sleep(60)"
+        code="import pathlib,subprocess,sys,time,json,os;p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)']);f=pathlib.Path(sys.argv[1]);t=f.with_suffix('.tmp');t.write_text(json.dumps([os.getpid(),p.pid]));t.replace(f);time.sleep(60)"
         stop=Event()
         with ThreadPoolExecutor(max_workers=1) as pool:
             job=pool.submit(executar_consulta,[sys.executable,'-c',code,str(path)],timeout=4 if mode=='timeout' else 30,parada=stop)
