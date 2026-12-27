@@ -1,7 +1,7 @@
 import './guardian_ai.js'
 import {$,esc,html,state} from './core.js'
 
-let selectedTab, latestReport, lastAudit, refreshPending
+let selectedTab, latestReport, latestVerification, lastAudit, refreshPending
 let receipt, fileChecked, verification = 0
 let updatePending=false, updateChecked=false, officialVersion=''
 let restartingBoot=''
@@ -75,8 +75,12 @@ async function refreshGuardian(){
  if (refreshPending) return refreshPending
  refreshPending=(async()=>{
   try {
-   latestReport=await localRequest('/api/guardian',{signal:AbortSignal.timeout(6000)})
+   ;[latestReport,latestVerification]=await Promise.all([
+    localRequest('/api/guardian',{signal:AbortSignal.timeout(6000)}),
+    localRequest('/api/guardian/resultados',{signal:AbortSignal.timeout(6000)})
+   ])
    renderGuardian(latestReport)
+   renderVerification(latestVerification)
   } catch(e) {
    $('#guardian-conexao').textContent=e.message
   } finally {
@@ -84,6 +88,23 @@ async function refreshGuardian(){
   }
  })()
  return refreshPending
+}
+
+function renderVerification(report){
+ const days=report.Days||[]
+ $('#guardian-resultados-status').textContent=report.StorageError || (days.length
+  ? 'Última conferência · '+timestamp(report.At)+' · verificação automática a cada '+report.IntervalSeconds+' segundos.'
+  : 'Aguardando a primeira conferência automática.')
+ html($('#guardian-resultados'),days.map(day=>{
+  const incomplete=day.Slots.filter(slot=>slot.State==='Incompleta')
+  return `<div class="guardian-row"><div><b>${esc(day.Day)} · ${esc(day.State)}</b><small>${day.Complete}/${day.Due} rodadas vencidas completas · ${day.Missing} prêmios ausentes em horários confirmados · ${day.EstimatedMissing} em estimativas</small>${incomplete.map(slot=>`<small>${esc(slot.Name)} · ${esc(slot.Time)}${slot.Estimated?' · estimativa':''} · ${slot.Count}/7 · faltam ${slot.Missing.map(n=>n+'º').join(', ')}</small>`).join('')}</div></div>`
+ }).join('')||placeholder('Nenhuma conferência disponível.'))
+ html($('#guardian-duplas'),days.flatMap(day=>day.Pairs.map(pair=>
+  `<div class="guardian-row"><div><b>${esc(day.Day)} · ${esc(pair.Rio)} + ${esc(pair.Look)}</b><small>${esc(pair.RioTime)} / ${esc(pair.LookTime)} · ${pair.RioCount}/7 + ${pair.LookCount}/7</small></div><span>${esc(pair.State)}</span></div>`
+ )).join('')||placeholder('Nenhuma dupla na agenda.'))
+ html($('#guardian-regressoes'),days.flatMap(day=>[...day.Issues,...(day.Changes||[])].map(issue=>
+  `<div class="guardian-row"><div><b>${esc(day.Day)} · ${esc(issue.Round)} · ${issue.Prize}º</b><small>${esc(issue.Detail)} · ${esc(timestamp(issue.At))}</small></div></div>`
+ )).join('')||placeholder('Nenhuma inconsistência ou alteração detectada desde a primeira conferência.'))
 }
 
 $('#guardian-refresh').onclick=refreshGuardian
@@ -105,7 +126,7 @@ $('#guardian-audit').onclick=async e=>{
 
 $('#guardian-export').onclick=()=>{
  if (!latestReport) return
- const file=new Blob([JSON.stringify({status:latestReport,auditoria:lastAudit||null},null,2)],{type:'application/json'})
+ const file=new Blob([JSON.stringify({status:latestReport,resultados:latestVerification||null,auditoria:lastAudit||null},null,2)],{type:'application/json'})
  const url=URL.createObjectURL(file)
  const link=document.createElement('a')
  link.href=url

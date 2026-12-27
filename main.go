@@ -452,6 +452,7 @@ func (s *Studio) routes() http.Handler {
 	mux.HandleFunc("/api/", s.handle)
 	mux.HandleFunc("GET /api/guardian", s.guardianStatus)
 	mux.HandleFunc("GET /api/guardian/auditoria", s.guardianAudit)
+	mux.HandleFunc("GET /api/guardian/resultados", s.verificationStatus)
 	mux.HandleFunc("POST /api/guardian/ocr", s.guardianReadImage)
 	mux.HandleFunc("GET /api/guardian/modelos", s.guardianModelList)
 	mux.HandleFunc("POST /api/guardian/assessor", s.guardianAnalyze)
@@ -577,7 +578,9 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s.guardian.load(filepath.Join(s.dir, "guardian-estados.json"))
+	s.verification.load(filepath.Join(s.dir, "guardian-resultados.json"))
 	go s.observeGuardian(ctx)
+	go s.observeResults(ctx)
 	srv := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 5 * time.Second}
 	go srv.Serve(ln)
 	if !*manual && runtime.GOOS == "windows" {

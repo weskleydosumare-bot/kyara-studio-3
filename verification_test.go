@@ -1,0 +1,122 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func verificationFixture(a Slot) []Result {
+	out := []Result{}
+	for i, n := range []string{"1234", "2345", "3456", "4567", "5678", "7280", "234"} {
+		out = append(out, Result{Slot: a, Prize: i + 1, Number: n, Group: group(n), Origin: "OCR"})
+	}
+	return out
+}
+
+func TestVerificacaoAusentesPrazoEDuplas(t *testing.T) {
+	now := time.Date(2026, 12, 26, 14, 34, 0, 0, zone)
+	rio := Slot{"PT", "14:20", day(now), "Canal", ""}
+	look := Slot{"LOOK 14", "14:25", day(now), "Canal", ""}
+	future := Slot{"PTV", "16:20", day(now), "Canal", ""}
+	federal := Slot{"FEDERAL", "14:20", day(now), "Canal", ""}
+	rows := verificationFixture(rio)
+	d := verifyResultDay(now, day(now), []Slot{rio, look, future, federal}, rows)
+	if d.Missing != 0 || d.Due != 0 || len(d.Pairs) != 1 || d.Pairs[0].Rio != "PT" {
+		t.Fatal("antes da tolerância", d)
+	}
+	d = verifyResultDay(now.Add(6*time.Minute), day(now), []Slot{rio, look, future}, rows)
+	if d.Due != 2 || d.Complete != 1 || d.Missing != 7 || d.State != "Atenção" || d.Pairs[0].State != "Incompleta" {
+		t.Fatal("dupla incompleta", d)
+	}
+	rows = append(rows, verificationFixture(look)...)
+	d = verifyResultDay(now.Add(6*time.Minute), day(now), []Slot{rio, look, future}, rows)
+	if d.Complete != 2 || d.Missing != 0 || d.Pairs[0].State != "Completa" || len(d.Issues) != 0 {
+		t.Fatal("dupla completa", d)
+	}
+}
+
+func TestVerificacaoEstimativaEPosicoes(t *testing.T) {
+	now := time.Date(2026, 12, 26, 15, 0, 0, 0, zone)
+	slot := Slot{"LOOK 14", "14:20", day(now), "Estimativa · grade LOOK", ""}
+	rows := verificationFixture(slot)
+	rows = append(rows[:5], rows[6:]...)
+	d := verifyResultDay(now, day(now), []Slot{slot}, rows)
+	if d.Missing != 0 || d.EstimatedMissing != 1 || d.State != "Conferir estimativas" || !slices.Equal(d.Slots[0].Missing, []int{6}) || len(d.Issues) != 0 {
+		t.Fatal(d)
+	}
+	rows = append(rows, rows[0])
+	rows[1].Group = 25
+	d = verifyResultDay(now, day(now), []Slot{slot}, rows)
+	if len(d.Issues) != 2 || d.Slots[0].Count != 6 || d.State != "Atenção" {
+		t.Fatal("duplicata não completa posição ausente", d)
+	}
+}
+
+func TestVerificacaoSextoNaoInventaResultado(t *testing.T) {
+	now := time.Date(2026, 12, 26, 15, 0, 0, 0, zone)
+	slot := Slot{"PPT", "09:20", day(now), "Canal", ""}
+	rows := verificationFixture(slot)
+	rows[5].Number = "1234"
+	rows[5].Group = group("1234")
+	d := verifyResultDay(now, day(now), []Slot{slot}, rows)
+	if len(d.Issues) != 1 || d.Issues[0].Kind != "sexto" || rows[5].Number != "1234" {
+		t.Fatal(d)
+	}
+}
+
+func TestVerificacaoPersistenciaViradaERegressoes(t *testing.T) {
+	now := time.Date(2026, 12, 26, 15, 0, 0, 0, zone)
+	slot := Slot{"PT", "14:20", day(now), "Canal", ""}
+	s := &Studio{dir: t.TempDir(), Data: Data{Schedule: []Slot{slot}, Results: verificationFixture(slot)}}
+	path := filepath.Join(s.dir, "guardian-resultados.json")
+	s.verification.load(path)
+	before, _ := json.Marshal(s.Data)
+	s.verifyResults(now)
+	after, _ := json.Marshal(s.Data)
+	if string(before) != string(after) {
+		t.Fatal("a conferência alterou o perfil")
+	}
+	restarted := &Studio{dir: s.dir, Data: s.Data, address: "127.0.0.1:18863"}
+	restarted.verification.load(path)
+	restarted.Results = slices.Clone(s.Results)
+	restarted.Results[0].Number = "9999"
+	restarted.Results[0].Group = group("9999")
+	restarted.Results = restarted.Results[:6]
+	report := restarted.verifyResults(now.AddDate(0, 0, 1))
+	yesterday := report.Days[1]
+	if yesterday.Day != day(now) || len(yesterday.Changes) != 2 {
+		t.Fatal("virada/reabertura", yesterday)
+	}
+	report = restarted.verifyResults(now.AddDate(0, 0, 1).Add(time.Minute))
+	if len(report.Days[1].Changes) != 2 {
+		t.Fatal("eventos repetidos", report)
+	}
+	body, _ := os.ReadFile(path)
+	if strings.Contains(string(body), "Settings") || strings.Contains(string(body), "Guesses") || strings.Contains(string(body), "password") {
+		t.Fatal("dados desnecessários no relatório")
+	}
+	request := httptest.NewRequest("GET", "http://"+restarted.address+"/api/guardian/resultados", nil)
+	response := httptest.NewRecorder()
+	restarted.routes().ServeHTTP(response, request)
+	if response.Code != 200 || !strings.Contains(response.Body.String(), "removido") {
+		t.Fatal(response.Body.String())
+	}
+}
+
+func TestVerificacaoPreservaHistoricoCorrompido(t *testing.T) {
+	s := &Studio{dir: t.TempDir()}
+	path := filepath.Join(s.dir, "guardian-resultados.json")
+	os.WriteFile(path, []byte("arquivo interrompido"), 0600)
+	s.verification.load(path)
+	r := s.verifyResults(time.Now())
+	data, _ := os.ReadFile(path)
+	if r.StorageError == "" || string(data) != "arquivo interrompido" {
+		t.Fatal(r, string(data))
+	}
+}
