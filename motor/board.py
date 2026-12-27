@@ -15,6 +15,11 @@ PAIRED={
   4: ((266,38,450,53),(307,355),(362,386),[73,98,123,148,173,198,225],10)
 }
 
+# O quadro largo do CanalFelicidadeJB usa um cabeçalho e linhas mais baixos.
+FELICIDADE_QUADRO_LARGO=((173,18,347,38),(161,217),(221,249),
+                       [84,106,128,150,172,191,209],9)
+FELICIDADE_DATA_LARGA=(294,43,347,58)
+
 # Recortes da Federal de 23/12. Independem dos novos layouts de Rio e LOOK.
 FEDERAL={
     **LAYOUTS,
@@ -212,13 +217,15 @@ class Board:
             layouts=[PAIRED[k],primary] if look and k in PAIRED else [primary]
             # Felicidade imprime a data à parte. Priorizar a tabela inteira.
             areas=crops[::-1] if k==2 and not federal else crops
+            if k==2 and not federal:
+                layouts.insert(0,FELICIDADE_QUADRO_LARGO)
             def attempts():
                 for layout in layouts:
                     extra=()
                     if k==0 and not federal:
                         extra=((335,13,377,27),(104,13,144,27)) if layout is PAIRED[0] else ((104,13,144,27),)
                     if k==2 and not federal:
-                        extra=((291,41,339,51),)
+                        extra=(FELICIDADE_DATA_LARGA if layout is FELICIDADE_QUADRO_LARGO else (291,41,339,51),)
                     for area in areas:
                         values=scan(layout,area,extra)
                         yield self.decode(values,slot,k,announced,require_date=require_date,

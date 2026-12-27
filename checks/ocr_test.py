@@ -16,7 +16,7 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'motor'))
-from board import Board, FEDERAL, LAYOUTS, PAIRED, Verify, animal
+from board import Board, FEDERAL, FELICIDADE_DATA_LARGA, FELICIDADE_QUADRO_LARGO, LAYOUTS, PAIRED, Verify, animal
 from channel import CHANNELS
 import config
 import main
@@ -30,7 +30,7 @@ NUMBERS = ('0194', '0100', '0001', '5934', '5492', '8013', '982')
 FEDERAL_NUMBERS = ('05412', '81234', '00001', '15934', '55492', '8013', '982')
 
 
-def table(channel, slot, *, model=False, wrong_date=False):
+def table(channel, slot, *, model=False, wrong_date=False, felicidade_larga=False):
     """Desenha as células numa superfície própria, sem usar imagens de sorteios."""
     sixth = channel == 5
     federal = slot['Name'] == 'FEDERAL'
@@ -66,6 +66,8 @@ def table(channel, slot, *, model=False, wrong_date=False):
     else:
         if federal:
             head,n,g,centers,radius = FEDERAL[channel]
+        elif felicidade_larga:
+            head,n,g,centers,radius = FELICIDADE_QUADRO_LARGO
         elif region=='LOOK' and channel in PAIRED:
             head,n,g,centers,radius = PAIRED[channel]
         else:
@@ -76,9 +78,11 @@ def table(channel, slot, *, model=False, wrong_date=False):
         if channel!=0 and (channel!=2 or federal):heading+=' '+date
         write(head,heading)
         if channel==2 and not federal:
-            write((291,41,339,51),date)
+            write(FELICIDADE_DATA_LARGA if felicidade_larga else (291,41,339,51),date)
         for row,(mid,number) in enumerate(zip(centers,values)):
             displayed = number[:-3]+'.'+number[-3:] if federal and row<5 else number
+            if felicidade_larga and row==5:
+                displayed='2'+number[:1]+'.'+number[1:]
             write((n[0],mid-radius,n[1],mid+radius),displayed)
             write((g[0],mid-radius,g[1],mid+radius),str(animal(number)).zfill(2))
     return image, labels, values
@@ -172,6 +176,16 @@ class OCRTests(unittest.TestCase):
         no_primary=[('',0)]+left[1:]
         self.assertFalse(reader.read_all(no_primary,[ptn,look],channel=CHANNELS[0],
                                          announced=ptn,live=True)[1][0])
+
+    def test_felicidade_wide_board_keeps_each_position_on_both_tables(self):
+        look=dict(LOOK,Name='LOOK 21',Time='21:30')
+        cor=dict(RIO,Name='COR',Time='21:30')
+        for slot in (look,cor):
+            shown=dict(slot,Time='21:23') if slot==look else slot
+            image,labels,expected=table(2,shown,felicidade_larga=True)
+            readings=marked_board(labels).read_all(image,[look,cor],channel=CHANNELS[2],live=True,require_date=True)
+            for candidate,(rows,_) in zip((look,cor),readings):
+                self.assertEqual([rows[i][0] for i in sorted(rows)],list(expected) if candidate==slot else [])
 
     def test_silent_visual_confirmation_does_not_count_duplicate_frames(self):
         check=Verify()
@@ -318,6 +332,11 @@ def native(model_dir):
         rows,msg=reader.read_all(image,[slot],channel=CHANNELS[2],announced=slot,live=True)[0]
         assert [rows[i][0] for i in sorted(rows)]==list(expected), (msg,rows)
         print('LOOK 21:23 lida em 7/7 com a agenda 21:30',flush=True)
+        for slot in (dict(LOOK,Name='LOOK 21',Time='21:23'),dict(RIO,Name='COR',Time='21:30')):
+            image,_,expected=table(2,slot,model=True,felicidade_larga=True)
+            rows,msg=reader.read_all(image,[slot],channel=CHANNELS[2],live=True,require_date=True)[0]
+            assert [rows[i][0] for i in sorted(rows)]==list(expected), (msg,rows)
+            print(f'CanalFelicidadeJB · quadro largo · {slot["Name"]} · 7/7',flush=True)
 
 
 if __name__=='__main__':
