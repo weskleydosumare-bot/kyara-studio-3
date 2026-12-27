@@ -215,8 +215,12 @@ class Board:
         if k==2 and not federal:
             stamp,conf=values[15]
             dated=DATE.search(heading)
-            stamped=DATE.fullmatch(stamp) if conf>=.80 else None
+            printed=DATE.fullmatch(stamp)
+            stamped=printed if conf>=.80 else None
             if dated and stamped and parse('PT 12:00 '+dated[0])!=parse('PT 12:00 '+stamped[0]):
+                return {},'Datas divergentes'
+            if not dated and printed and (not (printed_slot:=parse('PT 12:00 '+printed[0])) or
+                                        printed_slot['Day']!=slot['Day']):
                 return {},'Datas divergentes'
             if not dated and not stamped:
                 # A data isolada pode ficar ilegível durante a transmissão. Um

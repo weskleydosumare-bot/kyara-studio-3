@@ -152,6 +152,7 @@ class OCRTests(unittest.TestCase):
         self.assertFalse(Board.decode([('LOOK 09:20 22/12/2026',.99)]+values[1:],LOOK,2,RIO)[0])
         self.assertFalse(Board.decode([('LOOK 09:20 23/12/',.99)]+values[1:],LOOK,2,RIO)[0])
         self.assertFalse(Board.decode([('LOOK 11:20',.99)]+values[1:],LOOK,2,RIO)[0])
+        self.assertFalse(Board.decode(values[:-1]+[('22/12/2026',.79)],LOOK,2,RIO)[0])
 
     def test_silent_visual_confirmation_does_not_count_duplicate_frames(self):
         check=Verify()
