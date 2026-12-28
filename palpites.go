@@ -130,6 +130,7 @@ func (s *Studio) saveGuessSheetMerged(date, text, revision string, base []Guess,
 	if strings.TrimSpace(text) != "" && len(parsed.Items) == 0 {
 		return errors.New("Aguardando um palpite reconhecível. A lista anterior foi preservada.")
 	}
+	alignGuessScopes(parsed.Items, append(slices.Clone(current), base...), s.agenda(now))
 	before, wanted := map[guessIdentity]bool{}, map[guessIdentity]bool{}
 	for _, g := range base {
 		before[g.identity()] = true
@@ -261,6 +262,7 @@ func (s *Studio) saveGuessSheet(date, text, revision string, now time.Time) erro
 		return errors.New("Aguardando um palpite reconhecível. A lista anterior foi preservada.")
 	}
 	after := parsed.Items
+	alignGuessScopes(after, before, s.agenda(now))
 	s.guessNotice = guessParseNotice{Day: date, Ignored: parsed.Ignored, Duplicates: parsed.Duplicates}
 	registered := make(map[guessIdentity]Guess, len(before))
 	for _, g := range before {
