@@ -490,6 +490,10 @@ func TestLiveOCRPublishesBeforeTheAgendaAndFollowsTheBoard(t *testing.T) {
 	}
 	post(Action{Key: "ocr", LiveRounds: []Slot{rio, look}}, 409)
 	post(Action{Key: "ocr", PreviewID: preview, LiveRounds: []Slot{rio, look}, Ack: true}, 204)
+	post(Action{PreviewID: preview, Result: prize}, 409)
+	for i, n := range []string{"4034", "8021"} {
+		post(Action{PreviewID: preview, Result: Result{Slot: rio, Prize: i + 1, Number: n, Origin: "OCR"}}, 200)
+	}
 	body := post(Action{PreviewID: preview, Result: prize}, 200)
 	post(Action{PreviewID: preview, Result: prize}, 200)
 	var receipt struct{ Text, Scene string }
@@ -499,12 +503,12 @@ func TestLiveOCRPublishesBeforeTheAgendaAndFollowsTheBoard(t *testing.T) {
 	}
 	z := s.state(rio.start().Add(-time.Hour))
 	if z.Stage != "Apuração" || z.Focus == nil || z.Focus.Name != rio.Name ||
-		z.Pair == nil || z.Pair.Name != look.Name || len(z.Results) != 1 || z.Results[0].Prize != 7 {
+		z.Pair == nil || z.Pair.Name != look.Name || len(z.Results) != 3 || z.Results[2].Prize != 7 {
 		t.Fatal("placar ao vivo", z.Focus, z.Pair, z.Stage, z.Results)
 	}
 	post(Action{Key: "youtube", Reader: channels[1], PreviewID: strings.Repeat("b", 32)}, 200)
 	post(Action{PreviewID: preview, Ack: true, Result: Result{Slot: rio, Prize: 6, Number: "4355", Origin: "OCR"}}, 409)
-	if len(s.liveRounds) != 0 || len(s.Results) != 1 {
+	if len(s.liveRounds) != 0 || len(s.Results) != 3 {
 		t.Fatal("a prévia anterior alterou a apuração")
 	}
 }

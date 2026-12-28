@@ -12,7 +12,7 @@ import numpy as np
 
 def run():
     assert animal("0100")==25 and animal("0194")==24
-    v=Verify()
+    v=Verify('FEDERAL')
     assert not list(v.video({2:("0194",.84)},1))
     assert not list(v.speech({"194"},0))
     assert list(v.speech({"0194"},0))==[(2,"0194","OCR + voz")]
@@ -162,7 +162,7 @@ for ch in range(5):
         return [(title,.98)]+lines
     reader.scan=federal_scan
     rows,_=reader.read(None,fed,None,CHANNELS[ch],fed)
-    assert [n for i,n,o in Verify().video(rows,1)]==numbers
+    assert [n for i,n,o in Verify(fed['Name']).video(rows,1)]==numbers
     for title in ('FEDERAL 22/12/2026','FEDERAL 21:30 23/12/2026','LOOK 20:00'):
         assert not reader.read(None,fed,None,CHANNELS[ch],fed)[0]
 title='PPT 09:20 23/12/26'

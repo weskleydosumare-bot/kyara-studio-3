@@ -160,6 +160,9 @@ func (a Slot) start() time.Time {
 func (a Slot) valid() bool { return !a.start().IsZero() && a.Name != "" && len(a.Name) <= 35 }
 func (a Slot) key() string { return a.Day + "/" + a.Name }
 func (a Slot) look() bool  { return strings.HasPrefix(a.Name, "LOOK ") }
+func (a Slot) rio() bool {
+	return slices.Contains([]string{"PPT", "PTM", "PT", "PTV", "PTN", "COR"}, a.Name)
+}
 func (s *Studio) agenda(now time.Time) []Slot {
 	slots := map[string]Slot{}
 	for i := 0; i <= 1; i++ {
@@ -455,6 +458,39 @@ func (s *Studio) sixthMatches(r Result) bool {
 		total += value
 	}
 	return r.Number == fmt.Sprintf("%04d", total%10000)
+}
+
+func (r Result) productSeventh() bool {
+	return r.Prize == 7 && (r.rio() || r.look())
+}
+
+// O produto só confere uma centena observada. A Federal tem outra regra.
+func (s *Studio) seventhMatches(r Result) bool {
+	if !r.productSeventh() || len(r.Number) != 3 {
+		return false
+	}
+	var pair [2]string
+	for _, v := range s.Results {
+		if v.key() == r.key() && (v.Prize == 1 || v.Prize == 2) {
+			if pair[v.Prize-1] != "" || len(v.Number) != 4 || !digits.MatchString(v.Number) {
+				return false
+			}
+			pair[v.Prize-1] = v.Number
+		}
+	}
+	first, err1 := strconv.Atoi(pair[0])
+	second, err2 := strconv.Atoi(pair[1])
+	return err1 == nil && err2 == nil && r.Number == fmt.Sprintf("%03d", first*second/1000%1000)
+}
+
+// Só repara um OCR provisório se uma nova leitura observada conferir com a rodada.
+func (s *Studio) canRepairOCR(saved, observed Result) bool {
+	if !strings.HasPrefix(saved.Origin, "OCR") || !(strings.HasPrefix(observed.Origin, "OCR") ||
+		strings.HasPrefix(observed.Origin, "Rio · ") || strings.HasPrefix(observed.Origin, "LOOK · ")) {
+		return false
+	}
+	return s.sixthMatches(observed) && !s.sixthMatches(saved) ||
+		s.seventhMatches(observed) && !s.seventhMatches(saved)
 }
 
 func (s *Studio) recordPrize(r Result, now time.Time, replace, live bool) (bool, error) {

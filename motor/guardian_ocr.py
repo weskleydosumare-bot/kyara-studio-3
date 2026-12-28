@@ -17,7 +17,7 @@ def run():
     if frame is None:
         raise ValueError("imagem sem quadro legível")
     rows, message = Board().read(frame, slot, None, channel, slot)
-    accepted = {prize for prize, _, _ in Verify().video(rows, 0)}
+    accepted = {prize for prize, _, _ in Verify(slot['Name']).video(rows, 0)}
     result = {
         'message': message,
         'rows': [{'prize': prize, 'number': number, 'confidence': score,
