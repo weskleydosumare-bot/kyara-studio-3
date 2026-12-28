@@ -56,10 +56,12 @@ def recognize_digits(executable, images):
                "-c", "tessedit_char_whitelist=0123456789."]
     if Path(executable) == PORTABLE_TESSERACT / "tesseract.exe":
         command += ["--tessdata-dir", str(PORTABLE_TESSERACT / "tessdata")]
+    # A abertura do processo conta no prazo, além da leitura de cada página.
+    timeout = min(3.5, 1.0 + 0.20 * len(images))
     try:
         result = subprocess.run(
             command, input=buffer.getvalue(), capture_output=True, check=True,
-            timeout=.65, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            timeout=timeout, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             env={**os.environ, "OMP_THREAD_LIMIT": "1"},
         )
     except (OSError, subprocess.SubprocessError):

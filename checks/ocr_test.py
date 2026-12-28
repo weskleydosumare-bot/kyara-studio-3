@@ -266,6 +266,7 @@ class OCRTests(unittest.TestCase):
         with patch('ocr_retry.subprocess.run') as run:
             run.return_value.stdout=b'0194\n\f\f0001\n'
             self.assertEqual([value for value,_ in recognize_digits('tesseract',images)],['0194','','0001'])
+            self.assertGreaterEqual(run.call_args.kwargs['timeout'], 1.5)
             run.return_value.stdout=b'0194\n\f0001\n'
             self.assertFalse(recognize_digits('tesseract',images))
 
