@@ -61,6 +61,7 @@ type Review struct {
 	Note   string
 }
 type Data struct {
+	Guardian   guardianOptions
 	Pending    []Review
 	Settings   Preferences
 	Crops      map[string][4]float64 `json:",omitempty"`
@@ -71,6 +72,7 @@ type Data struct {
 	Music      Music
 }
 type Studio struct {
+	recovery     guardianRecovery
 	guardian     guardianJournal
 	verification resultVerification
 	guardianOCR  sync.Mutex
@@ -89,6 +91,8 @@ type Studio struct {
 	bootID, captureID, previewID        string
 	status                              map[string]string
 	checked, pulse                      int64
+	workerGeneration                    uint64
+	workerReady, readerPulse, obsPulse  int64
 	last, conflict                      string
 	retry, quit                         chan struct{}
 }
@@ -112,7 +116,7 @@ type State struct {
 }
 
 func defaults() Data {
-	return Data{Settings: Preferences{Channel: handle, Port: 4455, Source: "Texto_Resultado", Voice: true, Running: true, Switch: true, Alert: true, Startup: true}, Music: Music{Volume: 25}}
+	return Data{Guardian: guardianOptions{Automatic: true}, Settings: Preferences{Channel: handle, Port: 4455, Source: "Texto_Resultado", Voice: true, Running: true, Switch: true, Alert: true, Startup: true}, Music: Music{Volume: 25}}
 }
 func (s *Studio) save() error {
 	data, err := json.MarshalIndent(s.Data, "", "  ")

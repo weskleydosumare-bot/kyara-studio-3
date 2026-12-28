@@ -95,6 +95,7 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 			http.Error(w, "Canal alterado.", 409)
 			return
 		}
+		s.pulse = now.UnixMilli()
 		live := !newPreview && a.PreviewID != "" && a.PreviewID == s.previewID &&
 			a.CaptureID == s.captureID && a.Channel == s.Settings.Channel && s.Settings.Running
 		if a.LiveRounds != nil {
@@ -115,8 +116,15 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 		if a.History != nil && a.Key == "history" && len(a.History) <= 550 {
 			s.archive = a.History
 		}
-		if a.Key != "" {
+		if a.Key == "readerPulse" {
+			s.readerPulse = now.UnixMilli()
+		} else if a.Key == "obsPulse" {
+			s.obsPulse = now.UnixMilli()
+		} else if a.Key != "" {
 			s.status[a.Key] = a.Value
+			if a.Key == "engine" && a.Value == "Pronto" && s.workerReady == 0 {
+				s.workerReady = now.UnixMilli()
+			}
 			if a.Key == "youtube" {
 				s.checked = now.UnixMilli()
 				if (newPreview || a.PreviewID == "") && (a.PreviewID != s.previewID || a.Reader != s.status["reader"]) {
@@ -358,6 +366,9 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 		case "power":
 			s.Settings.Running = !s.Settings.Running
 			s.liveRounds = nil
+			if s.workerReady != 0 {
+				s.workerReady = now.UnixMilli()
+			}
 			persist = true
 		case "retry":
 			select {
@@ -427,6 +438,9 @@ func (s *Studio) savePreferences(v Preferences) error {
 	if !v.Running {
 		s.liveRounds = nil
 	}
+	if s.workerReady != 0 && (channelChanged || v.Running != previous.Running) {
+		s.workerReady = time.Now().UnixMilli()
+	}
 	if channelChanged {
 		oldFrame := s.previewPath()
 		s.captureID = rand.Text()
@@ -466,6 +480,9 @@ func (s *Studio) routes() http.Handler {
 	mux.HandleFunc("POST /api/guardian/ocr", s.guardianReadImage)
 	mux.HandleFunc("GET /api/guardian/modelos", s.guardianModelList)
 	mux.HandleFunc("POST /api/guardian/assessor", s.guardianAnalyze)
+	mux.HandleFunc("GET /api/guardian/automacao", s.guardianAutomationStatus)
+	mux.HandleFunc("POST /api/guardian/automacao", s.guardianAutomationSettings)
+	mux.HandleFunc("POST /api/guardian/recuperar", s.guardianRecoverNow)
 	mux.HandleFunc("GET /api/atualizacao", s.updateStatus)
 	mux.HandleFunc("POST /api/atualizacao/pasta", s.openDownloads)
 	mux.HandleFunc("POST /api/atualizacao/instalar", s.installUpdate)
@@ -610,7 +627,9 @@ func main() {
 	defer cancel()
 	s.guardian.load(filepath.Join(s.dir, "guardian-estados.json"))
 	s.verification.load(filepath.Join(s.dir, "guardian-resultados.json"))
+	s.recovery.load(filepath.Join(s.dir, "guardian-recuperacoes.json"), time.Now())
 	go s.observeGuardian(ctx)
+	go s.observeRecovery(ctx)
 	go s.observeResults(ctx)
 	srv := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 5 * time.Second}
 	go srv.Serve(ln)

@@ -94,6 +94,22 @@ Em **Kyara Guardian**, confira o motor, OBS, OCR, voz, portais e os seis canais.
 
 Em **KIARA GUARDIAN AI**, consulte os modelos já instalados no Ollama local e escolha um componente. O assessor usa uma observação técnica do Guardian e devolve hipóteses para conferência. A consulta vai apenas ao endereço local do Ollama e exige um modelo local disponível. A supervisão por regras continua em operação quando o Ollama está indisponível.
 
+O quadro **Recuperação automática** acompanha sinais separados do motor, do leitor e do controle do OBS. Após três minutos sem progresso de uma rotina já preparada, solicita ao supervisor o reinício do leitor. A pausa, a troca de canal, o carregamento de modelos e a instalação têm tratamento próprio. A espera por uma live, com a rotina respondendo, não provoca reinício.
+
+A recuperação vem ativada, pode ser desativada no Guardian e mantém a opção no perfil. Cada tentativa é gravada em `guardian-recuperacoes.json` antes de ser solicitada. São permitidas três tentativas por hora, com intervalo mínimo de dez minutos. Durante cinco minutos, o Guardian verifica se um novo processo ficou pronto e se o leitor e o controle do OBS voltaram a responder. Reiniciar a central conserva os limites. Um histórico ilegível ou sem permissão de gravação suspende novas ações. O reinício revoga o token do leitor anterior, para que ele limpe suas consultas antes de sair. Se a saída não for confirmada, a central aguarda e sinaliza a falha, em vez de abrir leitores simultâneos. O reinício não encerra o aplicativo OBS, não inicia transmissão nem altera resultados, palpites ou credenciais. O retorno das rotinas é distinto da homologação de uma leitura real do OCR.
+
+### API local do Guardian
+
+A API usa o mesmo endereço local da central. As operações de escrita exigem `Origin` igual ao endereço da central e `Content-Type: application/json`, como a própria interface. O botão **Verificar agora** aplica as mesmas regras e limites da rotina automática.
+
+| Rota | Operação |
+|---|---|
+| `GET /api/guardian/automacao` | Estado, idade dos sinais, limites e histórico das tentativas |
+| `POST /api/guardian/automacao` | Salvar `{"Automatic":true}` ou `{"Automatic":false}` |
+| `POST /api/guardian/recuperar` | Enviar `{}` para conferir as condições de recuperação agora |
+
+Esta etapa funciona sem chave ou serviço de IA externo. O assessor Ollama continua consultivo; respostas de modelos não executam comandos nem definem prêmios. Uma integração futura com um provedor de IA precisa de configuração e credencial próprias, independentes dos conectores desta conversa.
+
 O **Laboratório de OCR** lê uma imagem PNG ou JPEG local com o mesmo PaddleOCR da captura. Informe o canal, a rodada, a data, o horário e, se tiver, o gabarito. O ensaio fica fora dos resultados e do OBS.
 
 A **Conferência automática dos resultados** roda na abertura e a cada minuto, mesmo com o painel fechado. Confere hoje e ontem, as sete posições únicas por rodada, grupos, duplicatas, sexto prêmio observado e as duplas Rio + LOOK com até dez minutos de diferença. A Federal é conferida separadamente. Após quinze minutos do horário da agenda, marca as posições ausentes; horários estimados aparecem em separado, sem tratar a grade de reserva como anúncio confirmado. O relatório também registra prêmios removidos ou alterados desde a leitura anterior, inclusive após reiniciar e na virada do dia. Uma alteração pode ser uma correção autorizada e exige conferência. Esse processo não publica nem substitui resultados. O arquivo local `guardian-resultados.json` retém trinta dias de relatórios, sem palpites ou credenciais. O diagnóstico e `GET /api/guardian/resultados` incluem hoje e ontem. A central precisa estar aberta para conferir; o início automático com o Windows permite retomar após ligar o PC.

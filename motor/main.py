@@ -58,6 +58,15 @@ def watching(channel,capture_id=None):
 def capture_status(channel,capture_id,key,value,**data):
     return status(key,value,Channel=channel,CaptureID=capture_id or '',**data)
 
+def heartbeat(notify,key,interval=5):
+    """Marca progresso da própria rotina, sem confundir live ausente com travamento."""
+    due=0
+    def pulse():
+        nonlocal due
+        now=time.monotonic()
+        if now>=due and notify(key,'') is not None:due=now+interval
+    return pulse
+
 def ordered(preferred):
     return [preferred]+[ch for ch in CHANNELS if ch!=preferred]
 
@@ -449,6 +458,7 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
         if not stop.is_set():return capture_status(channel,capture_id,key,value,PreviewID=preview_id,**data)
     def publish_preview(frame):
         save_preview(frame,capture_id,preview_id)
+    progress=heartbeat(notify,'readerPulse')
     video,audio,words=queue.Queue(1),queue.Queue(2),queue.Queue()
     generic=config.MODO_PLACAR
     if generic:
@@ -475,6 +485,7 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
         else:notify('voice','Desativada')
         for t in tasks:t.start()
         while watching(channel,capture_id) and (not finished.is_set() or not video.empty()) and state['prefs']['Voice']==enabled:
+            progress()
             if not registered:
                 remaining=register_at-time.monotonic()
                 if remaining>0:
@@ -599,6 +610,7 @@ def live():
             capture_id=snapshot.get('captureID','')
             def current_capture():return watching(channel,capture_id)
             if not current_capture():time.sleep(.25);continue
+            capture_status(channel,capture_id,'readerPulse','')
             capture=(capture_id,snapshot['day'])
             if previous_capture!=capture:
                 retry_at.clear()
@@ -675,6 +687,7 @@ def control_obs(obs):
     global state
     delay=1
     last_status=None
+    progress=heartbeat(status,'obsPulse',10)
     while True:
         try:
             snapshot=send()
@@ -693,6 +706,8 @@ def control_obs(obs):
             time.sleep(delay)
             delay=min(8,delay*2)
             continue
+        finally:
+            progress()
         delay=1
         changed.wait(.5 if obs.client is not None else 3)
         changed.clear()

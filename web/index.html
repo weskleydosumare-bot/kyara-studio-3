@@ -75,6 +75,15 @@
   <article><h2>Última conferência do OCR</h2><p id="guardian-ultima" role="status">Carregando o estado do leitor…</p>
    <p id="guardian-pendentes"></p><div class="buttons"><button type="button" data-go="leitor">Abrir leitor</button><button type="button" data-go="resultados">Revisar resultados</button></div></article>
 </div>
+<article id="guardian-automation"><div class="row"><h2>Recuperação automática</h2><button type="button" id="guardian-recover">Verificar agora</button></div>
+ <p>Se uma rotina pronta parar de responder por 3 minutos, o Guardian solicita o reinício do leitor e acompanha o retorno. A captura, a conferência e a reconexão do OBS continuam automáticas.</p>
+ <label class="check"><input type="checkbox" id="guardian-automatic"> Recuperar rotinas travadas automaticamente</label>
+ <p id="guardian-recovery-status" role="status">Consultando a supervisão…</p>
+ <p id="guardian-recovery-progress"></p>
+ <p id="guardian-recovery-limit"></p>
+ <div id="guardian-recovery-events" class="guardian-list guardian-history"></div>
+ <p>O retorno das rotinas não comprova a leitura dos prêmios. A conferência do OCR continua abaixo. Sem live e com o leitor pausado, a espera é normal.</p>
+</article>
 <article><h2>Conferência automática dos resultados</h2>
  <p>Hoje e ontem, a cada minuto. Após 15 minutos do horário previsto, a Kyara sinaliza os prêmios ausentes e confere as duplas Rio + LOOK. Horários estimados continuam identificados.</p>
  <p id="guardian-resultados-status" role="status">Aguardando a primeira conferência…</p>
