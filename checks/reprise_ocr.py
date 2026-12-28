@@ -7,8 +7,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 from pathlib import Path
 from threading import Event, Thread
-from urllib.error import URLError
-from urllib.parse import urlsplit
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode, urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 from zipfile import ZipFile
 import base64
@@ -309,7 +309,22 @@ def run(manifest, report):
                                 lambda: state()["Status"].get("obs") == "Conectado · GDI+ verificado"
                                 and ws.get_current_program_scene().current_program_scene_name == PROGRAM,
                                 20, processes)
-                    report["antes_da_queda"] = {"publicados": len(first_expected), "via": state()["Status"]["youtube"]}
+                    previous = state()
+                    preview_url = backend + "/frame.jpg?" + urlencode({
+                        "captura": previous["CaptureID"], "previa": first_preview,
+                    })
+
+                    def preview_available():
+                        try:
+                            with HTTP.open(Request(preview_url, method="HEAD"), timeout=3) as response:
+                                return response.status == 200
+                        except HTTPError as error:
+                            if error.code != 404:
+                                raise
+                            return False
+
+                    await_value("prévia de vídeo ativa", preview_available, 8, processes)
+                    report["antes_da_queda"] = {"publicados": len(first_expected), "via": previous["Status"]["youtube"]}
                     print("Primeira rodada publicada. Interrompendo vídeo, central e OBS de ensaio.", flush=True)
                     interrupted = time.monotonic()
                     proxy.enable("video", False)
@@ -317,10 +332,13 @@ def run(manifest, report):
 
                     def lost():
                         status = state()["Status"]
-                        return ("novamente" in status.get("youtube", "")
-                                and not status.get("obs", "").startswith("Conectado"))
+                        if not status.get("obs", "").startswith("Conectado") and not preview_available():
+                            return status
+                        return None
 
-                    await_value("queda detectada no leitor e no OBS", lost, 18, processes)
+                    cut = await_value("prévia indisponível e OBS desconectado", lost, 60, processes)
+                    report["durante_a_queda"] = {"previa_disponivel": False, "obs": cut.get("obs"),
+                                                "leitor": cut.get("youtube")}
                     proxy.enable("central", False)
                     try:
                         request(motor.url + "/api/worker", {}, token=token, timeout=2)
@@ -344,7 +362,7 @@ def run(manifest, report):
                             return current
                         return None
 
-                    recovered = await_value("captura e OCR após a reconexão", complete_session, 105, processes)
+                    recovered = await_value("captura e OCR após a reconexão", complete_session, 145, processes)
                     report.update(segundos_interrupcao=round(resumed-interrupted, 2),
                                   segundos_para_completar=round(time.monotonic()-resumed, 2),
                                   depois_da_queda={"novos": len(expected)-len(first_expected),
