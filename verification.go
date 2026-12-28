@@ -163,9 +163,9 @@ func verifyResultDay(now time.Time, date string, schedule []Slot, results []Resu
 				}
 			}
 		}
-		// Confere a soma apenas quando as seis posições foram observadas.
+		// Confere somente posições já observadas nesta rodada.
+		probe := Studio{Data: Data{Results: slices.Collect(maps.Values(rows))}}
 		if sixth, exists := rows[6]; exists && len(rows) >= 6 {
-			probe := Studio{Data: Data{Results: slices.Collect(maps.Values(rows))}}
 			allFirst := true
 			for i := 1; i <= 5; i++ {
 				if _, ok := rows[i]; !ok {
@@ -176,12 +176,15 @@ func verifyResultDay(now time.Time, date string, schedule []Slot, results []Resu
 				addIssue("sexto", sixth, "O sexto prêmio difere da soma dos cinco primeiros; confira a fonte.")
 			}
 		}
+		if seventh := rows[7]; seventh.productSeventh() && rows[1].Prize == 1 && rows[2].Prize == 2 && !probe.seventhMatches(seventh) {
+			addIssue("setimo", seventh, "O sétimo prêmio diverge da centena conferida com os dois primeiros. Confira a fonte.")
+		}
 		d.Slots = append(d.Slots, row)
 	}
 	sort.Slice(d.Slots, func(i, j int) bool { return d.Slots[i].Time+d.Slots[i].Name < d.Slots[j].Time+d.Slots[j].Name })
 	used := map[string]bool{}
 	for _, rio := range d.Slots {
-		if !slices.Contains([]string{"PPT", "PTM", "PT", "PTV", "PTN", "COR"}, rio.Name) {
+		if !rio.rio() {
 			continue
 		}
 		best := -1

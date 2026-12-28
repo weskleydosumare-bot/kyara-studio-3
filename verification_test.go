@@ -13,7 +13,7 @@ import (
 
 func verificationFixture(a Slot) []Result {
 	out := []Result{}
-	for i, n := range []string{"1234", "2345", "3456", "4567", "5678", "7280", "234"} {
+	for i, n := range []string{"1234", "2345", "3456", "4567", "5678", "7280", "893"} {
 		out = append(out, Result{Slot: a, Prize: i + 1, Number: n, Group: group(n), Origin: "OCR"})
 	}
 	return out
@@ -73,6 +73,30 @@ func TestVerificacaoSextoNaoInventaResultado(t *testing.T) {
 	d := verifyResultDay(now, day(now), []Slot{slot}, rows)
 	if len(d.Issues) != 1 || d.Issues[0].Kind != "sexto" || rows[5].Number != "1234" {
 		t.Fatal(d)
+	}
+}
+
+func TestVerificacaoSetimoApenasConfereOQueFoiLido(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, zone)
+	for _, name := range []string{"PTM", "LOOK 11", "FEDERAL"} {
+		slot := Slot{name, "11:20", day(now), "Canal", ""}
+		rows := verificationFixture(slot)
+		rows[6].Number = "115"
+		rows[6].Group = group("115")
+		d := verifyResultDay(now, day(now), []Slot{slot}, rows)
+		if name == "FEDERAL" {
+			if len(d.Issues) != 0 {
+				t.Fatal("regra aplicada na Federal", d.Issues)
+			}
+		} else if len(d.Issues) != 1 || d.Issues[0].Kind != "setimo" || rows[6].Number != "115" {
+			t.Fatal(d.Issues)
+		}
+		for _, partial := range [][]Result{rows[:6], {rows[0], rows[6]}} {
+			d = verifyResultDay(now, day(now), []Slot{slot}, partial)
+			if len(d.Issues) != 0 || d.Slots[0].Count != len(partial) {
+				t.Fatal("posição inferida ou divergência sem leitura completa", d)
+			}
+		}
 	}
 }
 

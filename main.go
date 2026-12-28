@@ -148,28 +148,22 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 			if a.Result.Origin == "" {
 				a.Result.Origin = "Leitura"
 			}
-			repairSixth := false
+			ocr := strings.HasPrefix(a.Result.Origin, "OCR")
+			if (ocr || a.Result.Origin == "Arquivo do canal") && a.Result.productSeventh() && !s.seventhMatches(a.Result) {
+				http.Error(w, "Aguarde a leitura dos dois primeiros prêmios e da centena final.", http.StatusConflict)
+				return
+			}
+			repair := false
 			for _, saved := range s.Results {
 				if saved.key() == a.Result.key() && saved.Prize == a.Result.Prize && saved.Number != a.Result.Number {
-					repairSixth = strings.HasPrefix(saved.Origin, "OCR") && !s.sixthMatches(saved) && s.sixthMatches(a.Result) &&
-						(strings.HasPrefix(a.Result.Origin, "OCR") || strings.HasPrefix(a.Result.Origin, "Rio · ") || strings.HasPrefix(a.Result.Origin, "LOOK · "))
-					if repairSixth {
-						break
+					repair = s.canRepairOCR(saved, a.Result)
+					if !repair {
+						a.Note = "Conferir " + a.Result.Origin + " · salvo " + saved.Number + " · recebido " + a.Result.Number
 					}
-					a.Note = "Conferir " + a.Result.Origin + " · salvo " + saved.Number + " · recebido " + a.Result.Number
 					break
 				}
 			}
-			if repairSixth {
-				var ok bool
-				ok, err = s.record(a.Result, now, true)
-				persist = persist || ok
-				if ok {
-					s.Pending = slices.DeleteFunc(s.Pending, func(v Review) bool {
-						return v.Result.key() == a.Result.key() && v.Result.Prize == 6
-					})
-				}
-			} else if a.Note != "" && a.Result.Day == day(now) && a.Result.valid() {
+			if !repair && a.Note != "" && a.Result.Day == day(now) && a.Result.valid() {
 				seen := false
 				for _, v := range s.Pending {
 					if v.Result.key() == a.Result.key() && v.Result.Prize == a.Result.Prize {
@@ -187,8 +181,13 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 				}
 			} else {
 				var ok bool
-				ok, err = s.recordPrize(a.Result, now, false, live && strings.HasPrefix(a.Result.Origin, "OCR"))
+				ok, err = s.recordPrize(a.Result, now, repair, live && ocr)
 				persist = persist || ok
+				if ok && repair {
+					s.Pending = slices.DeleteFunc(s.Pending, func(v Review) bool {
+						return v.Result.key() == a.Result.key() && v.Result.Prize == a.Result.Prize
+					})
+				}
 				if ok && a.Result.Origin != "Arquivo do canal" {
 					s.last = fmt.Sprintf("%s · %dº · %s", a.Result.Name, a.Result.Prize, a.Result.Number)
 				}

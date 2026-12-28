@@ -505,8 +505,19 @@ def read_row(number,group,position,federal):
     if digits and score>=config.CONFIANCA_OCR_MINIMA and read_group(group)==animal(digits):return digits,score
     return None
 
+
+def seventh_matches(rows):
+    # A tabela pode calcular a centena enquanto o 2º prêmio ainda está sendo digitado.
+    # O produto só valida o que foi lido nas três células deste mesmo quadro.
+    if 7 not in rows or not all(i in rows and re.fullmatch('[0-9]{4}',rows[i][0]) for i in (1,2)):
+        return False
+    product=int(rows[1][0])*int(rows[2][0])
+    return rows[7][0]==f'{product//1000%1000:03d}'
+
+
 class Verify:
-    def __init__(self):
+    def __init__(self,round_name):
+        self.check_seventh=round_name in ('PPT','PTM','PT','PTV','PTN','COR') or round_name.startswith('LOOK ')
         self.audio=deque(maxlen=5)
         self.waiting=deque(maxlen=10)
         self.sent=set()
@@ -525,6 +536,13 @@ class Verify:
                           rows[6][0]!=f'{sum(int(rows[i][0]) for i in range(1,6))%10000:04d}'):
             rows={i:row for i,row in rows.items() if i!=6}
             self.waiting=deque((item for item in self.waiting if item[1]!=6),maxlen=10)
+        if self.check_seventh:
+            if 7 in rows and not seventh_matches(rows):
+                rows={i:row for i,row in rows.items() if i!=7}
+            # A voz atrasada só confirma a centena ainda válida no quadro atual.
+            if self.waiting:
+                self.waiting=deque((item for item in self.waiting if item[1]!=7 or
+                                    (7 in rows and item[2]==rows[7][0])),maxlen=10)
         if not rows:
             self.waiting.clear()
         for prize in self.visual.keys()-rows.keys():

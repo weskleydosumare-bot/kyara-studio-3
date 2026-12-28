@@ -27,7 +27,7 @@ DAY = '2026-12-23'
 RIO = dict(Name='PPT', Time='09:20', Day=DAY)
 LOOK = dict(RIO, Name='LOOK 09')
 FED = dict(RIO, Name='FEDERAL', Time='20:00')
-NUMBERS = ('0194', '0100', '0001', '5934', '5492', '1721', '982')
+NUMBERS = ('0194', '0100', '0001', '5934', '5492', '1721', '019')
 FEDERAL_NUMBERS = ('05412', '81234', '00001', '15934', '55492', '8073', '982')
 
 
@@ -236,7 +236,7 @@ class OCRTests(unittest.TestCase):
         self.assertEqual(cells.retry.call_args_list,[call([0,15]),call([4])])
         self.assertEqual([rows[i][0] for i in sorted(rows)],list(NUMBERS))
         self.assertIn('releitura',detail)
-        verifier=Verify()
+        verifier=Verify(LOOK['Name'])
         self.assertFalse(list(verifier.video(rows,0)))
         self.assertFalse(list(verifier.video(rows,1)))
         self.assertEqual([n for _,n,_ in verifier.video(rows,2)],list(NUMBERS))
@@ -258,7 +258,7 @@ class OCRTests(unittest.TestCase):
         cells.fallback.assert_called_once_with([1])
         self.assertEqual(rows[1],('0194',.90))
         self.assertNotIn(2,rows)
-        self.assertNotIn(1,[p for p,_,_ in Verify().video(rows,0)])
+        self.assertNotIn(1,[p for p,_,_ in Verify(LOOK['Name']).video(rows,0)])
         cells.fallback.return_value={1:('0184',.90)}
         rows,_=reader.reread(cells,range(len(values)),values,LOOK,1,live=True)
         self.assertNotIn(1,rows)
@@ -288,22 +288,22 @@ class OCRTests(unittest.TestCase):
         self.assertEqual([readings[1][0][i][0] for i in range(1,8)],['0994',*expected[1:]])
 
     def test_silent_visual_confirmation_does_not_count_duplicate_frames(self):
-        check=Verify()
+        check=Verify(RIO['Name'])
         sample={1:('0194',.92)}
         self.assertFalse(list(check.video(sample,0)))
         self.assertFalse(list(check.video(sample,0)))
         self.assertFalse(list(check.video(sample,1)))
         self.assertEqual(list(check.video(sample,2)),[(1,'0194','OCR em 3 quadros')])
-        check=Verify()
+        check=Verify(RIO['Name'])
         self.assertFalse(list(check.video(sample,0)))
         self.assertFalse(list(check.video({1:('0100',.92)},1)))
         self.assertFalse(list(check.video(sample,2)))
         self.assertFalse(list(check.video(sample,3)))
         self.assertEqual(list(check.video(sample,4)),[(1,'0194','OCR em 3 quadros')])
-        self.assertFalse(list(Verify().video({1:('0001',.84)},1)))
+        self.assertFalse(list(Verify(RIO['Name']).video({1:('0001',.84)},1)))
 
     def test_sixth_prize_waits_for_complete_sum_and_never_invents_a_value(self):
-        check=Verify()
+        check=Verify(RIO['Name'])
         self.assertEqual(list(check.video({1:('8230',.99),6:('8230',.99)},0)),[(1,'8230','OCR')])
         rows={i:(n,.99) for i,n in enumerate(('8230','7369','8941','0570','6896','8239','646'),1)}
         self.assertNotIn(6,[p for p,_,_ in check.video(rows,1)])
@@ -312,6 +312,70 @@ class OCRTests(unittest.TestCase):
         self.assertFalse(list(check.video(rows,3)))
         del rows[6]
         self.assertFalse(list(check.video(rows,4)))
+
+    def test_seventh_needs_the_matching_reading_even_with_speech_and_retries(self):
+        for name in ('PPT','PTM','PT','PTV','PTN','COR','LOOK 11'):
+            with self.subTest(name=name):
+                v=Verify(name)
+                partial={1:('3210',.99),7:('115',.99)}
+                self.assertEqual(list(v.video(partial,0)),[(1,'3210','OCR')])
+                self.assertNotIn(7,[p for p,_,_ in v.video({**partial,2:('36',.99)},1)])
+                self.assertFalse(list(v.speech({'115'},1)))
+                full={1:('3210',.99),2:('3736',.99)}
+                self.assertEqual(list(v.video(full,2)),[(2,'3736','OCR')])
+                self.assertFalse(list(v.video({**full,7:('115',.99)},3)))
+                self.assertFalse(list(v.video({**full,7:('992',.85)},4)))
+                self.assertFalse(list(v.video(partial,5)))
+                self.assertFalse(list(v.speech({'992'},5)))
+                self.assertEqual(list(v.video({**full,7:('992',.99)},6)),[(7,'992','OCR')])
+                self.assertFalse(list(v.video({**full,7:('992',.99)},7)))
+        self.assertEqual(list(Verify('FEDERAL').video({7:('822',.99)},0)),[(7,'822','OCR')])
+        look=Verify('LOOK 09')
+        rows={1:('0194',.99),2:('0100',.99),7:('019',.92)}
+        self.assertEqual(len(list(look.video(rows,0))),2)
+        self.assertFalse(list(look.video(rows,1)))
+        self.assertEqual(list(look.video(rows,2)),[(7,'019','OCR em 3 quadros')])
+
+    def test_seventh_retries_if_central_was_missing_the_pair(self):
+        slot=dict(RIO,Name='PTM')
+        verifier=Verify(slot['Name'])
+        rows={1:('3210',.99),2:('3736',.99),7:('992',.99)}
+        with patch.object(main,'state',{'results':[]}),patch.object(main,'store',side_effect=[True,True,None,True]) as submit:
+            def send(pts):
+                return main.publish(CHANNELS[5],slot,verifier,list(verifier.video(rows,pts)))
+            self.assertEqual([p for p,_,_ in send(0)],[1,2])
+            self.assertEqual(send(1),[(7,'992','OCR')])
+            self.assertEqual(send(2),[])
+            self.assertEqual(submit.call_count,4)
+
+    def test_ptm_waits_for_the_second_number_before_sending_the_seventh(self):
+        # PTM de 28/12. A tabela exibiu 115 antes de terminar o segundo prêmio.
+        ptm=dict(RIO,Name='PTM',Time='11:20',Day='2026-12-28')
+        channel=CHANNELS[5]
+        snapshot={'day':ptm['Day'],'slots':[ptm], 'results':[],
+                  'prefs':{'Running':True,'Channel':channel,'Crop':None,'Voice':False}}
+        partial={1:('3210',.99),7:('115',.99)}
+        stale={**partial,2:('3736',.99)}
+        final={**stale,7:('992',.99)}
+        frames=[partial,partial,stale,final,final]
+        reader=Mock()
+        reader.read_all.side_effect=lambda frame,*a,**kw:[(frame,'PTM')]
+        def feed(media,video,audio,stop,*,com_audio,finished,notify,preview):
+            for index,frame in enumerate(frames):
+                video.put((frame,index,time.monotonic()),timeout=3)
+            finished.set()
+        for archive in (False,True):
+            with self.subTest(archive=archive), patch.object(main,'state',snapshot), \
+                 patch.object(main,'board',reader,create=True), patch.object(main,'feed',feed), \
+                 patch.object(main,'report',return_value=snapshot),patch.object(main,'send',return_value=snapshot) as send, \
+                 patch.object(main.time,'time',return_value=main.slot_time(ptm)+1):
+                if archive:
+                    main.recover_recording(channel,ptm,channel,frames)
+                else:
+                    main.monitor(Midia('fixture',()),channel,ptm,channel)
+                sent=[v.kwargs['Result'] for v in send.call_args_list]
+                self.assertEqual([(r['Prize'],r['Number']) for r in sent],[(1,'3210'),(2,'3736'),(7,'992')])
+                self.assertTrue(all(r['Origin']==('Arquivo do canal' if archive else 'OCR') for r in sent))
 
     def test_live_and_archived_results_use_same_reader_and_retry_publication(self):
         image,labels,expected=table(2,RIO)
@@ -506,7 +570,7 @@ def native(model_dir):
                 rows,msg=reader.read(image,slot,channel=channel,announced=slot)
                 actual=[rows[i][0] for i in sorted(rows)]
                 assert actual==list(expected), (channel,slot['Name'],msg,actual)
-                check=Verify()
+                check=Verify(slot['Name'])
                 accepted=[value for pts in (0,1,2) for _,value,_ in check.video(rows,pts)]
                 assert len(accepted)==7 and set(accepted)==set(expected), (channel,slot['Name'],rows)
                 print(f'{channel} · {slot["Name"]} · 7/7 OCR nativo',flush=True)

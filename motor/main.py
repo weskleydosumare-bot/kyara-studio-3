@@ -190,7 +190,7 @@ def live_targets(slot,snapshot):
 
 def recover_recording(channel,item,reader,frames,*,capture_id=None):
     rounds=targets(item,reader)
-    checks={slot['Name']:Verify() for slot in rounds}
+    checks={slot['Name']:Verify(slot['Name']) for slot in rounds}
     audit=OcrAudit()
     for index,frame in enumerate(frames):
         if not watching(channel,capture_id) or item['Day']!=state['day'] or active.is_set():break
@@ -528,7 +528,9 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
             confirmed={}
             pending=[]
             for a,(rows,msg) in zip(rounds,readings):
-                check=checks.setdefault(a['Name'],Verify())
+                if a['Name'] not in checks:
+                    checks[a['Name']]=Verify(a['Name'])
+                check=checks[a['Name']]
                 hits=list(check.video(rows,pts))
                 for vals,t in heard:hits.extend(check.speech(vals,t))
                 if rows:
