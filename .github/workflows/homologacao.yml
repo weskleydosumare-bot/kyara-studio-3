@@ -156,7 +156,9 @@ jobs:
           python -m pip install -r motor/requirements.txt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Verificar publicação única e imagem do Programa após a queda
-        run: .\build\reprise\reprise.test.exe -test.v -test.timeout=9m -test.run '^TestRepriseComToxiproxy$'
+        run: |
+          & .\build\reprise\reprise.test.exe '-test.v' '-test.timeout=9m' '-test.run=^TestRepriseComToxiproxy$'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v6
         if: always()
         with:
