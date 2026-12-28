@@ -210,3 +210,18 @@ def verificar_captura():
 
 verificar_captura()
 print('Programa · imagem válida, troca de cena, privacidade, origem, deduplicação e retenção OK')
+
+def diagnostic_privacy():
+    adapter=StudioOBS('http://127.0.0.1:18863')
+    info={'prefs':{'Running':True,'Launch':False,'Port':4455,'Source':'Texto_Resultado'},
+          'password':'só no perfil','scene':'espera','text':''}
+    with patch('obsws_python.ReqClient') as client, patch.object(obs_updater.LOG,'warning') as log:
+        client.return_value.get_scene_list.side_effect=[RuntimeError('dado externo') for _ in range(2)]
+        for _ in range(2):
+            assert adapter.sync(info)=='Verifique as fontes do OBS'
+        assert log.call_count==1
+        detail=str(log.call_args)
+        assert 'dado externo' not in detail and 'só no perfil' not in detail
+        assert 'prepare:' in detail and 'RuntimeError' in detail
+
+diagnostic_privacy()
