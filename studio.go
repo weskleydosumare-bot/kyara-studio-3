@@ -295,8 +295,13 @@ func (s *Studio) snapshot(now time.Time, display bool) State {
 		}
 	}
 	if z.Focus != nil {
-		if !live {
+		// A confirmação de uma tabela pelo OCR não remove a outra rodada
+		// do mesmo horário. Se o quadro confirmou as duas, prevalece a dupla da live.
+		if z.Pair == nil {
 			for _, a := range z.Schedule {
+				if live && !z.Focus.rio() && !a.rio() {
+					continue
+				}
 				if a.Day == z.Focus.Day && a.look() != z.Focus.look() && (!a.start().After(now.Add(10*time.Minute)) || a.Time == z.Focus.Time) && absDuration(a.start().Sub(z.Focus.start())) <= 10*time.Minute {
 					pair := a
 					z.Pair = &pair
