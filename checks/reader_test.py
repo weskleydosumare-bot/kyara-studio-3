@@ -329,6 +329,55 @@ def preferred_handoff():
     assert len(set(previews))==2 and all(len(value)==32 for value in previews)
 preferred_handoff()
 
+def handoff_to_announced_video_while_old_live_continues():
+    preferred=CHANNELS[0]
+    current_id='AbC_0123-xY'
+    next_id='DeF_4567-zW'
+    prefix='Canal · '+preferred
+    pt=dict(Name='PT',Day=lk['Day'],Time='14:20',Source=prefix,Video=current_id)
+    look=dict(pt,Name='LOOK 14',Video='')
+    ptv=dict(pt,Name='PTV',Time='16:20',Video=next_id)
+    completed=[dict(item,Prize=i) for item in (pt,look) for i in range(1,8)]
+    active=threading.Event()
+    current_probed=threading.Event()
+    observed=[]
+    class EndTest(BaseException):pass
+
+    def resolve(url,*,parada):
+        if parada.is_set():return
+        if url=='https://www.youtube.com/watch?v='+next_id:
+            return Midia(next_id,(),title='PTV 16:20 26/12/2026')
+        if preferred in url:
+            if active.is_set():current_probed.set()
+            return Midia(current_id,(),title='PT 14:20 26/12/2026')
+
+    def play(media,preferred,item,reader,find,*,capture_id,preview_id):
+        observed.append(media.id)
+        if media.id==next_id:raise EndTest
+        active.set()
+        if find([pt]) is not None or current_probed.wait(.15):
+            observed.append('procurou com a LOOK incompleta')
+            raise EndTest
+        main.state['results']=completed
+        deadline=time.monotonic()+3
+        while time.monotonic()<deadline:
+            next_live=find([pt])
+            if next_live:return next_live
+            time.sleep(.01)
+        raise EndTest
+
+    snapshot={'day':pt['Day'],'slots':[pt,look,ptv],'results':completed[:-1],
+              'focus':pt,'pair':look,'prefs':{'Running':True,'Channel':preferred}}
+    with patch.object(main,'state',snapshot),patch.object(main,'resolver',resolve), \
+         patch.object(main,'monitor',play),patch.object(main,'report',lambda *a,**kw:None), \
+         patch.object(main.config,'INTERVALO_LIVE',0),patch.object(main.time,'time',lambda:main.slot_time(ptv)):
+        try:main.live()
+        except EndTest:pass
+    assert observed==[current_id,next_id],observed
+
+handoff_to_announced_video_while_old_live_continues()
+print('A dupla termina antes da troca para o próximo vídeo anunciado no mesmo canal')
+
 # Uma consulta pendente perde a vez na troca e o processo anterior é encerrado.
 from concurrent.futures import ThreadPoolExecutor
 import json

@@ -19,6 +19,12 @@ import (
 const version = "3.0.0"
 const handle = "@BomPalpiteOficial"
 
+const (
+	roundPreparation = 10 * time.Minute
+	roundDisplay     = 30 * time.Minute
+	finalResultHold  = 30 * time.Second
+)
+
 var channels = []string{handle, "@PalpiteDoPeba", "@CanalFelicidadeJB", "@FelipeJB123", "@JB.palpites", "@palpitesdoxerifaojb"}
 var zone = func() *time.Location {
 	z, e := time.LoadLocation("America/Fortaleza")
@@ -270,7 +276,7 @@ func (s *Studio) snapshot(now time.Time, display bool) State {
 		if delta < 0 && z.Next == nil {
 			z.Next = &a
 		}
-		if delta >= -10*time.Minute && delta < 30*time.Minute {
+		if delta >= -roundPreparation && delta < roundDisplay {
 			z.Focus = &a
 		}
 	}
@@ -288,55 +294,80 @@ func (s *Studio) snapshot(now time.Time, display bool) State {
 		z.Focus = nil
 	}
 	live := z.Mode != "espera" && s.Settings.Running && len(s.liveRounds) > 0 && s.liveRounds[0].Day == z.Day
+	complete := false
 	if live {
-		z.Focus = &s.liveRounds[0]
+		focus := &s.liveRounds[0]
+		var pair *Slot
 		if len(s.liveRounds) > 1 {
-			z.Pair = &s.liveRounds[1]
+			pair = &s.liveRounds[1]
+		} else {
+			pair = scheduledPartner(*focus, z.Schedule, now, true)
+		}
+		last, finished := completedPositions(z.Results, *focus, pair)
+		inWindow := z.Focus != nil && (z.Focus.key() == focus.key() || pair != nil && z.Focus.key() == pair.key())
+		recent := last > 0 && z.Now < last+finalResultHold.Milliseconds()
+		// O vídeo pode continuar no ar com o placar antigo depois da apuração.
+		live = z.Mode == "resultados" || !finished || inWindow || recent
+		if live {
+			z.Focus, z.Pair, complete = focus, pair, finished
 		}
 	}
-	if z.Focus != nil {
-		// A confirmação de uma tabela pelo OCR não remove a outra rodada
-		// do mesmo horário. Se o quadro confirmou as duas, prevalece a dupla da live.
-		if z.Pair == nil {
-			for _, a := range z.Schedule {
-				if live && !z.Focus.rio() && !a.rio() {
-					continue
-				}
-				if a.Day == z.Focus.Day && a.look() != z.Focus.look() && (!a.start().After(now.Add(10*time.Minute)) || a.Time == z.Focus.Time) && absDuration(a.start().Sub(z.Focus.start())) <= 10*time.Minute {
-					pair := a
-					z.Pair = &pair
-					break
-				}
-			}
-		}
-		z.Scene = "resultados"
+	if z.Focus == nil {
+		return z
+	}
+	if !live {
+		z.Pair = scheduledPartner(*z.Focus, z.Schedule, now, false)
+		_, complete = completedPositions(z.Results, *z.Focus, z.Pair)
+	}
+	start := z.Focus.start()
+	if z.Pair != nil && z.Pair.start().Before(start) {
+		start = z.Pair.start()
+	}
+	z.Scene = "resultados"
+	switch {
+	case !live && now.Before(start):
+		z.Stage = "Preparação"
+	case complete:
+		z.Stage = "Concluída"
+	default:
 		z.Stage = "Apuração"
-		if !live && now.Before(z.Focus.start()) {
-			z.Stage = "Preparação"
-		} else {
-			count := 0
-			for _, r := range z.Results {
-				if r.key() == z.Focus.key() {
-					count++
-				}
-			}
-			if z.Pair != nil {
-				for _, r := range z.Results {
-					if r.key() == z.Pair.key() {
-						count++
-					}
-				}
-			}
-			want := 7
-			if z.Pair != nil {
-				want = 14
-			}
-			if count >= want {
-				z.Stage = "Concluída"
-			}
-		}
 	}
 	return z
+}
+
+func scheduledPartner(focus Slot, schedule []Slot, now time.Time, live bool) *Slot {
+	for _, candidate := range schedule {
+		if live && !focus.rio() && !candidate.rio() {
+			continue
+		}
+		if candidate.Day == focus.Day && candidate.look() != focus.look() &&
+			(!candidate.start().After(now.Add(roundPreparation)) || candidate.Time == focus.Time) &&
+			absDuration(candidate.start().Sub(focus.start())) <= 10*time.Minute {
+			return &candidate
+		}
+	}
+	return nil
+}
+
+func completedPositions(results []Result, focus Slot, pair *Slot) (int64, bool) {
+	const allPrizes = (1 << 7) - 1
+	var primary, secondary uint8
+	var last int64
+	for _, r := range results {
+		if r.Day != focus.Day || r.Prize < 1 || r.Prize > 7 {
+			continue
+		}
+		switch {
+		case r.Name == focus.Name:
+			primary |= 1 << (r.Prize - 1)
+		case pair != nil && r.Name == pair.Name && r.Day == pair.Day:
+			secondary |= 1 << (r.Prize - 1)
+		default:
+			continue
+		}
+		last = max(last, r.At)
+	}
+	return last, primary == allPrizes && (pair == nil || secondary == allPrizes)
 }
 
 func (s *Studio) fillDisplay(z *State, now time.Time) {
@@ -574,7 +605,7 @@ func (s *Studio) setScene(mode string, now time.Time) {
 		return
 	}
 	for _, a := range s.agenda(now.In(zone)) {
-		prepare := a.start().Add(-10 * time.Minute)
+		prepare := a.start().Add(-roundPreparation)
 		if prepare.After(now) {
 			s.autoAt = prepare
 			break

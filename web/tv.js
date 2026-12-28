@@ -96,9 +96,10 @@ function result(z){
  const a=z.Focus||z.Next
  if(z.Pair){
   const cards=[a,z.Pair].sort((x,y)=>Number(x.Name.startsWith('LOOK'))-Number(y.Name.startsWith('LOOK')))
+  const firstDraw=time(a)<=time(z.Pair)?a:z.Pair
   const card=s=>`<article class="pair-card"><header><h2>${s.Name.startsWith('LOOK')?'LOOK · GOIÁS':s.Name=='FEDERAL'?'FEDERAL':esc(s.Name)+' · RIO'}</h2><small>${s.Time}</small></header>
   ${Array.from({length:7},(_,i)=>{let p=z.Results.find(r=>key(r)==key(s)&&r.Prize===i+1);return `<div class="pair-row"><small>${i+1}º</small><b>${p?esc(p.Number):'––––'}</b>${p?face(p.Group):'<i></i>'}<span>${p?pad(p.Group)+' · '+animals[p.Group]:'Aguardando'}</span></div>`}).join('')}</article>`
-  return `<div class="title"><h1>${cards[0].Name=='FEDERAL'?'Federal':'Rio'} <i>+</i> LOOK</h1><b>${z.Stage=='Preparação'?'Começa em '+count(a,z.Now):z.Stage=='Concluída'?'Resultado completo':'Em apuração'}</b></div><div class="pairs">${cards.map(card).join('')}</div>`
+  return `<div class="title"><h1>${cards[0].Name=='FEDERAL'?'Federal':'Rio'} <i>+</i> LOOK</h1><b>${z.Stage=='Preparação'?'Começa em '+count(firstDraw,z.Now):z.Stage=='Concluída'?'Resultado completo':'Em apuração'}</b></div><div class="pairs">${cards.map(card).join('')}</div>`
  }
  const get=i=>z.Results.find(r=>a&&key(r)==key(a)&&r.Prize===i)
  const r=get(1)
