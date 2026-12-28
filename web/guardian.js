@@ -1,7 +1,8 @@
 import './guardian_ai.js'
 import {$,esc,html,state} from './core.js'
 
-let selectedTab, latestReport, latestVerification, lastAudit, refreshPending
+let selectedTab, latestReport, latestVerification, latestRecovery, lastAudit, refreshPending
+let recoveryPending=false
 let receipt, fileChecked, verification = 0
 let updatePending=false, updateChecked=false, officialVersion=''
 let restartingBoot=''
@@ -75,12 +76,14 @@ async function refreshGuardian(){
  if (refreshPending) return refreshPending
  refreshPending=(async()=>{
   try {
-   ;[latestReport,latestVerification]=await Promise.all([
+   ;[latestReport,latestVerification,latestRecovery]=await Promise.all([
     localRequest('/api/guardian',{signal:AbortSignal.timeout(6000)}),
-    localRequest('/api/guardian/resultados',{signal:AbortSignal.timeout(6000)})
+    localRequest('/api/guardian/resultados',{signal:AbortSignal.timeout(6000)}),
+    localRequest('/api/guardian/automacao',{signal:AbortSignal.timeout(6000)})
    ])
    renderGuardian(latestReport)
    renderVerification(latestVerification)
+   if(!recoveryPending)renderRecovery(latestRecovery)
   } catch(e) {
    $('#guardian-conexao').textContent=e.message
   } finally {
@@ -89,6 +92,38 @@ async function refreshGuardian(){
  })()
  return refreshPending
 }
+
+function renderRecovery(report){
+ $('#guardian-automatic').checked=report.Automatic
+ $('#guardian-recovery-status').textContent=report.StorageError || report.State+(report.Issue?' · '+report.Issue:'')
+ const age=value=>value===null?'aguardando sinal':value+' s'
+ $('#guardian-recovery-progress').textContent='Últimos sinais · motor: '+age(report.WorkerAgeSeconds)+' · leitor: '+age(report.ReaderAgeSeconds)+' · controle do OBS: '+age(report.OBSAgeSeconds)+'.'
+ $('#guardian-recovery-limit').textContent='Máximo de '+report.HourlyLimit+' tentativas por hora, com intervalo de '+report.CooldownSeconds/60+' minutos. Retorno conferido por até '+report.VerifySeconds/60+' minutos.'+(report.NextAttempt?' Próxima tentativa permitida a partir de '+timestamp(report.NextAttempt)+'.':'')
+ const causes={'motor-sem-resposta':'Motor sem resposta','leitor-sem-progresso':'Leitor sem progresso','controle-obs-sem-progresso':'Controle do OBS sem progresso'}
+ html($('#guardian-recovery-events'),(report.Events||[]).slice(-8).reverse().map(event=>
+  `<div class="guardian-row"><div><b>${esc(causes[event.Cause]||'Recuperação')}</b><small>${esc(timestamp(event.At))}${event.Finished?' · conferido em '+esc(timestamp(event.Finished)):''}</small></div><span>${esc(event.State)}</span></div>`
+ ).join('')||placeholder('Nenhuma recuperação foi necessária.'))
+}
+
+async function recoveryAction(path,body){
+ if(recoveryPending)return
+ recoveryPending=true
+ $('#guardian-automatic').disabled=true
+ $('#guardian-recover').disabled=true
+ try{
+  latestRecovery=await localRequest('/api/guardian/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(6000)})
+  renderRecovery(latestRecovery)
+ }catch(e){
+  if(latestRecovery)renderRecovery(latestRecovery)
+  $('#guardian-recovery-status').textContent=e.message
+ }finally{
+  recoveryPending=false
+  $('#guardian-automatic').disabled=false
+  $('#guardian-recover').disabled=false
+ }
+}
+$('#guardian-automatic').onchange=e=>recoveryAction('automacao',{Automatic:e.target.checked})
+$('#guardian-recover').onclick=()=>recoveryAction('recuperar',{})
 
 function renderVerification(report){
  const days=report.Days||[]

@@ -27,6 +27,8 @@ func (s *Studio) process(ctx context.Context, dir string, setup bool) error {
 		cmd = exec.CommandContext(child, filepath.Join(dir, "venv", "Scripts", "python.exe"), "-u", "main.py", "http://"+s.address)
 		s.Lock()
 		s.token = rand.Text()
+		s.workerGeneration++
+		s.workerReady, s.pulse, s.readerPulse, s.obsPulse = 0, 0, 0, 0
 		cmd.Stdin = strings.NewReader(s.token + "\n")
 		s.Unlock()
 		defer func() {
@@ -56,20 +58,42 @@ func (s *Studio) process(ctx context.Context, dir string, setup bool) error {
 	go func() { done <- cmd.Wait() }()
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
+	retiring := false
+	var retirement *time.Timer
+	var retirementExpired <-chan time.Time
+	defer func() {
+		if retirement != nil {
+			retirement.Stop()
+		}
+	}()
 	for {
 		select {
 		case e = <-done:
+			if retiring {
+				return fmt.Errorf("reiniciar")
+			}
 			return e
 		case <-ctx.Done():
 			cancel()
 			<-done
 			return ctx.Err()
 		case <-s.retry:
-			if !setup {
-				cancel()
-				<-done
-				return fmt.Errorf("reiniciar")
+			if !setup && !retiring {
+				// A revogação faz o leitor limpar consultas e FFmpeg antes de
+				// sair. Matar a árvore inteira poderia encerrar o OBS que ele abriu.
+				s.Lock()
+				s.token = rand.Text()
+				s.status["engine"] = "Encerrando leitor para reconectar"
+				s.Unlock()
+				retiring = true
+				retirement = time.NewTimer(30 * time.Second)
+				retirementExpired = retirement.C
 			}
+		case <-retirementExpired:
+			retirementExpired = nil
+			// Se não houve confirmação da saída, não abra um segundo leitor.
+			// O supervisor continua aguardando o processo, sem tocar no OBS.
+			s.set("engine", "Falha ao encerrar leitor · aguardando liberação")
 		case <-tick.C:
 			if setup {
 				if b, err := os.ReadFile(filepath.Join(dir, "etapa.txt")); err == nil {
