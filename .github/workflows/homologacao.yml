@@ -1,7 +1,6 @@
 name: Homologação da Kyara no Windows
 on:
   pull_request:
-    branches: [main]
   push:
     branches: [main]
   workflow_dispatch:
@@ -66,6 +65,27 @@ jobs:
           npx playwright install chromium
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node checks/ui.cjs
+      - name: Compilar e testar o instalador nativo do Windows
+        run: |
+          $ProgressPreference = "SilentlyContinue"
+          $compiler = Join-Path $env:RUNNER_TEMP "Inno Setup 6.7.4"
+          $download = Join-Path $env:RUNNER_TEMP "innosetup-6.7.4.exe"
+          Invoke-WebRequest -Uri "https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe" -OutFile $download
+          if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne "a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c") {
+            throw "O compilador Inno Setup não passou na verificação SHA-256."
+          }
+          $install = Start-Process -FilePath $download -Wait -PassThru -ArgumentList @(
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", ('/DIR="{0}"' -f $compiler)
+          )
+          if ($install.ExitCode) { throw "Falha ao preparar Inno Setup: $($install.ExitCode)" }
+          if ((Get-Content -LiteralPath studio.go -Raw) -notmatch '(?m)^const version = "(\d+\.\d+\.\d+)"\r?$') {
+            throw "Versão da Kyara indisponível."
+          }
+          & (Join-Path $compiler "ISCC.exe") "/DKyaraVersion=$($Matches[1])" installer\Kyara-Studio-3.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & .\checks\instalador_windows.ps1
+          $hash = (Get-FileHash -LiteralPath dist\Kyara-Studio-3-Setup.exe -Algorithm SHA512).Hash.ToLowerInvariant()
+          "$hash  Kyara-Studio-3-Setup.exe" | Set-Content -LiteralPath dist\SHA512.txt -Encoding utf8NoBOM
       - name: Calcular SHA-512 do executável aprovado
         run: |
           $hash = (Get-FileHash -LiteralPath Kyara-Studio-3.exe -Algorithm SHA512).Hash.ToLowerInvariant()
@@ -76,4 +96,11 @@ jobs:
           path: |
             Kyara-Studio-3.exe
             SHA512.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: kyara-instalador-windows-${{ github.sha }}
+          path: |
+            dist/Kyara-Studio-3-Setup.exe
+            dist/SHA512.txt
           if-no-files-found: error

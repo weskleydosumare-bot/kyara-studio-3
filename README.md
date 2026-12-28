@@ -2,6 +2,12 @@
 
 Central local para Windows 10 e 11 de 64 bits. A Kyara acompanha transmissões do YouTube, lê tabelas de sete prêmios e atualiza o OBS Studio por WebSocket v5. O serviço e a interface se comunicam pelo endereço local do próprio computador.
 
+## Instalar no Windows
+
+Baixe o artefato `kyara-instalador-windows` de uma execução aprovada do [GitHub Actions](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/workflows/homologacao.yml), extraia o ZIP e abra **Kyara-Studio-3-Setup.exe**. O instalador em português cria o atalho **Kyara Studio 3** na Área de Trabalho e no menu Iniciar para o usuário atual.
+
+O instalador reaproveita o perfil existente da Kyara, inclusive o perfil preparado via SentinelX. Para atualizar pelo instalador, encerre a central após a apuração e execute o novo pacote. Resultados, preferências e arquivos do OBS Portátil ficam no perfil. O Windows oferece a remoção em **Configurações → Aplicativos**, com preservação dos dados do perfil.
+
 ## Compilar
 
 Use [Go 1.27.5](https://go.dev/dl/) ou mais recente e abra o PowerShell na raiz do projeto.
@@ -13,6 +19,8 @@ go build -trimpath -buildvcs=false -ldflags="-s -w -H windowsgui" -o Kyara-Studi
 ```
 
 A compilação incorpora a interface e o motor. Os arquivos BAT da raiz usam o executável já compilado na mesma pasta. O executável abre a central e prepara o ambiente no perfil do Windows.
+
+Para compilar o instalador com [Inno Setup 6.7](https://jrsoftware.org/isdl.php), execute `ISCC.exe installer\Kyara-Studio-3.iss` após compilar o executável. O instalador é gerado em `dist`.
 
 ## Primeira execução
 
