@@ -120,6 +120,44 @@ func guessApplies(g Guess, r Result) bool {
 	return true
 }
 
+// A descoberta da agenda pode resolver "LOOK 09:23" para a rodada LOOK 09.
+// Preserve o destino já cadastrado quando os dois representam a mesma rodada,
+// para que uma edição em outra linha não renove ID nem horário do palpite.
+func alignGuessScopes(items, registered []Guess, agenda []Slot) {
+	canonical := func(g Guess) guessIdentity {
+		if g.Game == "FEDERAL" && g.Time == "" {
+			g.Slot, g.Game = "FEDERAL", ""
+		} else if g.Slot == "" && g.Game != "" && g.Time != "" {
+			matches := []Slot{}
+			for _, slot := range agenda {
+				if slot.Day == g.Day && slot.Time == g.Time && guessApplies(g, Result{Slot: slot, Prize: 1}) {
+					matches = append(matches, slot)
+				}
+			}
+			if len(matches) == 1 {
+				g.Slot, g.Game, g.Time = matches[0].Name, "", ""
+			}
+		}
+		return g.identity()
+	}
+	type scopeKey struct {
+		Day      string
+		Identity guessIdentity
+	}
+	known := map[scopeKey]Guess{}
+	for _, g := range registered {
+		key := scopeKey{g.Day, canonical(g)}
+		if _, exists := known[key]; !exists {
+			known[key] = g
+		}
+	}
+	for i, g := range items {
+		if previous, exists := known[scopeKey{g.Day, canonical(g)}]; exists {
+			items[i].Slot, items[i].Game, items[i].Time = previous.Slot, previous.Game, previous.Time
+		}
+	}
+}
+
 // Interpretação da aba de referência: cada linha tem seu próprio diagnóstico;
 // cabeçalhos e texto livre nunca tornam a lista inteira inválida.
 func interpretGuessText(text string, agenda []Slot, date string) (guessInterpretation, error) {
