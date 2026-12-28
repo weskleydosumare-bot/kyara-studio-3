@@ -18,10 +18,16 @@ $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
 $silent = @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")
 $shell = New-Object -ComObject WScript.Shell
 
+function Get-KyaraStartup {
+    [Microsoft.Win32.Registry]::GetValue(
+        "HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run", "KyaraStudio3", $null
+    )
+}
+
 foreach ($path in @($standard, $prepared, $desktop, $programs, $uninstallKey)) {
     if (Test-Path -LiteralPath $path) { throw "Use um perfil descartável para o ensaio. Já existe: $path" }
 }
-if ($null -ne (Get-ItemPropertyValue -LiteralPath $runKey -Name KyaraStudio3 -ErrorAction SilentlyContinue)) {
+if ($null -ne (Get-KyaraStartup)) {
     throw "O perfil do ensaio já tem a inicialização da Kyara."
 }
 
@@ -106,7 +112,7 @@ if (-not (Test-Path -LiteralPath $runKey)) { New-Item -Path $runKey | Out-Null }
 Set-ItemProperty -LiteralPath $runKey -Name KyaraStudio3 -Value ('"{0}" -quiet -dir "{1}"' -f $installed, $prepared)
 Uninstall-Kyara
 if ((Test-Path -LiteralPath $installed) -or
-    $null -ne (Get-ItemPropertyValue -LiteralPath $runKey -Name KyaraStudio3 -ErrorAction SilentlyContinue) -or
+    $null -ne (Get-KyaraStartup) -or
     (Get-FileHash -LiteralPath $settings).Hash -ne $settingsHash -or
     (Get-FileHash -LiteralPath $obsFixture).Hash -ne $obsHash) {
     throw "A atualização ou a desinstalação deixou a inicialização ou alterou os dados."

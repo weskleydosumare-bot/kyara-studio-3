@@ -20,7 +20,7 @@ go build -trimpath -buildvcs=false -ldflags="-s -w -H windowsgui" -o Kyara-Studi
 
 A compilação incorpora a interface e o motor. Os arquivos BAT da raiz usam o executável já compilado na mesma pasta. O executável abre a central e prepara o ambiente no perfil do Windows.
 
-Para compilar o instalador com [Inno Setup 6.7](https://jrsoftware.org/isdl.php), execute `ISCC.exe installer\Kyara-Studio-3.iss` após compilar o executável. O instalador é gerado em `dist`.
+Para compilar o instalador com [Inno Setup 6.4.3](https://github.com/jrsoftware/issrc/releases/tag/is-6_4_3), execute `ISCC.exe installer\Kyara-Studio-3.iss` após compilar o executável. O instalador é gerado em `dist`.
 
 ## Primeira execução
 

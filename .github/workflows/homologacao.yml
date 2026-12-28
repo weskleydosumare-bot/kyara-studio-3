@@ -68,10 +68,10 @@ jobs:
       - name: Compilar e testar o instalador nativo do Windows
         run: |
           $ProgressPreference = "SilentlyContinue"
-          $compiler = Join-Path $env:RUNNER_TEMP "Inno Setup 6.7.4"
-          $download = Join-Path $env:RUNNER_TEMP "innosetup-6.7.4.exe"
-          Invoke-WebRequest -Uri "https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe" -OutFile $download
-          if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne "a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c") {
+          $compiler = Join-Path $env:RUNNER_TEMP "Inno Setup 6.4.3"
+          $download = Join-Path $env:RUNNER_TEMP "innosetup-6.4.3.exe"
+          Invoke-WebRequest -Uri "https://github.com/jrsoftware/issrc/releases/download/is-6_4_3/innosetup-6.4.3.exe" -OutFile $download
+          if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne "f3c42116542c4cc57263c5b227699ef9a496cce79e20db47e4570004cf6a133cc10b1") {
             throw "O compilador Inno Setup não passou na verificação SHA-256."
           }
           $install = Start-Process -FilePath $download -Wait -PassThru -ArgumentList @(
