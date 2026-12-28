@@ -20,8 +20,8 @@ func TestMeusPalpitesSalvaSemDuplicarEDesfaz(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := slices.Clone(s.Guesses)
-	if len(before) != 6 || before[2].Kind != "Grupo" || before[3].Value != "02" ||
-		before[5].Slot != "LOOK 09" || before[5].Value != "6307" {
+	if len(before) != 5 || before[2].Kind != "Grupo" || before[3].Kind != "Dupla de dezenas" || before[3].Value != "02-22" ||
+		before[4].Slot != "LOOK 09" || before[4].Value != "6307" {
 		t.Fatal(before)
 	}
 	known := rev()
@@ -94,7 +94,7 @@ func TestArquivoTXTDePalpitesUsaAsMesmasRegrasDaLista(t *testing.T) {
 		Count, Ignored int
 	}
 	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &got) != nil ||
-		got.Text != "0784\nGrupo 22" || got.Count != 2 || got.Ignored != 1 {
+		got.Text != "0784\nGrupo 22" || got.Count != 2 || got.Ignored != 0 {
 		t.Fatalf("importação TXT: %d %s", rec.Code, rec.Body.String())
 	}
 	if len(s.Guesses) != 0 {

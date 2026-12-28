@@ -1,8 +1,15 @@
-import {$,animals,esc,face,guess,html,pad,picksPage,state,time} from './core.js'
+import {$,animals,esc,face,guess,guessGroup,guessLine,html,pad,state,time} from './core.js'
 
 const editor=$('#guess-sheet'), notice=$('#pick-save-status')
 const selected=new Set()
 let current, originDay, revision, saving=false, dirty=false, blocked=false, enteringFile=false, timer, importedNote='', retries=0
+let baseItems=[],draftChecked=''
+const draftKey=day=>'kyara3:palpites:rascunho:'+day
+const destination=g=>g.Slot||[g.Game,g.Time].filter(Boolean).join(' · ')||'Todas de hoje'
+const scopeKey=g=>JSON.stringify([g.Slot||'',g.Game||'',g.Time||''])
+function rememberDraft(){
+ try{if(dirty)localStorage.setItem(draftKey(originDay),JSON.stringify({day:originDay,text:editor.value,revision,base:baseItems}));else localStorage.removeItem(draftKey(originDay))}catch{}
+}
 
 function status(message,tone='normal'){
  notice.textContent=message
@@ -13,6 +20,7 @@ function adopt(sheet,day){
  clearTimeout(timer)
  editor.value=sheet.Text
  revision=sheet.Revision
+ baseItems=structuredClone(current?.Guesses||[])
  originDay=day
  dirty=blocked=false
  retries=0
@@ -25,7 +33,7 @@ function hold(message){
  status(message,'error')
 }
 
-function scheduleSave(delay=700){
+function scheduleSave(delay=350){
  clearTimeout(timer)
  if(!blocked&&dirty)timer=setTimeout(saveDraft,delay)
 }
@@ -34,6 +42,7 @@ function markDirty(){
  dirty=true
  retries=0
  if(!blocked)status('Salvamento automático em andamento…')
+ rememberDraft()
  groupButtons()
  scheduleSave()
 }
@@ -41,27 +50,31 @@ function markDirty(){
 async function saveDraft(){
  if(saving||blocked||!dirty||!current?.Picks)return false
  if(originDay!==current.Day){hold('O dia mudou. Abra a lista de hoje para continuar.');return false}
- const value=editor.value, day=originDay, base=revision
+ const value=editor.value, day=originDay, base=revision, previous=structuredClone(baseItems)
  saving=true
  groupButtons()
  try{
-  const updated=await state({Op:'guess-sheet',GuessText:value,GuessDate:day,GuessRevision:base})
+  const updated=await state({Op:'guess-sheet',GuessText:value,GuessDate:day,GuessRevision:base,GuessBase:previous})
   if(updated.Day!==day){hold('O dia mudou. Abra a lista de hoje para continuar.');return false}
-  revision=updated.Picks.Revision
   dirty=editor.value!==value
+  revision=dirty&&updated.Picks.Merged?updated.Picks.MergeRevision:updated.Picks.Revision
+  baseItems=structuredClone(dirty&&updated.Picks.Merged?(updated.Picks.MergeBase||[]):updated.Guesses)
+  if(!dirty&&updated.Picks.Merged)editor.value=updated.Picks.Text
+  rememberDraft()
   retries=0
   renderPicks(updated)
-  status(importedNote||'Lista salva e atualizada na saída.','success')
+  const notes=[updated.Picks.Merged?'Alterações de duas janelas reunidas automaticamente.':'Lista salva e atualizada na saída.',updated.Picks.Duplicates?'Repetidos ignorados · '+updated.Picks.Duplicates:'',updated.Picks.Ignored?.length?'Linhas sem leitura · '+updated.Picks.Ignored.slice(0,6).join(', '):'',importedNote].filter(Boolean)
+  status(notes.join(' · '),'success')
   importedNote=''
   if(dirty)scheduleSave()
   return true
  }catch(error){
   const message=error.message.trim()
-  if(revision!==current.Picks.Revision||/lista mudou|dia mudou/i.test(message)){
+  if(/lista mudou|dia mudou/i.test(message)){
    hold('A lista mudou em outra janela. Seu texto está no campo. Use a lista salva para recarregar.');
-  }else if((error instanceof TypeError||error.name==='TimeoutError')&&retries<4){
+  }else if(error instanceof TypeError||error.name==='TimeoutError'){
    status('Central temporariamente indisponível. Tentando salvar novamente.','error')
-   scheduleSave(1000*2**retries++)
+   scheduleSave(Math.min(8000,1000*2**Math.min(retries++,3)))
   }else status(message,'error')
   return false
  }finally{saving=false;groupButtons()}
@@ -77,7 +90,7 @@ function selectOptions(id,entries){
 
 function groupButtons(){
  const scope=$('#bet-slot').value
- const registered=new Set(current?.Guesses.filter(g=>g.Kind==='Grupo'&&g.Slot===scope).map(g=>g.Value))
+ const registered=new Set(current?.Guesses.filter(g=>g.Kind==='Grupo'&&g.Slot===scope&&!g.Game&&!g.Time).map(g=>g.Value))
  for(const button of $('#animals').querySelectorAll('button')){
   const code=button.dataset.group, exists=registered.has(code)
   if(exists)selected.delete(code)
@@ -92,7 +105,9 @@ function groupButtons(){
  $('#bet-slot').disabled=saving
  $('#kind').disabled=saving
  $('#number-form button').disabled=saving||blocked
- $('#pick-undo').disabled=saving||dirty||blocked||!current?.Picks?.CanUndo
+ $('#pick-undo').disabled=saving||!current?.Picks||!dirty&&(blocked||!current.Picks.CanUndo)
+ $('#pick-reload').disabled=saving
+ for(const button of $('#pick-history').querySelectorAll('[data-pick-restore]'))button.disabled=saving||dirty||blocked||button.dataset.pickRestore===revision
 }
 
 export function renderPicks(data){
@@ -106,14 +121,17 @@ export function renderPicks(data){
   }else if(originDay!==data.Day&&!blocked){
    hold('O dia mudou. Seu texto está no campo. Use a lista salva para abrir o novo dia.')
   }
-  const page=picksPage(data,true)
-  $('#pick-page').textContent=page.pages>1?`Página ${page.index} de ${page.pages}`:(data.Focus?'Rodada atual':'Lista de hoje')
-  html($('#pick-preview'),page.values.length?`<div class="pick-preview-values">${page.values.map(value=>`<span>${esc(value)}</span>`).join('')}</div>`:'<p class="empty">Os palpites entram na saída assim que forem salvos.</p>')
+  if(draftChecked!==data.Day){
+   draftChecked=data.Day
+   try{const draft=JSON.parse(localStorage.getItem(draftKey(data.Day))||'null');if(draft?.day===data.Day&&typeof draft.text==='string'&&draft.text.length<=50000&&Array.isArray(draft.base)){editor.value=draft.text;revision=draft.revision;baseItems=draft.base;dirty=true;status('Rascunho local recuperado. Salvando automaticamente…');scheduleSave()}}catch{}
+  }
+  $('#pick-page').textContent=data.Guesses.length+' '+(data.Guesses.length===1?'palpite':'palpites')
+  html($('#pick-preview'),data.Guesses.length?`<div class="pick-preview-list">${data.Guesses.map(g=>{const group=guessGroup(g);return `<div class="pick-preview-row">${group?face(group):'<span class="pick-star" aria-hidden="true">✦</span>'}<div><b>${esc(g.Kind)}</b><small>${esc(destination(g))}</small></div><strong>${esc(g.Kind==='Grupo'?'G'+g.Value:guess(g))}</strong></div>`}).join('')}</div>`:'<p class="empty">Seus palpites aparecerão aqui assim que você os adicionar.</p>')
   html($('#pick-history'),data.Picks.History.map(edit=>{
    const at=new Date(edit.At).toLocaleTimeString('pt-BR',{timeZone:'America/Fortaleza',hour:'2-digit',minute:'2-digit'})
    const additions=edit.Added?`${edit.Added} ${edit.Added===1?'adição':'adições'}`:''
    const removals=edit.Removed?`${edit.Removed} ${edit.Removed===1?'remoção':'remoções'}`:''
-   return `<div class="listitem"><time>${at}</time><small>${[additions,removals].filter(Boolean).join(' · ')||'Ordem atualizada'}</small></div>`
+   return `<div class="listitem"><div><time>${at} · ${edit.Count} itens</time><small>${[additions,removals].filter(Boolean).join(' · ')||'Ordem atualizada'}</small></div><button type="button" class="link" data-pick-restore="${esc(edit.Revision)}">Restaurar</button></div>`
   }).join('')||'<p class="empty">Nenhuma alteração na lista de hoje.</p>')
  }
  const today=data.Schedule.filter(s=>s.Day===data.Day)
@@ -121,7 +139,7 @@ export function renderPicks(data){
  const previousScope=$('#bet-slot').value
  selectOptions('#bet-slot',[['','Dia todo'],...today.map(s=>[s.Name,agenda.get(s.Name)])])
  if(previousScope!==$('#bet-slot').value){selected.clear();$('#number').value=''}
- const roundFilter=[...new Set(data.Guesses.map(g=>g.Slot))].map(slot=>[slot||'@dia',agenda.get(slot)||slot||'Dia todo'])
+ const roundFilter=[...new Map(data.Guesses.map(g=>[scopeKey(g),[scopeKey(g),agenda.get(g.Slot)||destination(g)]])).values()]
  selectOptions('#pick-round-filter',[['','Todas'],...roundFilter])
  groupButtons()
  renderList()
@@ -142,14 +160,15 @@ function renderList(){
  }
  const late=g=>(hits.get(g.ID)||[]).some(h=>h.Late)||!!g.Slot&&(g.PlacedAt||g.ID)>=(published.get(g.Slot)||Infinity)
  const bingos=valid.filter(h=>h.Bingo).length
+ html($('#pick-confirmed'),[...valid,...tardios.map(h=>({...h,Late:true}))].map(h=>`<div class="listitem"><div><b>${esc(h.Result.Name)} · ${esc(h.Guess.Kind)} · ${esc(guess(h.Guess))}</b><small>${h.Result.Prize}º prêmio</small></div><strong class="${h.Late?'pick-late':h.Bingo?'pick-bingo':'pick-hit'}">${h.Late?'Registro tardio':h.Bingo?'BINGO':'Acerto'}</strong></div>`).join('')||'<p class="empty">Nenhum acerto confirmado até agora.</p>')
  $('#gcount').textContent=current.Guesses.length
  $('#pick-hit-count').textContent=valid.length-bingos
  $('#pick-bingo-count').textContent=bingos
  const scope=$('#pick-round-filter').value, filter=$('#pick-filter').value
  const picks=current.Guesses.slice().reverse().filter(g=>{
-  if(scope&&scope!==(g.Slot||'@dia'))return false
-  if(filter==='group')return g.Kind==='Grupo'
-  if(filter==='number')return g.Kind!=='Grupo'
+  if(scope&&scope!==scopeKey(g))return false
+  if(filter==='group')return ['Grupo','Dupla de passe','Terno de grupos'].includes(g.Kind)
+  if(filter==='number')return !['Grupo','Dupla de passe','Terno de grupos'].includes(g.Kind)
   if(filter==='hit')return hits.get(g.ID)?.some(h=>!h.Late)
   if(filter==='bingo')return hits.get(g.ID)?.some(h=>h.Bingo)
   if(filter==='late')return late(g)
@@ -158,13 +177,12 @@ function renderList(){
  html($('#picks'),picks.map(g=>{
   const details=(hits.get(g.ID)||[]).map(({Bingo,Late,Result:r})=>`<p class="${Late?'pick-late':Bingo?'pick-bingo':'pick-hit'}">${Late?'Acerto tardio':Bingo?'BINGO':'Acerto'} · ${esc(r.Name)} · ${esc(r.Prize)}º prêmio</p>`).join('')
   const note=late(g)&&!details?'<p class="pick-late">Registrado após a primeira publicação</p>':''
-  return `<div class="listitem pick-item">${g.Kind==='Grupo'?face(g.Value):''}<div><b>${esc(guess(g))}</b><p>${esc(g.Kind)} · ${esc(g.Slot)||'Dia todo'}</p>${details}${note}</div><button type="button" class="delete" data-pick-delete="${g.ID}" aria-label="Remover ${esc(guess(g))}">×</button></div>`
+  return `<div class="listitem pick-item">${g.Kind==='Grupo'?face(g.Value):''}<div><b>${esc(guess(g))}</b><p>${esc(g.Kind)} · ${esc(destination(g))}</p>${details}${note}</div><button type="button" class="delete" data-pick-delete="${g.ID}" aria-label="Remover ${esc(guess(g))}">×</button></div>`
  }).join('')||`<p class="empty">${current.Guesses.length?'Nenhum palpite neste filtro.':'Nenhum palpite cadastrado hoje.'}</p>`)
 }
 
 function asLine(g){
- const value=g.Kind==='Grupo'?`Grupo ${g.Value}`:g.Value
- return g.Slot?`${g.Slot} ${value}`:value
+ return guessLine(g)
 }
 
 function appendText(text){
@@ -205,28 +223,41 @@ async function importFiles(files){
 
 export function attachPicks(){
  const kind=$('#kind'), input=$('#number'), drop=$('#pick-drop')
- editor.oninput=markDirty
- editor.onblur=()=>{clearTimeout(timer);if(dirty&&!blocked)saveDraft()}
+ editor.oninput=e=>{if(!e.isComposing)markDirty()}
+ editor.addEventListener('compositionend',markDirty)
+ editor.onblur=e=>{clearTimeout(timer);if(e.relatedTarget?.closest('#pick-undo,#pick-reload,[data-pick-restore]'))return;if(dirty&&!blocked)saveDraft()}
  document.addEventListener('visibilitychange',()=>{
   if(document.hidden&&dirty&&!blocked){clearTimeout(timer);saveDraft()}
  })
+ window.addEventListener('pagehide',()=>{rememberDraft();if(dirty&&!blocked)saveDraft()})
+ $('#palpites').addEventListener('paste',e=>{if(e.clipboardData?.files.length){e.preventDefault();importFiles(Array.from(e.clipboardData.files))}})
  $('#pick-files').onchange=e=>importFiles(Array.from(e.target.files))
  drop.ondragover=e=>{e.preventDefault();drop.classList.add('dragging')}
  drop.ondragleave=e=>{if(!drop.contains(e.relatedTarget))drop.classList.remove('dragging')}
  drop.ondrop=e=>{e.preventDefault();drop.classList.remove('dragging');importFiles(Array.from(e.dataTransfer.files))}
- $('#pick-reload').onclick=()=>{if(current?.Picks){adopt(current.Picks,current.Day);groupButtons();status('Lista salva carregada.')}}
+ $('#pick-reload').onclick=()=>{if(current?.Picks){adopt(current.Picks,current.Day);rememberDraft();groupButtons();status('Lista salva carregada.')}}
  $('#pick-undo').onclick=async()=>{
-  if(saving||dirty||blocked||!current?.Picks?.CanUndo)return
+  if(saving||!current?.Picks)return
+  if(dirty){adopt(current.Picks,current.Day);rememberDraft();renderPicks(current);status('Alteração não salva desfeita.','success');return}
+  if(blocked||!current.Picks.CanUndo)return
   saving=true
   editor.readOnly=true
   groupButtons()
   try{
    const updated=await state({Op:'guess-undo',GuessDate:originDay,GuessRevision:revision})
+   current=updated
    adopt(updated.Picks,updated.Day)
+   rememberDraft()
    renderPicks(updated)
    status('Última alteração desfeita.','success')
   }catch(error){status(error.message.trim(),'error')}
   finally{saving=false;editor.readOnly=false;groupButtons()}
+ }
+ $('#pick-history').onclick=async e=>{
+  const button=e.target.closest('[data-pick-restore]')
+  if(!button||saving||dirty||blocked)return
+  saving=true;editor.readOnly=true;groupButtons()
+  try{const updated=await state({Op:'guess-restore',GuessDate:originDay,GuessRevision:revision,GuessTarget:button.dataset.pickRestore});current=updated;adopt(updated.Picks,updated.Day);rememberDraft();renderPicks(updated);status('Revisão restaurada e salva.','success')}catch(error){status(error.message.trim(),'error')}finally{saving=false;editor.readOnly=false;groupButtons()}
  }
  $('#picks').onclick=e=>{
   const button=e.target.closest('button[data-pick-delete]')

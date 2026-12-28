@@ -16,13 +16,13 @@
 <article class="try"><div><h2>Ensaio local</h2><p>Veja um exemplo sem enviar dados ao OBS ou ao histórico.</p></div><div class="buttons"><button data-try="espera">Espera</button><button data-try="resultados">Resultados</button><button data-try="bingo" class="gold">★ BINGO</button></div></article>
 </section>
 <section id="palpites" hidden><div class="layout picks-workbench"><article class="picks-editor">
-<div class="row"><h2>Adicionar palpites</h2><span class="picks-auto"><i></i>Salvamento automático</span></div>
+<h2>Adicionar palpites</h2><div class="picks-auto"><i></i><b>Automático</b><span>Salva, exibe e confere sozinho</span></div>
 <label for="guess-sheet">Digite ou cole sua lista</label>
-<textarea id="guess-sheet" rows="7" aria-describedby="guess-guide" spellcheck="false" autocomplete="off" placeholder="0784&#10;087&#10;Grupo 22&#10;02 + 22&#10;LOOK 09:20 6307"></textarea>
-<p id="guess-guide">Use uma linha por palpite. Sem rodada indicada, vale para as extrações de hoje.</p>
+<textarea id="guess-sheet" rows="9" maxlength="50000" aria-describedby="guess-guide" spellcheck="false" autocomplete="off" placeholder="0784&#10;087&#10;Grupo 22&#10;02 + 22&#10;LOOK 09:20 6307"></textarea>
+<p id="guess-guide">Cole sua lista ou roteiro. Somente os palpites reconhecidos entram na saída. Sem destino indicado, valem para as extrações de hoje. Escreva modalidade, animal, rodada ou horário para restringir os itens.</p>
 <label id="pick-drop" class="pick-drop">
 <b>Solte uma foto, PDF ou TXT aqui</b>
-<input id="pick-files" type="file" accept=".jpg,.jpeg,.png,.pdf,.txt,image/jpeg,image/png,application/pdf,text/plain" multiple>
+<input id="pick-files" type="file" accept=".jpg,.jpeg,.png,.webp,.pdf,.txt,image/jpeg,image/png,image/webp,application/pdf,text/plain" multiple>
 <small>Até 12 MB por arquivo e 15 páginas por PDF. Leitura no computador.</small>
 </label>
 <p id="pick-save-status" role="status" data-state="normal">Carregando a lista de hoje…</p>
@@ -30,7 +30,9 @@
 <button id="pick-reload" type="button" hidden>Usar lista salva</button>
 <a class="pick-open" href="/tv" target="_blank" rel="noopener">Abrir transmissão ↗</a></div>
 <details class="pick-details"><summary>Formatos reconhecidos</summary>
-<p><code>0784</code> milhar, <code>087</code> centena, <code>22</code> dezena, <code>Grupo 22</code> grupo. Use <code>02 + 22</code> para duas dezenas. Indique a rodada como em <code>PT 0784</code> ou <code>LOOK 09:20 6307</code>.</p></details>
+<p>Um valor por linha ou vários separados por espaços e vírgulas. Um cabeçalho define a seção seguinte; uma linha em branco encerra a seção.</p>
+<dl class="pick-formats"><dt>Milhar, centena e dezena</dt><dd><code>0784, 087, 22</code></dd><dt>Grupo ou animal</dt><dd><code>G22</code> ou <code>Tigre</code></dd><dt>Dupla ou terno de dezenas</dt><dd><code>05 + 22</code> ou <code>02 + 04 + 25</code></dd><dt>Dupla de passe</dt><dd><code>Dupla de passe 02-22</code></dd><dt>Terno de grupos</dt><dd><code>TG 02-07-25</code></dd><dt>Milhar e centena</dt><dd><code>Milhar e centena 0784</code></dd><dt>Destino</dt><dd><code>RIO</code>, <code>LOOK 09:20</code>, <code>FEDERAL</code> ou <code>PT</code></dd></dl>
+<p>Limite de 500 palpites e 50 mil caracteres por dia. Texto livre e arquivos ficam fora da transmissão. Fotos dependem da nitidez e podem exigir conferência.</p></details>
 <details id="pick-manual" class="pick-details"><summary>Escolher manualmente</summary>
 <div class="row field"><label>Rodada<select id="bet-slot"></select></label><label>Tipo<select id="kind"><option>Grupo</option><option>Dezena</option><option>Centena</option><option>Milhar</option></select></label></div>
 <div id="animals"></div>
@@ -40,7 +42,9 @@
 <div class="picks-side">
 <article><div class="row"><h2>Na tela de resultados</h2><small id="pick-page"></small></div>
 <div id="pick-preview"></div><p>Até quatro palpites por página, com troca a cada 12 segundos.</p></article>
-<article><h2>Conferência automática</h2>
+<article><h2>Conferência automática</h2><div id="pick-confirmed"></div>
+<p>Considera as posições publicadas: Rio e LOOK, sete; Federal, cinco. BINGO inclui o 1º prêmio e exige registro anterior à primeira publicação. Palpites tardios são identificados.</p>
+<details id="pick-inspection" class="pick-details"><summary>Conferir e filtrar palpites</summary>
 <div class="pick-summary" aria-label="Resumo de hoje">
 <div><span>Cadastrados</span><strong id="gcount">0</strong></div>
 <div><span>Outros acertos</span><strong id="pick-hit-count">0</strong></div>
@@ -49,7 +53,7 @@
 <p>BINGO exige palpite registrado antes da primeira publicação da rodada. A conferência marca os acertos tardios.</p>
 <div class="pick-filters">
 <label>Exibir<select id="pick-filter"><option value="all">Todos</option><option value="group">Grupos</option><option value="number">Numéricos</option><option value="hit">Com acertos</option><option value="bingo">Com BINGO</option><option value="late">Tardios</option></select></label>
-<label>Rodada<select id="pick-round-filter"></select></label></div><div id="picks"></div></article>
+<label>Rodada<select id="pick-round-filter"></select></label></div><div id="picks"></div></details></article>
 <details class="pick-details pick-history"><summary>Histórico de alterações</summary><div id="pick-history"></div></details>
 </div></div></section>
 <section id="agenda" hidden><div class="layout"><article><h2>Horários de divulgação</h2><p>A tela muda dez minutos antes de cada rodada e volta à espera trinta minutos após o horário previsto. O Rio segue os horários dos seis canais. A LOOK usa a grade de Goiás e os horários indicados nos títulos. Os horários sem anúncio aparecem como estimativa.</p><div id="list"></div></article>

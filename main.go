@@ -39,6 +39,8 @@ type Action struct {
 	Guess                                                 Guess
 	Guesses                                               []Guess
 	GuessText, GuessRevision, GuessDate                   string
+	GuessBase                                             []Guess
+	GuessTarget                                           string
 	Music                                                 Music
 	Slot                                                  Slot
 	Schedule                                              []Slot
@@ -70,7 +72,7 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 		return
 	}
 	var a Action
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 131072)).Decode(&a) != nil {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&a) != nil {
 		http.Error(w, "Dados inválidos.", 400)
 		return
 	}
@@ -201,9 +203,11 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 		case "guesses":
 			err = s.addGuesses(a.Guesses, now)
 		case "guess-sheet":
-			err = s.saveGuessSheet(a.GuessDate, a.GuessText, a.GuessRevision, now)
+			err = s.saveGuessSheetMerged(a.GuessDate, a.GuessText, a.GuessRevision, a.GuessBase, now)
 		case "guess-undo":
 			err = s.undoGuessSheet(a.GuessDate, a.GuessRevision, now)
+		case "guess-restore":
+			err = s.restoreGuessSheet(a.GuessDate, a.GuessRevision, a.GuessTarget, now)
 		case "music":
 			v := s.Music
 			if a.Music.Volume < 0 || a.Music.Volume > 100 || a.Music.Enabled && v.ID == "" {

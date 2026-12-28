@@ -116,6 +116,22 @@ input[type=checkbox]{width:17px;height:17px;margin:0;accent-color:var(--mint)}
 .picks-side .pick-summary strong{font-size:1.22rem}
 .pick-preview-values{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .pick-preview-values span{padding:5px 9px;border:1px solid #325566;border-radius:7px;background:#133135;color:#a9f2e0;font-weight:650;font-variant-numeric:tabular-nums}
+#palpites .picks-auto{display:flex;align-items:center;gap:7px;padding:10px 12px;margin:10px 0 14px;border:1px solid #2d6b66;border-radius:8px;background:#16312f;font-size:12px;color:#d2fff6}
+#palpites .picks-auto span{color:#a9d6d0}
+#palpites #guess-sheet{min-height:215px}
+#palpites .pick-preview-list{max-height:310px;overflow:auto;margin:8px 0}
+#palpites .pick-preview-row{display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line);padding:13px 0;min-height:55px}
+#palpites .pick-preview-row:last-child{border-bottom:0}
+#palpites .pick-preview-row .face{width:38px;height:38px;object-fit:contain}
+#palpites .pick-preview-row div{flex:1;min-width:0}
+#palpites .pick-preview-row b,#palpites .pick-preview-row small{display:block}
+#palpites .pick-preview-row small{margin-top:3px;color:var(--dim)}
+#palpites .pick-preview-row strong{font-variant-numeric:tabular-nums;white-space:nowrap}
+#palpites .pick-star{width:38px;text-align:center;color:var(--mint);font-size:24px}
+#palpites .pick-formats{display:grid;grid-template-columns:1fr 1fr;gap:8px 15px;font-size:12px}
+#palpites .pick-formats dd{margin:0}
+#palpites #pick-history .listitem>div{display:grid;gap:3px}
+#palpites #pick-history .listitem>div small{color:var(--dim)}
 .pick-details{margin-top:13px;padding-top:10px;border-top:1px solid var(--line)}
 .pick-details summary{color:#c3d4e7;font-size:13px;font-weight:650;cursor:pointer}
 .pick-history{margin:0;padding:12px 18px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}

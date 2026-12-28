@@ -17,6 +17,8 @@ import (
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	_ "golang.org/x/image/webp"
 )
 
 const guessUploadLimit = 12 << 20
@@ -73,11 +75,11 @@ func (s *Studio) readGuessUpload(w http.ResponseWriter, r *http.Request) {
 	var text string
 	mime := http.DetectContentType(data)
 	switch mime {
-	case "image/jpeg", "image/png", "application/pdf":
+	case "image/jpeg", "image/png", "image/webp", "application/pdf":
 		if mime != "application/pdf" {
 			cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 			if err != nil || int64(cfg.Width)*int64(cfg.Height) > 24_000_000 {
-				http.Error(w, "Use uma foto JPG ou PNG válida de até 24 megapixels.", http.StatusUnprocessableEntity)
+				http.Error(w, "Use uma foto JPG, PNG ou WebP válida de até 24 megapixels.", http.StatusUnprocessableEntity)
 				return
 			}
 		}
@@ -91,7 +93,7 @@ func (s *Studio) readGuessUpload(w http.ResponseWriter, r *http.Request) {
 		var ok bool
 		text, ok = guessTextFile(data)
 		if !ok {
-			http.Error(w, "Use uma foto JPG ou PNG, PDF ou TXT em UTF-8 ou UTF-16.", http.StatusUnsupportedMediaType)
+			http.Error(w, "Use uma foto JPG, PNG ou WebP, PDF ou TXT em UTF-8 ou UTF-16.", http.StatusUnsupportedMediaType)
 			return
 		}
 	}
@@ -99,7 +101,8 @@ func (s *Studio) readGuessUpload(w http.ResponseWriter, r *http.Request) {
 	s.Lock()
 	agenda := s.agenda(now)
 	s.Unlock()
-	guesses, ignored, err := parseGuessText(text, agenda, day(now), true)
+	parsed, err := interpretGuessText(text, agenda, day(now))
+	guesses, ignored := parsed.Items, len(parsed.Ignored)
 	if err != nil || len(guesses) == 0 {
 		message := "Nenhuma linha de palpite foi reconhecida no arquivo."
 		if err != nil {
