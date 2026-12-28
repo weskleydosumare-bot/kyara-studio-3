@@ -96,6 +96,7 @@ class Midia:
     entradas: tuple[Entrada, ...]
     local: bool = False
     title: str = ""
+    announced: bool = False
 
 
 def url_da_live(url):
@@ -176,7 +177,9 @@ def resolver(url, *, so_live=True, parada=None):
         raise ErroCaptura("yt-dlp não conseguiu consultar o vídeo. Confira a URL, a rede e a versão do yt-dlp.")
     try:
         info = json.loads(proc.stdout)
-        if so_live and info.get("live_status") != "is_live" and not info.get("is_live"):
+        live_status = info.get("live_status")
+        is_live = live_status == "is_live" if live_status else info.get("is_live")
+        if so_live and not is_live:
             return None
         formatos = info.get("requested_formats") or [info]
         entradas = tuple(

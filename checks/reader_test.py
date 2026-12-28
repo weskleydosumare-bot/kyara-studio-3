@@ -203,7 +203,7 @@ with patch.object(main.time,'monotonic',side_effect=[0,2]):
         ('alternativo',lk,CHANNELS[1]),0)
 assert not slow.done()
 
-def direct_video_after_timeout():
+def direct_video_after_channel_reply(channel_timeout):
     from stream_capture import TempoConsultaYouTube
     preferred=CHANNELS[0]
     direct='https://www.youtube.com/watch?v=AbC_0123-xY'
@@ -213,11 +213,14 @@ def direct_video_after_timeout():
 
     def resolve(url,*,parada):
         queries.append(url)
-        if url!=direct:raise TempoConsultaYouTube('Consulta vencida')
+        if url!=direct:
+            if channel_timeout:raise TempoConsultaYouTube('Consulta vencida')
+            return None
         return Midia('AbC_0123-xY',(),title='LOOK 21:20 26/12/26')
 
     def play(media,channel,slot,reader,*args,**kwargs):
         assert (media.id,slot['Name'],reader)==('AbC_0123-xY','LOOK 21',preferred)
+        assert media.announced
         raise EndTest
 
     announced=dict(lk,Source='Canal · '+preferred,Video='AbC_0123-xY')
@@ -229,8 +232,23 @@ def direct_video_after_timeout():
         except EndTest:pass
     assert queries==['https://www.youtube.com/'+preferred+'/live',direct]
 
-direct_video_after_timeout()
-print('A reserva pronta passa o canal lento e o vídeo anunciado cobre o timeout no endereço do canal')
+direct_video_after_channel_reply(True)
+direct_video_after_channel_reply(False)
+
+preferred=CHANNELS[0]
+seen='AbC_0123-xY'
+next_id='AbC_0123-xZ'
+announcements={'day':lk['Day'],'slots':[
+    dict(lk,Source='Canal · '+preferred,Video=seen),
+    dict(lk,Name='LOOK 23',Time='23:20',Source='Canal · '+preferred,Video=next_id),
+    dict(lk,Source='Canal · '+CHANNELS[1],Video='AbC_0123-xW'),
+]}
+with patch.object(main.time,'time',return_value=main.slot_time(lk)):
+    assert main.announced_video(preferred,announcements)==seen
+    assert main.announced_video(preferred,announcements,{seen})==next_id
+    assert main.announced_video(CHANNELS[2],announcements) is None
+
+print('O vídeo anunciado cobre o canal que respondeu sem live e o timeout; a consulta alterna anúncios do mesmo canal')
 
 def handoff():
     observed=[]
@@ -293,8 +311,16 @@ preferred_handoff()
 
 # Uma consulta pendente perde a vez na troca e o processo anterior é encerrado.
 from concurrent.futures import ThreadPoolExecutor
+import json
 import subprocess
 from stream_capture import ErroCaptura,executar_consulta,resolver
+
+video_url='https://www.youtube.com/watch?v=AbC_0123-xY'
+for live_status in ('is_upcoming','was_live','post_live','not_live','is_live',None):
+    info={'id':'AbC_0123-xY','live_status':live_status,'is_live':True,'url':'https://example.test/live.m3u8'}
+    process=subprocess.CompletedProcess([],0,json.dumps(info),'')
+    with patch('stream_capture.executar_consulta',return_value=process):
+        assert bool(resolver(video_url))==(live_status in ('is_live',None))
 
 checks=iter((True,False))
 assert main.select_live({CHANNELS[0]:Future()},lambda:next(checks,False))==(None,0)
@@ -371,7 +397,6 @@ full_header()
 print('Data inteira no sexto canal e rejeição de ano conflitante OK')
 
 from urllib.error import HTTPError
-import json
 import selecionar_area
 
 

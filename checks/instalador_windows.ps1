@@ -1,6 +1,7 @@
 param(
     [string]$Setup = "dist\Kyara-Studio-3-Setup.exe",
-    [string]$Executable = "Kyara-Studio-3.exe"
+    [string]$Executable = "Kyara-Studio-3.exe",
+    [switch]$WithTesseract
 )
 
 $ErrorActionPreference = "Stop"
@@ -47,6 +48,13 @@ function Test-Installation([string]$Folder) {
     }
     if ((Get-ItemProperty -LiteralPath $uninstallKey).DisplayName -ne $appName) {
         throw "A instalação não foi registrada no Windows."
+    }
+    if ($WithTesseract) {
+        $portable = Join-Path $Folder "motor\tesseract"
+        $languages = & (Join-Path $portable "tesseract.exe") --list-langs --tessdata-dir (Join-Path $portable "tessdata")
+        if ($LASTEXITCODE -ne 0 -or $languages -notcontains "eng") {
+            throw "O instalador não entregou o Tesseract de reserva com o modelo de inglês."
+        }
     }
 }
 

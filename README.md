@@ -20,7 +20,7 @@ go build -trimpath -buildvcs=false -ldflags="-s -w -H windowsgui" -o Kyara-Studi
 
 A compilação incorpora a interface e o motor. Os arquivos BAT da raiz usam o executável já compilado na mesma pasta. O executável abre a central e prepara o ambiente no perfil do Windows.
 
-Para compilar o instalador com [Inno Setup 6.4.3](https://github.com/jrsoftware/issrc/releases/tag/is-6_4_3), execute `ISCC.exe installer\Kyara-Studio-3.iss` após compilar o executável. O instalador é gerado em `dist`.
+Para compilar a mesma entrega do GitHub, execute `installer\preparar_tesseract.ps1` no PowerShell com o 7-Zip instalado. Em seguida, com [Inno Setup 6.4.3](https://github.com/jrsoftware/issrc/releases/tag/is-6_4_3) e o executável já compilado, execute `ISCC.exe /DReserveOCR=1 installer\Kyara-Studio-3.iss`. O instalador é gerado em `dist`.
 
 ## Primeira execução
 
@@ -45,11 +45,11 @@ Com **Abrir OBS automaticamente** ativo, um OBS oficial extraído em `OBS PORTAT
 
 - A agenda consulta seis canais, incluindo o Xerifão como sexta opção no painel. A data e o horário vêm dos títulos quando disponíveis. Horários de reserva aparecem como estimativas. Os ajustes manuais têm prioridade.
 - A agenda programa a preparação da cena. Quando o leitor valida os prêmios de uma live, a cena automática mostra as rodadas reconhecidas no quadro, inclusive se a divulgação começar antes, atrasar ou aparecer fora da grade.
-- O leitor consulta a URL `/live` dos canais em paralelo. Se o preferencial demorar, começa pelo sinal confirmado de outro canal e continua buscando o preferencial. Se uma consulta exceder o prazo, o leitor pode tentar o endereço direto de um vídeo anunciado no mesmo canal e confirma se ele está no ar.
+- O leitor consulta a URL `/live` dos canais em paralelo. Se o canal estiver sem sinal ou a consulta exceder o prazo, o leitor tenta o endereço direto de um vídeo anunciado no mesmo canal. A captura só começa quando o YouTube confirma que o vídeo está ao vivo. A Kyara alterna entre anúncios da mesma data e mantém a validação da rodada pelo quadro.
 - A captura atualiza a imagem do Leitor mesmo durante uma leitura demorada. O painel sinaliza quando o último quadro fica atrasado. Se o sinal não entregar quadros, o motor tenta reconectar somente o vídeo para manter o OCR em funcionamento.
 - Consultas canceladas, vencidas ou encerradas por reinício eliminam também os subprocessos de Python, yt-dlp e Deno no Windows. Isso evita manter consultas de canais antigos consumindo recursos após a troca.
 - Na live, o leitor valida data, rodada, posição e grupo. Uma leitura visual de alta confiança basta. A partir de 90% de confiança, três quadros consistentes confirmam a posição. Leituras abaixo desse patamar precisam da confirmação por voz. Um título genérico exige que a imagem identifique a data e a rodada. As tabelas do Rio e da LOOK no mesmo quadro são verificadas por posição em cada tabela.
-- Quando falta um prêmio ou um campo está pouco legível, a Kyara relê apenas os recortes necessários com ampliação e ajuste de contraste. Se o Tesseract com o idioma inglês já estiver instalado no Windows, ele pode reler dígitos nos casos em que o PaddleOCR ainda não resolveu a célula. Os prêmios recuperados precisam de três quadros consistentes ou da confirmação por voz.
+- Quando falta um prêmio ou um campo está pouco legível, a Kyara relê apenas os recortes necessários com ampliação e ajuste de contraste. O instalador oficial acompanha o Tesseract portátil e o modelo inglês. A reserva relê dígitos quando o PaddleOCR ainda não resolveu a célula. Os prêmios recuperados precisam de três quadros consistentes ou da confirmação por voz. Confira a disponibilidade em **OCR de reserva** no Leitor da live.
 - Para Rio e LOOK, a primeira página válida pode preencher cada posição. Uma divergência com um prêmio salvo vai para revisão. As páginas são de terceiros, com disponibilidade e precisão variáveis. O leitor dá prioridade a uma Federal pendente quando encontra uma transmissão da Federal no ar.
 - Os palpites são locais. O BINGO exige o primeiro prêmio e um registro feito antes da primeira publicação da rodada. A conferência identifica acertos tardios e considera até cinco prêmios da Federal.
 
