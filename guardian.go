@@ -55,16 +55,12 @@ type guardianReport struct {
 	Federal    guardianFederal
 }
 
-func componentState(key, message string, running bool, checked, now int64) string {
+func componentState(key, message string, running bool) string {
 	if !running && key != "engine" {
 		return "Pausado"
 	}
 	if strings.HasPrefix(message, "Falha") || strings.Contains(message, "indisponível") ||
 		strings.HasPrefix(message, "Verifique") || strings.HasPrefix(message, "Informe a senha") {
-		return "Atenção"
-	}
-	// O leitor consulta /live a cada 15 s. Dê tempo para respostas lentas de vários canais.
-	if key == "youtube" && checked != 0 && now-checked > int64((3*time.Minute)/time.Millisecond) {
 		return "Atenção"
 	}
 	if key == "agenda" || key == "rio" || key == "look" {
@@ -94,9 +90,11 @@ func (s *Studio) guardianSnapshot(now time.Time) guardianReport {
 		if detail == "" {
 			detail = "Aguardando confirmação"
 		}
-		state := componentState(item.key, detail, z.Settings.Running, z.Checked, z.Now)
-		if item.key == "youtube" && state == "Atenção" && z.Checked != 0 && z.Now-z.Checked > 180000 {
-			detail = "Sem consulta recente à live"
+		state := componentState(item.key, detail, z.Settings.Running)
+		// A consulta ao YouTube pode ser antiga enquanto o vídeo segue atualizado.
+		if item.key == "youtube" && state == "Em espera" && z.Checked != 0 &&
+			z.Now-z.Checked > (3*time.Minute).Milliseconds() {
+			state, detail = "Atenção", "Sem consulta recente à live"
 		}
 		report.Components = append(report.Components, guardianComponent{item.label, state, detail})
 	}

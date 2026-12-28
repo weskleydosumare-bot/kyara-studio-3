@@ -22,6 +22,7 @@ function go(page){
  document.querySelectorAll('nav button').forEach(el=>el.classList.toggle('selected',el.dataset.go==page))
  $('#title').textContent=tabs[page][0];location.hash=page;window.scrollTo(0,0)
  if(z&&entering&&page=='ajustes')settings()
+ if(z)renderSignal()
  if(page=='leitor')image()
  enterMaintenance(page)
 }
@@ -55,17 +56,31 @@ function options(id,contents){
  if([...el.options].some(o=>o.value==v))el.value=v
 }
 const empty=t=>`<p class="empty">${t}</p>`
+let disconnected=false
+function channelLabel(){
+ if(!z.Settings.Running)return 'Pausado'
+ if(disconnected)return 'Central desconectada'
+ const label=z.Status.youtube||'Aguardando live'
+ if(tab==='leitor'&&label.startsWith('Ao vivo')&&(video.hidden||Date.now()>=frameUntil))
+  return 'Prévia indisponível · aguardando novo quadro'
+ return label
+}
 function status(key,name,page){
- let t=z.Status[key]||'Em espera'
+ let t=key==='youtube'?channelLabel():z.Status[key]||'Em espera'
  if(!z.Settings.Running&&key!='engine')t='Pausado'
- let style=/^Pronto|^Conectado|^Ao vivo|^Ouvindo|^\d/.test(t)?'ok':/Falha|Verifique/.test(t)?'fail':''
+ let style=/^Pronto|^Conectado|^Ao vivo|^Ouvindo|^\d/.test(t)?'ok':/Falha|Verifique|Prévia indisponível|Central desconectada/.test(t)?'fail':''
  return `<button data-go="${page}" class="st ${style}"><span><i></i>${name}</span><b>${esc(t)}</b></button>`
 }
 function render(data){
  const init=!z, changedPreview=!init&&(data.CaptureID!==z.CaptureID||data.PreviewID!==z.PreviewID||data.Status.reader!==z.Status.reader||data.Settings.Running!==z.Settings.Running)
  z=data
+ disconnected=false
  if(init)settings()
  if(changedPreview)resetPreview()
+ else if(frameURL&&z.Status.youtube?.startsWith('Prévia indisponível')){
+  abortFrameRequest()
+  clearFrame('Aguardando novo quadro')
+ }
  if(init&&tab=='leitor')image()
  if(!changingChannel)$('#handle').value=z.Settings.Channel
  renderMaintenance(data)
@@ -74,11 +89,6 @@ function render(data){
  $('#date').textContent=new Date(z.Now).toLocaleDateString('pt-BR',{weekday:'long',day:'numeric',month:'long',timeZone:'America/Fortaleza'})
  $('#clock').textContent=z.Clock+'  •  BRT'
  $('#power').textContent=z.Settings.Running?'Pausar leitor':'Retomar leitor'
- const reader=z.Settings.Running&&z.Status.reader
- const alternative=reader&&reader!==z.Settings.Channel
- $('#channel').href='https://www.youtube.com/'+(reader||z.Settings.Channel)+'/live'
- $('#live-channel').textContent=reader?`Leitor em ${reader}${alternative?' (canal alternativo)':''}`:z.Settings.Running?(z.Status.youtube||'Aguardando live'):'Leitor pausado'
- $('#crop-channel').hidden=!alternative
  $('#error').hidden=!z.Pending.length&&!z.Conflict&&!z.Status.engine.startsWith('Falha')
  $('#error').textContent=z.Conflict||(z.Pending.length?z.Pending.length+' posições aguardam conferência em Resultados.':z.Status.engine+' · consulte Leitor da live.')
  $('#scene-label').textContent=z.Stage+(z.Focus?' · '+z.Focus.Name:'')+(z.Mode==='auto'?'':' · temporário')
@@ -102,7 +112,6 @@ function render(data){
  html($('#schedule'),rows.join('')||empty('Sem horários de hoje.'))
  $('#agendanote').textContent=z.Status.agenda||'Horários de Brasília'
  html($('#channels'),z.Channels.map((c,i)=>`<div class="listitem"><a target="_blank" rel="noreferrer" href="https://www.youtube.com/${encodeURI(c)}/streams">${esc(c)}</a><small>${esc(z.Status['channel'+i]||'Aguardando')}</small></div>`).join(''))
- html($('#status'),status('engine','Motor','leitor')+status('youtube','YouTube','leitor')+status('look','LOOK Goiás','leitor')+status('rio','Rio','leitor')+status('obs','OBS Studio','ajustes'))
  html($('#list'),z.Schedule.map(a=>`<div class="listitem"><b>${a.Time}</b> ${esc(a.Name)} · ${date(a.Day)}<small>${esc(a.Source)}</small>${a.Source=='Manual'?`<button data-unslot="${esc(key(a))}">Remover</button>`:''}</div>`).join('')||empty('Sem horários disponíveis.'))
  const opt=a=>`<option value="${esc(key(a))}">${esc(a.Name)} · ${a.Time}${a.Day!=z.Day?' · amanhã':''}</option>`
  options('#round',slots.map(opt).join(''))
@@ -110,12 +119,21 @@ function render(data){
  html($('#review'),z.Pending.map(({Result:r,Note:n})=>`<div class="listitem"><strong>${esc(n)}</strong><div>${r.Prize}º · ${esc(r.Number)}</div><button data-approve="${r.Prize}" data-key="${esc(key(r))}">Confirmar</button><button data-drop="${r.Prize}" data-key="${esc(key(r))}">Descartar</button></div>`).join(''))
  html($('#history'),z.Results.map(r=>`<div class="listitem">${face(r.Group)}<div><b>${esc(r.Name)} · ${r.Prize}º · ${r.Number}</b><p>${pad(r.Group)} · ${animals[r.Group]}</p></div><small>${esc(r.Origin)}</small></div>`).join('')||empty('Nenhum resultado lido ou cadastrado hoje.'))
  html($('#hits'),z.Hits.filter(h=>h.Bingo&&h.Result.Prize===1).map(({Guess:g,Result:r})=>`<div class="listitem">${face(r.Group)}<strong>★ BINGO</strong> ${g.Kind} · ${guess(g)}<small>${esc(r.Name)} · ${r.Prize}º · ${r.Number}</small></div>`).join('')||empty('Nenhum BINGO no 1º prêmio hoje.'))
- let labels={engine:'Motor',startup:'Início no Windows',youtube:'Canal',agenda:'Agenda',ocr:'Imagem',ocrReserve:'OCR de reserva',ocrCheck:'Última conferência do OCR',voice:'Voz',rio:'Rio · portais',look:'LOOK Goiás',archive:'Gravações',history:'Histórico de atrasos',obs:'OBS Studio'}
- html($('#health'),Object.entries(labels).map(([k,v])=>`<div class="listitem">${v}<small>${esc(z.Status[k]||'Em espera')}</small></div>`).join('')+`<p>Última consulta · ${z.Checked?new Date(z.Checked).toLocaleTimeString('pt-BR'):'pendente'}</p><p>Última leitura · ${esc(z.Last)||'aguardando'}</p>`)
+ renderSignal()
  $('#obsstatus').textContent=z.Status.obs
  $('#media-status').textContent=z.VideoReady?'Vídeo da Kiara disponível neste PC.':'Para usar o vídeo na espera, salve media/kiara.webm no perfil da Kyara.'
  $('#retry').textContent=z.Status.engine.startsWith('Falha')?'Reparar motor':'Reiniciar leitor'
  $('#retry').disabled=z.Status.engine.startsWith('Instalando')
+}
+function renderSignal(){
+ const label=channelLabel(),reader=z.Settings.Running&&z.Status.reader
+ const alternative=reader&&reader!==z.Settings.Channel
+ $('#channel').href='https://www.youtube.com/'+(reader||z.Settings.Channel)+'/live'
+ $('#live-channel').textContent=reader&&label.startsWith('Ao vivo')?`Leitor em ${reader}${alternative?' (canal alternativo)':''}`:z.Settings.Running?label:'Leitor pausado'
+ $('#crop-channel').hidden=!alternative
+ html($('#status'),status('engine','Motor','leitor')+status('youtube','YouTube','leitor')+status('look','LOOK Goiás','leitor')+status('rio','Rio','leitor')+status('obs','OBS Studio','ajustes'))
+ let labels={engine:'Motor',startup:'Início no Windows',youtube:'Canal',agenda:'Agenda',ocr:'Imagem',ocrReserve:'OCR de reserva',ocrCheck:'Última conferência do OCR',voice:'Voz',rio:'Rio · portais',look:'LOOK Goiás',archive:'Gravações',history:'Histórico de atrasos',obs:'OBS Studio'}
+ html($('#health'),Object.entries(labels).map(([k,v])=>`<div class="listitem">${v}<small>${esc(k==='youtube'?label:z.Status[k]||'Em espera')}</small></div>`).join('')+`<p>Última consulta · ${z.Checked?new Date(z.Checked).toLocaleTimeString('pt-BR'):'pendente'}</p><p>Última leitura · ${esc(z.Last)||'aguardando'}</p>`)
 }
 async function poll(){
  const v=lastRequest
@@ -124,7 +142,12 @@ async function poll(){
   const fresh=await state()
   if(v===lastRequest)render(fresh)
  }catch{
-  if(v===lastRequest){$('#error').hidden=false;$('#error').textContent='Central desconectada. Abra a Kyara Studio para reconectar.'}
+  if(v===lastRequest){
+   disconnected=true
+   if(z)renderSignal()
+   $('#error').hidden=false
+   $('#error').textContent='Central desconectada. Abra a Kyara Studio para reconectar.'
+  }
  }finally{setTimeout(poll,1200)}
 }
 attachPicks()
@@ -177,6 +200,7 @@ function abortFrameRequest(){
  frameRequest=undefined
 }
 function clearFrame(message){
+ finishCrop(true,false)
  video.hidden=true
  video.removeAttribute('src')
  if(frameURL)URL.revokeObjectURL(frameURL)
@@ -186,11 +210,12 @@ function clearFrame(message){
  noFrame.hidden=false
  $('#crop').disabled=true
  box()
+ renderSignal()
 }
 async function image(){
- if(tab!='leitor'||!z?.Settings.Running||drag)return
+ if(tab!='leitor'||!z?.Settings.Running)return
  if(frameURL&&Date.now()>=frameUntil)clearFrame('Imagem atrasada · aguardando novo quadro')
- if(frameRequest)return
+ if(frameRequest||drag)return
  const request=new AbortController()
  frameRequest=request
  let nextURL
@@ -200,7 +225,9 @@ async function image(){
    cache:'no-store',signal:AbortSignal.any([request.signal,AbortSignal.timeout(4000)]),
    headers:frameTag?{'If-None-Match':frameTag}:{}
   })
-  if(!response.ok||frameRequest!==request||drag)return
+  if(frameRequest!==request||drag)return
+  if(response.status===404&&frameURL)clearFrame('Aguardando novo quadro')
+  if(!response.ok)return
   const blob=await response.blob()
   nextURL=URL.createObjectURL(blob)
   const candidate=new Image()
@@ -222,6 +249,7 @@ async function image(){
   $('#crop').disabled=!crop||!canCrop()
   box(crop||z.Settings.Crop)
   if(previous)URL.revokeObjectURL(previous)
+  else renderSignal()
  }catch{
   // A próxima consulta mantém a prévia ativa após uma falha transitória.
  }finally{
@@ -231,9 +259,8 @@ async function image(){
 }
 function resetPreview(){
  abortFrameRequest()
- finishCrop(true,false)
- crop=undefined
  clearFrame('Aguardando imagem da transmissão')
+ crop=undefined
  if(tab=='leitor')image()
 }
 function canCrop(){return z?.Settings.Running&&z.Status.reader===z.Settings.Channel&&!video.hidden&&Date.now()<frameUntil}

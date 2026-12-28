@@ -250,6 +250,7 @@ func (s *Studio) snapshot(now time.Time, display bool) State {
 		}
 	}
 	if display {
+		z.Status = s.displayStatus()
 		s.fillDisplay(&z, now)
 	}
 	sort.SliceStable(z.Results, func(i, j int) bool {

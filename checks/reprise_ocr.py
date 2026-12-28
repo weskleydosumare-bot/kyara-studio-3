@@ -300,7 +300,8 @@ def run(manifest, report):
                     def first_session():
                         current = state()
                         via = current["Status"].get("youtube", "")
-                        if results_from(current) == first_expected and "vídeo anunciado" in via:
+                        if (results_from(current) == first_expected and via.startswith("Ao vivo")
+                                and "vídeo anunciado" in via):
                             return current["PreviewID"]
                         return None
 
@@ -310,11 +311,11 @@ def run(manifest, report):
                                 and ws.get_current_program_scene().current_program_scene_name == PROGRAM,
                                 20, processes)
                     previous = state()
-                    preview_url = backend + "/frame.jpg?" + urlencode({
-                        "captura": previous["CaptureID"], "previa": first_preview,
-                    })
 
-                    def preview_available():
+                    def preview_available(current):
+                        preview_url = backend + "/frame.jpg?" + urlencode({
+                            "captura": current["CaptureID"], "previa": current["PreviewID"],
+                        })
                         try:
                             with HTTP.open(Request(preview_url, method="HEAD"), timeout=3) as response:
                                 return response.status == 200
@@ -323,16 +324,28 @@ def run(manifest, report):
                                 raise
                             return False
 
-                    await_value("prévia de vídeo ativa", preview_available, 8, processes)
-                    report["antes_da_queda"] = {"publicados": len(first_expected), "via": previous["Status"]["youtube"]}
+                    await_value("prévia de vídeo ativa", lambda: preview_available(previous), 8, processes)
+                    report["antes_da_queda"] = {"publicados": len(first_expected), "previa_disponivel": True,
+                                                "via": previous["Status"]["youtube"]}
                     print("Primeira rodada publicada. Interrompendo vídeo, central e OBS de ensaio.", flush=True)
                     interrupted = time.monotonic()
                     proxy.enable("video", False)
                     proxy.enable("obs", False)
 
                     def lost():
-                        status = state()["Status"]
-                        if not status.get("obs", "").startswith("Conectado") and not preview_available():
+                        current = state()
+                        if preview_available(current):
+                            return None
+                        # Consulte de novo após o 404 para não comparar com o instante anterior à queda.
+                        checked = state()
+                        if checked["PreviewID"] != current["PreviewID"]:
+                            return None
+                        status = checked["Status"]
+                        if status.get("youtube", "").startswith("Ao vivo"):
+                            if preview_available(checked):  # último quadro em trânsito
+                                return None
+                            raise RuntimeError("Leitor ainda indica Ao vivo com a prévia indisponível.")
+                        if status.get("youtube") and not status.get("obs", "").startswith("Conectado"):
                             return status
                         return None
 
@@ -347,7 +360,10 @@ def run(manifest, report):
                     else:
                         raise RuntimeError("O proxy da central permaneceu acessível.")
                     time.sleep(3)
-                    if results_from(state()) != first_expected:
+                    interrupted_state = state()
+                    if interrupted_state["Status"].get("youtube", "").startswith("Ao vivo") or preview_available(interrupted_state):
+                        raise RuntimeError("O sinal reapareceu antes da reconexão.")
+                    if results_from(interrupted_state) != first_expected:
                         raise RuntimeError("O resultado foi alterado durante a interrupção.")
                     count = len(video.connections)
                     video.frame = complete
@@ -358,7 +374,9 @@ def run(manifest, report):
                     def complete_session():
                         current = state()
                         if (results_from(current) == expected and current["PreviewID"]
-                                and current["PreviewID"] != first_preview and len(video.connections) > count):
+                                and current["PreviewID"] != first_preview and len(video.connections) > count
+                                and current["Status"].get("youtube", "").startswith("Ao vivo")
+                                and preview_available(current)):
                             return current
                         return None
 
@@ -366,7 +384,8 @@ def run(manifest, report):
                     report.update(segundos_interrupcao=round(resumed-interrupted, 2),
                                   segundos_para_completar=round(time.monotonic()-resumed, 2),
                                   depois_da_queda={"novos": len(expected)-len(first_expected),
-                                                  "total": len(expected), "via": recovered["Status"]["youtube"]})
+                                                  "total": len(expected), "previa_disponivel": True,
+                                                  "via": recovered["Status"]["youtube"]})
                     proxy.enable("obs", True)
                     await_value("conexão e GDI+ restaurados",
                                 lambda: state()["Status"].get("obs") == "Conectado · GDI+ verificado",

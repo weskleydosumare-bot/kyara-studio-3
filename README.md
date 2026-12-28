@@ -84,7 +84,9 @@ ffmpeg -i video.mp4 -map 0:v:0 -an -vf "scale=624:768:force_original_aspect_rati
 
 ## Conferência da leitura
 
-Em **Leitor da live**, o campo **Última conferência do OCR** registra as posições aceitas na live ou na gravação. A central compara os resultados com os portais do Rio e da LOOK, inclusive quando o OCR publicou primeiro. Uma divergência fica em revisão e preserva o resultado exibido. O motor faz novas tentativas após falhas transitórias. Quando a opção de abrir o OBS está ativa, o leitor volta a tentar abri-lo quando a conexão local é recusada.
+Em **Leitor da live**, **Ao vivo** indica que a sessão atual tem uma imagem recente. Se o quadro faltar ou atingir dez segundos, a central indica **Prévia indisponível** enquanto aguarda outro quadro. A imagem e o aviso voltam automaticamente quando o vídeo retorna. O placar e a leitura do OCR continuam independentes da prévia.
+
+O campo **Última conferência do OCR** registra as posições aceitas na live ou na gravação. A central compara os resultados com os portais do Rio e da LOOK, inclusive quando o OCR publicou primeiro. Uma divergência fica em revisão e preserva o resultado exibido. O motor faz novas tentativas após falhas transitórias. Quando a opção de abrir o OBS está ativa, o leitor volta a tentar abri-lo quando a conexão local é recusada.
 
 No Canal Felicidade, o leitor identifica a data no quadro e distingue as tabelas do Rio e da LOOK quando se alternam no mesmo espaço. No Bom Palpite, quando falta o horário na tabela, o leitor exige um anúncio datado para a mesma rodada, o mesmo horário e o cabeçalho da praça. O recorte manual fica restrito ao canal preferencial. Quando faltam posições, o leitor também verifica o quadro completo e ignora posições ambíguas.
 
@@ -145,7 +147,7 @@ O ensaio do OCR usa quadros sintéticos dos seis layouts e verifica a captura po
 
 A homologação no Windows reproduz recortes de um quadro real da Federal e da LOOK 18 de 23/12/2026, sem áudio. O gabarito e o SHA-256 do quadro de origem ficam em `checks/fixtures/reprise`. A data da gravação é usada pela central descartável do ensaio. O leitor consulta um anúncio de ensaio e recebe vídeo pelo FFmpeg, sem consultar portais nem publicar na instalação de produção.
 
-O Toxiproxy interrompe as conexões de vídeo, da central e do WebSocket. O ensaio verifica a retomada pelo próprio leitor, conta as publicações recebidas pela central e relê a imagem do Programa do OBS Portátil. O GitHub Actions guarda `relatorio.json` e `programa.png` no artefato da reprise.
+O Toxiproxy interrompe as conexões de vídeo, da central e do WebSocket. O ensaio exige que **Ao vivo** desapareça com a perda da prévia e volte junto com a imagem de uma nova sessão. Ele verifica a retomada pelo próprio leitor, conta as publicações recebidas pela central e relê a imagem do Programa do OBS Portátil. O GitHub Actions guarda `relatorio.json` e `programa.png` no artefato da reprise.
 
 Para repetir em um Windows com Go, FFmpeg e o ambiente Python do leitor, defina `KYARA_REPLAY_OBS_ZIP` com o caminho do [ZIP oficial do OBS 33.0.1](https://github.com/obsproject/obs-studio/releases/tag/33.0.1), `KYARA_REPLAY_TOXIPROXY` com o [executável do Toxiproxy 2.13.0](https://github.com/Shopify/toxiproxy/releases/tag/v2.13.0) e `KYARA_REPLAY_OUTPUT` com a pasta de saída. Defina `KYARA_REPLAY_PYTHON` se o Python do leitor não for o comando `python` do terminal.
 
