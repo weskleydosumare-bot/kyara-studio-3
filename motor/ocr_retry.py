@@ -7,6 +7,9 @@ import shutil
 import subprocess
 
 
+PORTABLE_TESSERACT = Path(__file__).resolve().parent / "tesseract"
+
+
 def prepare_crop(image):
     import cv2
     import numpy as np
@@ -25,6 +28,10 @@ def prepare_crop(image):
 
 
 def find_tesseract():
+    if os.name == "nt":
+        bundled = PORTABLE_TESSERACT / "tesseract.exe"
+        if bundled.is_file() and (PORTABLE_TESSERACT / "tessdata" / "eng.traineddata").is_file():
+            return str(bundled)
     executable = shutil.which("tesseract")
     if executable:
         return executable
@@ -47,10 +54,14 @@ def recognize_digits(executable, images):
     pages[0].save(buffer, format="TIFF", save_all=True, append_images=pages[1:])
     command = [executable, "stdin", "stdout", "-l", "eng", "--psm", "7", "--dpi", "150",
                "-c", "tessedit_char_whitelist=0123456789."]
+    if Path(executable) == PORTABLE_TESSERACT / "tesseract.exe":
+        command += ["--tessdata-dir", str(PORTABLE_TESSERACT / "tessdata")]
+    # A abertura do processo conta no prazo, além da leitura de cada página.
+    timeout = min(3.5, 1.0 + 0.20 * len(images))
     try:
         result = subprocess.run(
             command, input=buffer.getvalue(), capture_output=True, check=True,
-            timeout=.65, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            timeout=timeout, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             env={**os.environ, "OMP_THREAD_LIMIT": "1"},
         )
     except (OSError, subprocess.SubprocessError):

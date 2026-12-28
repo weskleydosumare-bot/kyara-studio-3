@@ -266,6 +266,7 @@ class OCRTests(unittest.TestCase):
         with patch('ocr_retry.subprocess.run') as run:
             run.return_value.stdout=b'0194\n\f\f0001\n'
             self.assertEqual([value for value,_ in recognize_digits('tesseract',images)],['0194','','0001'])
+            self.assertGreaterEqual(run.call_args.kwargs['timeout'], 1.5)
             run.return_value.stdout=b'0194\n\f0001\n'
             self.assertFalse(recognize_digits('tesseract',images))
 
@@ -542,11 +543,30 @@ def native(model_dir):
         print('Meus Palpites · OCR local de foto e PDF digitalizado',flush=True)
 
 
+def native_tesseract(bundle):
+    import ocr_retry
+
+    expected=['0194','732','0001','4186']
+    crops=[]
+    for number in expected:
+        image=np.full((83,206,3),255,dtype=np.uint8)
+        cv2.putText(image,number,(16,60),cv2.FONT_HERSHEY_SIMPLEX,1.9,(0,0,0),3,cv2.LINE_AA)
+        crops.append(ocr_retry.prepare_crop(image))
+    with patch.object(ocr_retry,'PORTABLE_TESSERACT',Path(bundle).resolve()):
+        exe=ocr_retry.find_tesseract()
+        assert exe==str(Path(bundle).resolve()/'tesseract.exe'),exe
+        detected=[number for number,_ in recognize_digits(exe,crops)]
+    assert detected==expected,detected
+    print('Tesseract portátil · 4/4 células reconhecidas com zeros à esquerda',flush=True)
+
+
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('--real',action='store_true')
     parser.add_argument('--model-dir')
+    parser.add_argument('--tesseract-dir')
     args=parser.parse_args()
     result=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(OCRTests))
     if not result.wasSuccessful():sys.exit(1)
+    if args.tesseract_dir:native_tesseract(args.tesseract_dir)
     if args.real:native(args.model_dir)

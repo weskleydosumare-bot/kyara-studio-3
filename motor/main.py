@@ -1,6 +1,7 @@
 """Serviço local de captura, conferência e integração da Kyara Studio."""
 import json,logging,os,sys,threading,time,re,queue
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from dataclasses import replace
 from pathlib import Path
 from urllib.request import Request,build_opener,ProxyHandler
 from urllib.error import HTTPError
@@ -416,11 +417,11 @@ def select_live(jobs,keep_watching=None):
         if not pending or now>=grace:return identified or ready[0],errors
     return None,errors
 
-def announced_video(channel,snapshot):
+def announced_video(channel,snapshot,recent=()):
     now=time.time()
     slots=(slot for slot in snapshot['slots'] if slot['Day']==snapshot['day']
-           and slot['Source']=='Canal · '+channel and url_do_video(slot['Video']))
-    closest=min(slots,key=lambda slot:abs(slot_time(slot)-now),default=None)
+           and slot.get('Source')=='Canal · '+channel and url_do_video(slot.get('Video')))
+    closest=min(slots,key=lambda slot:(slot['Video'] in recent,abs(slot_time(slot)-now)),default=None)
     if closest:return closest['Video']
 
 def preview_path(capture_id,preview_id=''):
@@ -479,7 +480,8 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
                 if remaining>0:
                     stop.wait(min(.25,remaining))
                     continue
-                registered=notify('youtube','Ao vivo · '+label+' · '+reader,Reader=reader) is not None
+                route=' · vídeo anunciado' if media.announced else ''
+                registered=notify('youtube','Ao vivo · '+label+' · '+reader+route,Reader=reader) is not None
                 if not registered:
                     register_at=time.monotonic()+1
                     continue
@@ -548,22 +550,43 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
 def live():
     retry_at={}
     known_live={}
+    checked_announcements={}
     previous_capture=None
     def probe(c,stop):
+        def usable(media):
+            if not media or stop.is_set():return None
+            if config.MODO_PLACAR:return media,None,False
+            if retry_at.get((c,media.id),0)>time.monotonic():return None
+            slot=identify_live(media,state)
+            if slot:return media,slot,False
+
         try:
             url=url_da_live(config.URL_LIVE) if config.MODO_PLACAR else 'https://www.youtube.com/'+c+'/live'
+            timeout=None
             try:
-                media=resolver(url,parada=stop)
-            except TempoConsultaYouTube:
-                hint=known_live.get(c) or (None if config.MODO_PLACAR else announced_video(c,state))
-                direct=url_do_video(hint)
-                if not direct or stop.is_set() or direct==url:raise
+                channel_media=resolver(url,parada=stop)
+            except TempoConsultaYouTube as exc:
+                channel_media=None
+                timeout=exc
+            current=usable(channel_media)
+            if current:return current
+            if stop.is_set():return None,None,False
+
+            now=time.monotonic()
+            checked=checked_announcements.setdefault(c,{})
+            recent={video for video,at in checked.items() if now-at<25}
+            announced=None if config.MODO_PLACAR else announced_video(c,state,recent)
+            hint=announced or known_live.get(c)
+            direct=url_do_video(hint)
+            if (direct and direct!=url and (channel_media is None or channel_media.id!=hint)
+                and retry_at.get((c,hint),0)<=now):
+                if announced:checked[hint]=now
                 media=resolver(direct,parada=stop)
-            if stop.is_set() or not media:return None,None,False
-            if config.MODO_PLACAR:return media,None,False
-            slot=identify_live(media,state)
-            if retry_at.get((c,media.id),0)>time.monotonic():return None,None,False
-            if slot:return media,slot,False
+                if media and media.id==hint:
+                    current=usable(replace(media,announced=bool(announced)))
+                    if current:return current
+            elif timeout is not None:
+                raise timeout
             return None,None,False
         except Exception as exc:
             if stop.is_set():return None,None,False
@@ -580,6 +603,7 @@ def live():
             if previous_capture!=capture:
                 retry_at.clear()
                 known_live.clear()
+                checked_announcements.clear()
                 previous_capture=capture
             started=time.monotonic()
             retry_at={key:due for key,due in retry_at.items() if due>started}
@@ -692,6 +716,7 @@ def run():
     if not config.MODO_PLACAR:
         status('ocr','Carregando modelo')
         board=Board()
+        status('ocrReserve','Tesseract disponível' if board.tesseract else 'Tesseract indisponível')
     report('engine','Pronto')
     report('ocr','Em espera')
     report('voice','Em espera' if state['prefs']['Voice'] else 'Desativada')

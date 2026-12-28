@@ -39,6 +39,9 @@ Name: "ptbr"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 [Files]
 Source: "..\{#KyaraExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "Kyara.ico"; DestDir: "{app}"; Flags: ignoreversion
+#ifdef ReserveOCR
+Source: "..\build\tesseract\*"; DestDir: "{app}\motor\tesseract"; Flags: ignoreversion recursesubdirs
+#endif
 
 [Icons]
 Name: "{userdesktop}\{#KyaraName}"; Filename: "{app}\{#KyaraExe}"; Parameters: "-dir ""{app}"""; WorkingDir: "{app}"; IconFilename: "{app}\Kyara.ico"
