@@ -501,6 +501,67 @@ func TestLiveDoesNotInferAnUnrelatedPartner(t *testing.T) {
 	}
 }
 
+func TestAutomaticSceneReleasesCompletedLiveOnTime(t *testing.T) {
+	pt := Slot{"PT", "14:20", "2026-12-28", "Canal", "live"}
+	look := Slot{"LOOK 14", "14:20", pt.Day, "Canal", "live"}
+	publish := func(s *Studio, slot Slot, positions int, now time.Time) {
+		t.Helper()
+		for prize := 1; prize <= positions; prize++ {
+			if ok, err := s.record(Result{Slot: slot, Prize: prize, Number: "2150", Origin: "OCR"}, now, false); err != nil || !ok {
+				t.Fatalf("publicar %s, prêmio %d: %v", slot.Name, prize, err)
+			}
+		}
+	}
+	closing := pt.start().Add(30 * time.Minute)
+	s := &Studio{Data: defaults(), mode: "auto", liveRounds: []Slot{pt, look}}
+	publish(s, pt, 7, pt.start().Add(time.Minute))
+	publish(s, look, 7, pt.start().Add(2*time.Minute))
+	if z := s.state(closing.Add(-time.Second)); z.Stage != "Concluída" || z.Pair == nil {
+		t.Fatalf("placar completo sumiu antes do prazo: %+v", z)
+	}
+	if z := s.state(closing); z.Scene != "espera" || z.Focus != nil || z.Pair != nil {
+		t.Fatalf("a live já concluída prendeu o placar: %s, %v, %v", z.Scene, z.Focus, z.Pair)
+	}
+	next := pt
+	next.Name, next.Time = "PTV", "16:20"
+	if z := s.state(next.start().Add(-10 * time.Minute)); z.Focus == nil || z.Focus.Name != next.Name ||
+		z.Pair == nil || z.Pair.Name != "LOOK 16" || z.Stage != "Preparação" {
+		t.Fatalf("a live anterior bloqueou a próxima preparação: %s, %v, %v", z.Stage, z.Focus, z.Pair)
+	}
+
+	s = &Studio{Data: defaults(), mode: "auto", liveRounds: []Slot{pt}}
+	publish(s, pt, 7, pt.start().Add(time.Minute))
+	late := closing.Add(5 * time.Minute)
+	if z := s.state(late); z.Stage != "Apuração" || z.Pair == nil {
+		t.Fatalf("a dupla incompleta saiu da tela: %s, %v", z.Stage, z.Pair)
+	}
+	publish(s, look, 7, late)
+	if z := s.state(late.Add(29 * time.Second)); z.Stage != "Concluída" || z.Pair == nil {
+		t.Fatalf("o último prêmio atrasado saiu antes de poder ser visto: %s, %v", z.Stage, z.Pair)
+	}
+	if z := s.state(late.Add(30 * time.Second)); z.Scene != "espera" {
+		t.Fatalf("o resultado atrasado continuou depois da exibição: %s", z.Scene)
+	}
+	s.setScene("resultados", late)
+	if z := s.state(late.Add(time.Minute)); z.Stage != "Concluída" || z.Pair == nil {
+		t.Fatalf("o atalho de consulta deixou de exibir o resultado: %s, %v", z.Stage, z.Pair)
+	}
+}
+
+func TestScheduledPairStartsDrawingWhenItsFirstRoundStarts(t *testing.T) {
+	s := &Studio{Data: defaults(), mode: "auto"}
+	pt := Slot{"PT", "14:20", "2026-12-28", "Canal", ""}
+	look := Slot{"LOOK 14", "14:23", pt.Day, "Canal", ""}
+	s.slot(pt)
+	s.slot(look)
+	if z := s.state(pt.start().Add(-time.Second)); z.Stage != "Preparação" || z.Pair == nil {
+		t.Fatalf("dupla não entrou em preparação: %s, %v", z.Stage, z.Pair)
+	}
+	if z := s.state(pt.start()); z.Stage != "Apuração" || z.Pair == nil {
+		t.Fatalf("a LOOK manteve a preparação depois que a PT começou: %s, %v", z.Stage, z.Pair)
+	}
+}
+
 func TestLiveOCRPublishesBeforeTheAgendaAndFollowsTheBoard(t *testing.T) {
 	s := &Studio{Data: defaults(), mode: "auto", dir: t.TempDir(),
 		address: "127.0.0.1:18863", token: "ensaio", captureID: "captura", status: map[string]string{}}

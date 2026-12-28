@@ -410,7 +410,9 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 				text = fmt.Sprintf("%s · %dº prêmio • %s", v.Name, v.Prize, v.Number)
 			}
 		}
-		json.NewEncoder(w).Encode(map[string]any{"prefs": s.Settings, "captureID": s.captureID, "password": s.password, "scene": z.Scene, "latest": latest, "text": text, "day": z.Day, "slots": z.Schedule, "results": z.Results, "now": z.Now})
+		json.NewEncoder(w).Encode(map[string]any{"prefs": s.Settings, "captureID": s.captureID, "password": s.password,
+			"scene": z.Scene, "focus": z.Focus, "pair": z.Pair, "latest": latest, "text": text,
+			"day": z.Day, "slots": z.Schedule, "results": z.Results, "now": z.Now})
 	} else {
 		json.NewEncoder(w).Encode(s.state(now))
 	}

@@ -374,6 +374,18 @@ async function test(){
   }
   console.log('Placar recebe novo prêmio automaticamente após consulta travada')
 
+  const laterRound={...liveRound,Name:'LOOK 14',Time:'14:23'}
+  const beforePair={...live,Now:Date.parse(initial.Day+'T14:19:00-03:00'),
+    Stage:'Preparação',Focus:laterRound,Pair:liveRound,Results:[]}
+  const pairedCountdown=route=>route.fulfill({json:beforePair})
+  await page.route('**/api/state',pairedCountdown)
+  try {
+    await page.goto(base+'/resultados')
+    await page.getByText('Começa em 00:01:00',{exact:true}).waitFor()
+  } finally {
+    await page.unroute('**/api/state',pairedCountdown)
+  }
+
   const guess={ID:1,Kind:'Grupo',Value:'14',Slot:''}
   const numeric={ID:2,Kind:'Dezena',Value:'53',Slot:''}
   const one={Day:initial.Day,Name:'PTM',Time:'11:20',Prize:1,Group:11,Number:'5042',At:initial.Now}

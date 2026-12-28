@@ -426,12 +426,23 @@ def select_live(jobs,keep_watching=None):
         if not pending or now>=grace:return identified or ready[0],errors
     return None,errors
 
-def announced_video(channel,snapshot,recent=()):
+def announced_video(channel,snapshot,recent=(),*,exclude='',unfinished=False):
     now=time.time()
     slots=(slot for slot in snapshot['slots'] if slot['Day']==snapshot['day']
-           and slot.get('Source')=='Canal · '+channel and url_do_video(slot.get('Video')))
+           and slot.get('Source')=='Canal · '+channel and url_do_video(slot.get('Video'))
+           and slot['Video']!=exclude and (not unfinished or not complete(slot)))
     closest=min(slots,key=lambda slot:(slot['Video'] in recent,abs(slot_time(slot)-now)),default=None)
     if closest:return closest['Video']
+
+def live_complete(confirmed):
+    if not confirmed or not all(complete(slot) for slot in confirmed):
+        return False
+    focus,pair=state.get('focus'),state.get('pair')
+    if focus and pair:
+        visible={(slot['Day'],slot['Name']) for slot in (focus,pair)}
+        if any((slot['Day'],slot['Name']) in visible for slot in confirmed):
+            return complete(focus) and complete(pair)
+    return True
 
 def preview_path(capture_id,preview_id=''):
     suffix='-'+preview_id if preview_id else ''
@@ -565,13 +576,14 @@ def live():
     known_live={}
     checked_announcements={}
     previous_capture=None
-    def probe(c,stop):
+    def probe(c,stop,*,exclude='',unfinished=False):
         def usable(media):
-            if not media or stop.is_set():return None
+            if not media or media.id==exclude or stop.is_set():return None
             if config.MODO_PLACAR:return media,None,False
             if retry_at.get((c,media.id),0)>time.monotonic():return None
             slot=identify_live(media,state)
-            if slot:return media,slot,False
+            if slot and (not unfinished or not slot.get('OCRHeader') and not complete(slot)):
+                return media,slot,False
 
         try:
             url=url_da_live(config.URL_LIVE) if config.MODO_PLACAR else 'https://www.youtube.com/'+c+'/live'
@@ -588,10 +600,10 @@ def live():
             now=time.monotonic()
             checked=checked_announcements.setdefault(c,{})
             recent={video for video,at in checked.items() if now-at<25}
-            announced=None if config.MODO_PLACAR else announced_video(c,state,recent)
+            announced=None if config.MODO_PLACAR else announced_video(c,state,recent,exclude=exclude,unfinished=unfinished)
             hint=announced or known_live.get(c)
             direct=url_do_video(hint)
-            if (direct and direct!=url and (channel_media is None or channel_media.id!=hint)
+            if (direct and hint!=exclude and direct!=url and (channel_media is None or channel_media.id!=hint)
                 and retry_at.get((c,hint),0)<=now):
                 if announced:checked[hint]=now
                 media=resolver(direct,parada=stop)
@@ -634,50 +646,50 @@ def live():
                 if not current:
                     label='Consulta ao YouTube instável · nova tentativa' if errors else 'Aguardando live da rodada'
                     capture_status(channel,capture_id,'youtube',label)
-                # Procurar pela Federal efetivamente no ar e pelo retorno do preferencial.
-                again=time.monotonic()+config.INTERVALO_LIVE
-                searches={}
-                search_stop=threading.Event()
-                def find_replacement(confirmed=()):
-                    nonlocal again
-                    if not current_capture():return
-                    today=state['day']
-                    federal=(slot['Name']!='FEDERAL' and
-                             any(a['Day']==today and a['Name']=='FEDERAL' for a in state['slots']) and
-                             not complete(dict(Day=today,Name='FEDERAL')))
-                    finished_rounds=bool(confirmed) and all(complete(a) for a in confirmed)
-                    if not federal and not finished_rounds and reader==channel:return
-                    if not searches and time.monotonic()>=again:
-                        again=time.monotonic()+config.INTERVALO_LIVE
-                        candidates=ordered(channel) if federal or finished_rounds else [channel]
-                        searches.update({c:pool.submit(probe,c,search_stop) for c in candidates})
-                    for c,job in list(searches.items()):
-                        if not job.done():continue
-                        del searches[c]
-                        source,item,_=job.result()
-                        if not source or source.id==media.id or not item or item.get('OCRHeader'):continue
-                        if federal and item['Name']=='FEDERAL':return source,item,c
-                        if finished_rounds and not complete(item):return source,item,c
-                        if (c==channel and reader!=channel
-                            and (item['Day'],item['Name'])==(slot['Day'],slot['Name'])):
-                            return source,item,c
-                try:
-                    playing=bool(current)
-                    while current and current_capture():
-                        media,slot,reader=current
-                        known_live[reader]=media.id
-                        preview_id=uuid4().hex
-                        capture_started=time.monotonic()
+                playing=bool(current)
+                while current and current_capture():
+                    media,slot,reader=current
+                    known_live[reader]=media.id
+                    preview_id=uuid4().hex
+                    capture_started=time.monotonic()
+                    again=capture_started+config.INTERVALO_LIVE
+                    searches={}
+                    search_stop=threading.Event()
+                    def find_replacement(confirmed=()):
+                        nonlocal again
+                        if not current_capture():return
+                        today=state['day']
+                        federal=(slot['Name']!='FEDERAL' and
+                                 any(a['Day']==today and a['Name']=='FEDERAL' for a in state['slots']) and
+                                 not complete(dict(Day=today,Name='FEDERAL')))
+                        finished=live_complete(confirmed)
+                        if not federal and not finished and reader==channel:return
+                        if not searches and time.monotonic()>=again:
+                            again=time.monotonic()+config.INTERVALO_LIVE
+                            candidates=ordered(channel) if federal or finished else [channel]
+                            searches.update({c:pool.submit(probe,c,search_stop,exclude=media.id,unfinished=finished)
+                                             for c in candidates})
+                        for c,job in list(searches.items()):
+                            if not job.done():continue
+                            del searches[c]
+                            source,item,_=job.result()
+                            if not source or not item or item.get('OCRHeader'):continue
+                            if federal and item['Name']=='FEDERAL':return source,item,c
+                            if finished and not complete(item):return source,item,c
+                            if (c==channel and reader!=channel
+                                and (item['Day'],item['Name'])==(slot['Day'],slot['Name'])):
+                                return source,item,c
+                    try:
                         current=monitor(media,channel,slot,reader,
                             find_replacement if slot else None,capture_id=capture_id,preview_id=preview_id)
-                        ended=time.monotonic()
-                        if not current and slot and ended-capture_started<5:
-                            retry_at[(reader,media.id)]=ended+30
-                    if playing and current_capture():
-                        capture_status(channel,capture_id,'youtube','Buscando sinal da live novamente')
-                finally:
-                    search_stop.set()
-                    for pending in searches.values():pending.cancel()
+                    finally:
+                        search_stop.set()
+                        for pending in searches.values():pending.cancel()
+                    ended=time.monotonic()
+                    if not current and slot and ended-capture_started<5:
+                        retry_at[(reader,media.id)]=ended+30
+                if playing and current_capture():
+                    capture_status(channel,capture_id,'youtube','Buscando sinal da live novamente')
             except Exception as ex:
                 log.warning('Live %s',type(ex).__name__)
                 capture_status(channel,capture_id,'youtube','Falha na captura · nova tentativa')
