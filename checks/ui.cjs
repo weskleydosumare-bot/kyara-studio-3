@@ -12,6 +12,16 @@ const port=18876, base='http://127.0.0.1:'+port
 const clip=process.env.KYARA_VIDEO
 const shots=process.env.KYARA_SHOTS
 const exe=path.resolve(process.env.KYARA_EXE||'Kyara-Studio-3.exe')
+async function waitState(predicate){
+ let last
+ const until=Date.now()+12000
+ while(Date.now()<until){
+  last=await (await fetch(base+'/api/state')).json()
+  if(predicate(last))return last
+  await delay(50)
+ }
+ throw Error('A central não confirmou a alteração de palpites: '+JSON.stringify(last?.Guesses))
+}
 async function test(){
  if(clip){
   fs.mkdirSync(path.join(home,'media'))
@@ -29,7 +39,8 @@ async function test(){
   assert.equal(initial.Status.engine,'Modo manual')
   assert.equal(initial.VideoReady,!!clip)
   browser=await chromium.launch({executablePath:process.env.CHROMIUM_BIN||undefined,args:['--autoplay-policy=no-user-gesture-required']})
-  const page=await browser.newPage({viewport:{width:1366,height:768}})
+  const context=await browser.newContext({viewport:{width:1366,height:768}})
+  const page=await context.newPage()
   const errors=[]
   page.on('pageerror',e=>errors.push(e.message))
   page.setDefaultTimeout(6000)
@@ -389,6 +400,7 @@ async function test(){
   await page.locator('#foot').getByText('Horário de Brasília').waitFor()
   mock.Guesses=[guess,numeric]
   await page.goto(base+'/#palpites')
+  await page.locator('#pick-inspection summary').click()
   await page.locator('#picks').getByText('Acerto · PTM · 2º prêmio').waitFor()
   assert.doesNotMatch(await page.innerText('#picks'),/BINGO/i)
   await page.locator('#pick-filter').selectOption('hit')
@@ -416,20 +428,95 @@ async function test(){
   const editor=page.locator('#guess-sheet')
   await editor.fill('0784\n087\nGrupo 22\n02 + 22\nLOOK 09:20 6307')
   await page.locator('#pick-save-status').getByText('Lista salva e atualizada na saída.').waitFor()
-  await page.waitForFunction(async()=> (await (await fetch('/api/state')).json()).Guesses.length===6)
+  await waitState(s=>s.Guesses.length===5)
   const saved=(await (await fetch(base+'/api/state')).json()).Guesses
-  assert.deepEqual(saved.map(g=>g.Value),['0784','087','22','02','22','6307'])
+  assert.deepEqual(saved.map(g=>g.Value),['0784','087','22','02-22','6307'])
   assert.equal(saved.at(-1).Slot,'LOOK 09')
-  assert.ok(await page.locator('.pick-preview-values span').count()<=4)
+  assert.equal(await page.locator('.pick-preview-row').count(),5)
+  assert.match(await page.locator('.pick-preview-row').nth(3).innerText(),/Dupla de dezenas.*02 · 22/s)
   await page.locator('#pick-files').setInputFiles({name:'palpites.txt',mimeType:'text/plain',buffer:Buffer.from('0784\n5102\nlinha de título')})
   await page.locator('#pick-save-status').getByText(/Importação concluída/).waitFor()
-  await page.waitForFunction(async()=> (await (await fetch('/api/state')).json()).Guesses.length===7)
+  await waitState(s=>s.Guesses.length===6)
   await page.locator('#pick-undo').click()
-  await page.waitForFunction(async()=> (await (await fetch('/api/state')).json()).Guesses.length===6)
+  await waitState(s=>s.Guesses.length===5)
   assert.deepEqual((await (await fetch(base+'/api/state')).json()).Guesses,saved)
   await page.reload()
   await page.waitForFunction(()=>document.querySelector('#guess-sheet').value.includes('LOOK 09 6307'))
   console.log('Meus Palpites · edição automática, importação TXT, desfazer, prévia e recarga OK')
+
+  // Texto longo da aba de referência: só modalidades e destinos seguem à saída.
+  const originalSheet=(await (await fetch(base+'/api/state')).json()).Picks
+  await editor.fill('Ainda escrevendo o roteiro')
+  await page.locator('#pick-save-status').getByText(/lista anterior foi preservada/).waitFor()
+  await page.locator('#pick-undo').click()
+  assert.equal(await editor.inputValue(),originalSheet.Text)
+  await editor.fill('Roteiro do dia 28/12/2026\nSempre apresentar com novas palavras.\nPIX 1234\n'+originalSheet.Text+'\nTG 01-08-25\nDupla de passe 02-22\nMilhar e centena 1234\n\nLOOK\nDezenas\n10 11')
+  await waitState(s=>s.Guesses.length===11)
+  await page.waitForFunction(()=>document.querySelectorAll('.pick-preview-row').length===11)
+  assert.equal(await page.locator('.pick-preview-row').count(),11)
+  assert.doesNotMatch(await page.locator('#pick-preview').innerText(),/Roteiro|Sempre|PIX/)
+  await page.locator('#pick-inspection summary').click()
+  await page.locator('#pick-round-filter').selectOption({label:'LOOK'})
+  assert.equal(await page.locator('.pick-item').count(),2)
+  await page.locator('#pick-round-filter').selectOption('')
+  await page.locator('#pick-inspection summary').click()
+  const outputPages=await page.evaluate(async()=>{
+   const {picksPage}=await import('/core.js')
+   const data={Focus:{Name:'PT',Time:'14:20'},Guesses:[...Array.from({length:8},(_,i)=>({Kind:'Dezena',Value:String(i).padStart(2,'0')})),{Kind:'Dezena',Value:'22',Game:'RIO'},{Kind:'Dezena',Value:'99',Game:'LOOK'}]}
+   return [0,12000,24000].map(Now=>picksPage({...data,Now}))
+  })
+  assert.deepEqual(outputPages.map(p=>p.values.length),[4,4,1])
+  assert.deepEqual(outputPages[2].values,['22'])
+  await page.locator('#pick-undo').click()
+  await waitState(s=>s.Guesses.length===5)
+  const baseline=await (await fetch(base+'/api/state')).json()
+  const second=await page.context().newPage()
+  second.on('pageerror',e=>errors.push(e.message))
+  await second.route('**/api/state',route=>route.fulfill({json:baseline}))
+  await second.goto(base+'/#palpites')
+  await second.waitForFunction(()=>document.querySelector('#guess-sheet').value.includes('6307'))
+  await editor.fill(baseline.Picks.Text+'\n1111')
+  await waitState(s=>s.Guesses.some(g=>g.Value==='1111'))
+  let releaseMerge,mergeStarted
+  const mergeReady=new Promise(resolve=>{mergeStarted=resolve})
+  const mergeWait=new Promise(resolve=>{releaseMerge=resolve})
+  let firstMerge=true
+  await second.route('**/api/action',async route=>{
+   if(route.request().postDataJSON()?.Op==='guess-sheet'&&firstMerge){
+    firstMerge=false
+    const response=await route.fetch()
+    mergeStarted()
+    await mergeWait
+    await route.fulfill({response})
+   }else await route.continue()
+  })
+  await second.locator('#guess-sheet').fill(baseline.Picks.Text+'\n2222')
+  await mergeReady
+  await second.locator('#guess-sheet').fill(baseline.Picks.Text+'\n3333')
+  releaseMerge()
+  await waitState(s=>{
+   const g=s.Guesses
+   return g.length===7&&g.some(x=>x.Value==='1111')&&g.some(x=>x.Value==='3333')&&!g.some(x=>x.Value==='2222')
+  })
+  await second.locator('#pick-save-status').getByText(/reunidas automaticamente/).waitFor()
+  await second.unroute('**/api/state')
+  await second.close()
+  await page.waitForFunction(()=>document.querySelector('#guess-sheet').value.includes('3333'))
+
+  // Falha de rede e recarregamento não descartam o rascunho local.
+  const merged=await (await fetch(base+'/api/state')).json()
+  await page.route('**/api/action',route=>route.abort('failed'))
+  await editor.fill(merged.Picks.Text+'\n4444')
+  await page.waitForFunction(()=>Object.keys(localStorage).some(k=>k.startsWith('kyara3:palpites:rascunho:')&&localStorage.getItem(k).includes('4444')))
+  await page.reload()
+  await page.waitForFunction(()=>document.querySelector('#guess-sheet').value.includes('4444'))
+  await page.unroute('**/api/action')
+  await waitState(s=>s.Guesses.some(g=>g.Value==='4444'))
+  await page.locator('.pick-history summary').click()
+  await page.locator(`[data-pick-restore="${originalSheet.Revision}"]`).first().click()
+  await waitState(s=>s.Guesses.length===5)
+  assert.deepEqual((await (await fetch(base+'/api/state')).json()).Guesses,saved)
+  console.log('Meus Palpites · texto livre, combinações, duas janelas, rascunho e restauração aprovados')
 
   const silentWav=Buffer.alloc(16044)
   silentWav.write('RIFF',0);silentWav.writeUInt32LE(16036,4);silentWav.write('WAVEfmt ',8)

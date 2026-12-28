@@ -6,14 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 )
 
-const guessHistoryLimit = 12
+const guessHistoryLimit = 100
 
 type guessEdit struct {
 	Day      string
@@ -25,24 +23,32 @@ type guessEdit struct {
 }
 
 type guessEditSummary struct {
-	At      int64
-	Added   int
-	Removed int
+	At       int64
+	Added    int
+	Removed  int
+	Count    int
+	Revision string
 }
 
 type guessSheet struct {
-	Text     string
-	Revision string
-	CanUndo  bool
-	History  []guessEditSummary
+	Text          string
+	Revision      string
+	CanUndo       bool
+	History       []guessEditSummary
+	Ignored       []int
+	Duplicates    int
+	SavedAt       int64
+	Merged        bool
+	MergeBase     []Guess `json:",omitempty"`
+	MergeRevision string  `json:",omitempty"`
 }
 
 type guessIdentity struct {
-	Kind, Value, Slot string
+	Kind, Value, Slot, Game, Time string
 }
 
 func (g Guess) identity() guessIdentity {
-	return guessIdentity{g.Kind, g.Value, g.Slot}
+	return guessIdentity{g.Kind, g.Value, g.Slot, g.Game, g.Time}
 }
 
 func guessesForDay(guesses []Guess, date string) []Guess {
@@ -68,11 +74,13 @@ func formatGuessLines(guesses []Guess) string {
 	lines := make([]string, 0, len(guesses))
 	for _, g := range guesses {
 		value := g.Value
-		if g.Kind == "Grupo" {
-			value = "Grupo " + value
+		if g.Kind == "Grupo" || guessCombination(g.Kind) != 0 {
+			value = g.Kind + " " + value
 		}
 		if g.Slot != "" {
 			value = g.Slot + " " + value
+		} else {
+			value = strings.TrimSpace(strings.Join([]string{g.Game, g.Time, value}, " "))
 		}
 		lines = append(lines, value)
 	}
@@ -88,143 +96,151 @@ func (s *Studio) guessSheet(date string, today []Guess) guessSheet {
 		}
 		if len(sheet.History) == 0 {
 			sheet.CanUndo = edit.After == sheet.Revision
+			sheet.SavedAt = edit.At
 		}
-		sheet.History = append(sheet.History, guessEditSummary{At: edit.At, Added: edit.Added, Removed: edit.Removed})
+		items := today
+		if i+1 < len(s.GuessEdits) {
+			items = s.GuessEdits[i+1].Previous
+		}
+		sheet.History = append(sheet.History, guessEditSummary{At: edit.At, Added: edit.Added, Removed: edit.Removed, Count: len(items), Revision: edit.After})
+	}
+	if s.guessNotice.Day == date {
+		sheet.Ignored, sheet.Duplicates = s.guessNotice.Ignored, s.guessNotice.Duplicates
+		sheet.Merged = s.guessNotice.Merged
+		if sheet.Merged {
+			sheet.MergeBase = s.guessNotice.MergeBase
+			sheet.MergeRevision = guessRevision(date, sheet.MergeBase)
+		}
 	}
 	return sheet
 }
 
-var guessClock = regexp.MustCompile(`^([0-9]{1,2}):([0-9]{2})(?:[ \t]+|$)`)
-var lookHour = regexp.MustCompile(`^([0-9]{2})[ \t]+`)
-var guessType = regexp.MustCompile(`(?i)^(grupo|dezena|centena|milhar)(?:[ \t]+|[ \t]*:[ \t]*)`)
-
-func guessScope(line string, agenda []Slot, date string) (string, string, error) {
-	line = strings.ToUpper(strings.TrimSpace(line))
-	family := ""
-	candidate := ""
-	for _, slot := range agenda {
-		if slot.Day == date && strings.HasPrefix(line, slot.Name+" ") && len(slot.Name) > len(candidate) {
-			candidate = slot.Name
-		}
+func (s *Studio) saveGuessSheetMerged(date, text, revision string, base []Guess, now time.Time) error {
+	current := guessesForDay(s.Guesses, date)
+	if revision == guessRevision(date, current) {
+		return s.saveGuessSheet(date, text, revision, now)
 	}
-	if candidate != "" {
-		line = strings.TrimSpace(strings.TrimPrefix(line, candidate))
-	} else {
-		for _, name := range []string{"LOOK", "RIO"} {
-			if strings.HasPrefix(line, name+" ") {
-				family = name
-				line = strings.TrimSpace(strings.TrimPrefix(line, name))
-				break
-			}
-		}
+	if base == nil || len(base) > 500 || guessRevision(date, base) != revision {
+		return errGuessSheetChanged
 	}
-	clock := ""
-	if parts := guessClock.FindStringSubmatch(line); parts != nil {
-		hour := parts[1]
-		if len(hour) == 1 {
-			hour = "0" + hour
-		}
-		clock = hour + ":" + parts[2]
-		if _, err := time.Parse("15:04", clock); err != nil {
-			return "", "", errors.New("horário inválido")
-		}
-		line = strings.TrimSpace(strings.TrimPrefix(line, parts[0]))
-		if family == "LOOK" {
-			candidate = "LOOK " + clock[:2]
-		}
-	} else if family == "LOOK" {
-		if parts := lookHour.FindStringSubmatch(line); parts != nil {
-			candidate = "LOOK " + parts[1]
-			line = strings.TrimSpace(strings.TrimPrefix(line, parts[0]))
-		}
-	}
-	if candidate == "" && family == "" && clock == "" {
-		return "", line, nil
-	}
-	matches := []Slot{}
-	for _, slot := range agenda {
-		if slot.Day != date {
-			continue
-		}
-		if candidate != "" {
-			if slot.Name == candidate {
-				matches = append(matches, slot)
-			}
-		} else if (family != "RIO" || !slot.look()) && clock == slot.Time {
-			matches = append(matches, slot)
-		}
-	}
-	if len(matches) != 1 {
-		return "", "", errors.New("indique uma rodada de hoje, como LOOK 09:20 ou PT")
-	}
-	return matches[0].Name, line, nil
-}
-
-func parseGuessLine(line string, agenda []Slot, date string) ([]Guess, error) {
-	slot, numbers, err := guessScope(line, agenda, date)
+	parsed, err := interpretGuessText(text, s.agenda(now), date)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	kind := ""
-	if parts := guessType.FindStringSubmatch(numbers); parts != nil {
-		kind = map[string]string{"GRUPO": "Grupo", "DEZENA": "Dezena", "CENTENA": "Centena", "MILHAR": "Milhar"}[parts[1]]
-		numbers = strings.TrimSpace(strings.TrimPrefix(numbers, parts[0]))
+	if strings.TrimSpace(text) != "" && len(parsed.Items) == 0 {
+		return errors.New("Aguardando um palpite reconhecível. A lista anterior foi preservada.")
 	}
-	tokens := strings.FieldsFunc(numbers, func(r rune) bool {
-		return unicode.IsSpace(r) || strings.ContainsRune("+,;", r)
-	})
-	if len(tokens) == 0 {
-		return nil, errors.New("digite um número")
+	before, wanted := map[guessIdentity]bool{}, map[guessIdentity]bool{}
+	for _, g := range base {
+		before[g.identity()] = true
 	}
-	guesses := make([]Guess, 0, len(tokens))
-	for _, value := range tokens {
-		inputKind := kind
-		if inputKind == "" {
-			inputKind = map[int]string{2: "Dezena", 3: "Centena", 4: "Milhar"}[len(value)]
+	for _, g := range parsed.Items {
+		wanted[g.identity()] = true
+	}
+	merged := []Guess{}
+	for _, g := range current {
+		if !before[g.identity()] || wanted[g.identity()] {
+			merged = append(merged, g)
 		}
-		if inputKind == "Grupo" && len(value) == 1 {
-			value = "0" + value
-		}
-		g := Guess{Day: date, Kind: inputKind, Value: value, Slot: slot}
-		if !validGuess(g) {
-			return nil, errors.New("use dezena, centena, milhar ou grupo de 01 a 25")
-		}
-		guesses = append(guesses, g)
 	}
-	return guesses, nil
+	for _, g := range parsed.Items {
+		if !before[g.identity()] {
+			merged = append(merged, g)
+		}
+	}
+	if err = s.saveGuessSheet(date, formatGuessLines(merged), guessRevision(date, current), now); err == nil {
+		// The submitting window may still be typing. Return its own accepted
+		// branch as a merge base, without adopting concurrent additions as deletions.
+		registered := map[guessIdentity]Guess{}
+		for _, g := range base {
+			registered[g.identity()] = g
+		}
+		for _, g := range guessesForDay(s.Guesses, date) {
+			registered[g.identity()] = g
+		}
+		for i, g := range parsed.Items {
+			parsed.Items[i] = registered[g.identity()]
+		}
+		s.guessNotice = guessParseNotice{Day: date, Ignored: parsed.Ignored, Duplicates: parsed.Duplicates, Merged: true, MergeBase: parsed.Items}
+	}
+	return err
 }
 
-func parseGuessText(text string, agenda []Slot, date string, imported bool) ([]Guess, int, error) {
-	seen := make(map[guessIdentity]bool)
-	var guesses []Guess
-	ignored := 0
-	lineNumber := 0
-	for line := range strings.SplitSeq(strings.TrimPrefix(text, "\ufeff"), "\n") {
-		lineNumber++
-		line = strings.TrimSpace(line)
-		if line == "" {
+func (s *Studio) restoreGuessSheet(date, revision, target string, now time.Time) error {
+	if date != day(now) || revision != guessRevision(date, guessesForDay(s.Guesses, date)) {
+		return errGuessSheetChanged
+	}
+	for i, e := range s.GuessEdits {
+		if e.Day != date || e.After != target {
 			continue
 		}
-		parsed, err := parseGuessLine(line, agenda, date)
-		if err != nil {
-			if imported {
-				ignored++
+		items := guessesForDay(s.Guesses, date)
+		if i+1 < len(s.GuessEdits) {
+			items = s.GuessEdits[i+1].Previous
+		} else if target != revision {
+			return errors.New("Esta revisão não está mais disponível.")
+		}
+		return s.saveGuessSheet(date, formatGuessLines(items), revision, now)
+	}
+	return errors.New("Esta revisão não está mais disponível.")
+}
+
+func (s *Studio) fillCombinationHits(z *State, firstPublished map[string]int64) {
+	for _, g := range z.Guesses {
+		if guessCombination(g.Kind) == 0 {
+			continue
+		}
+		parts := strings.Split(g.Value, "-")
+		rounds := map[string]map[string]Result{}
+		for _, r := range z.Results {
+			if !guessApplies(g, r) {
 				continue
 			}
-			return nil, ignored, fmt.Errorf("Linha %d. %s.", lineNumber, err)
-		}
-		for _, g := range parsed {
-			id := g.identity()
-			if !seen[id] {
-				seen[id] = true
-				guesses = append(guesses, g)
+			value := r.Number
+			if guessGroupCombination(g.Kind) {
+				value = fmt.Sprintf("%02d", r.Group)
+			} else if len(value) >= 2 {
+				value = value[len(value)-2:]
+			}
+			if !slices.Contains(parts, value) {
+				continue
+			}
+			if rounds[r.Name] == nil {
+				rounds[r.Name] = map[string]Result{}
+			}
+			previous, exists := rounds[r.Name][value]
+			if !exists || r.Prize < previous.Prize {
+				rounds[r.Name][value] = r
 			}
 		}
-		if len(guesses) > 300 {
-			return nil, ignored, errors.New("A lista aceita até 300 palpites por dia.")
+		names := []string{}
+		for name := range rounds {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		for _, name := range names {
+			found := rounds[name]
+			if len(found) != len(parts) {
+				continue
+			}
+			var chosen Result
+			for _, part := range parts {
+				r := found[part]
+				if chosen.Prize == 0 || r.Prize < chosen.Prize {
+					chosen = r
+				}
+			}
+			placed := g.PlacedAt
+			if placed == 0 {
+				placed = g.ID
+			}
+			if placed >= firstPublished[name] {
+				z.LateHits = append(z.LateHits, Hit{g, chosen, false})
+			} else {
+				z.Hits = append(z.Hits, Hit{g, chosen, chosen.Prize == 1})
+			}
 		}
 	}
-	return guesses, ignored, nil
 }
 
 var errGuessSheetChanged = errors.New("A lista mudou em outra janela. Confira o texto e tente salvar novamente.")
@@ -237,10 +253,15 @@ func (s *Studio) saveGuessSheet(date, text, revision string, now time.Time) erro
 	if revision != guessRevision(date, before) {
 		return errGuessSheetChanged
 	}
-	after, _, err := parseGuessText(text, s.agenda(now), date, false)
+	parsed, err := interpretGuessText(text, s.agenda(now), date)
 	if err != nil {
 		return err
 	}
+	if strings.TrimSpace(text) != "" && len(parsed.Items) == 0 {
+		return errors.New("Aguardando um palpite reconhecível. A lista anterior foi preservada.")
+	}
+	after := parsed.Items
+	s.guessNotice = guessParseNotice{Day: date, Ignored: parsed.Ignored, Duplicates: parsed.Duplicates}
 	registered := make(map[guessIdentity]Guess, len(before))
 	for _, g := range before {
 		registered[g.identity()] = g

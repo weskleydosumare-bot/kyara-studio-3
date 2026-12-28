@@ -597,13 +597,14 @@ def native(model_dir):
         local=LocalReader()
         local.board=reader
         with tempfile.TemporaryDirectory() as tmp:
-            photo=Path(tmp)/'palpites.png'
             scanned=Path(tmp)/'palpites-digitalizados.pdf'
-            cv2.imwrite(str(photo),image)
             Image.fromarray(cv2.cvtColor(image,cv2.COLOR_BGR2RGB)).save(scanned)
-            with patch('palpites_ocr.LocalReader',return_value=local):
-                output=read_guess_file(str(Path(__file__).resolve().parents[1]/'motor'),str(photo),'image/png')
-            assert output.upper().splitlines()==expected, output
+            for ext,mime in [('png','image/png'),('jpg','image/jpeg'),('webp','image/webp')]:
+                photo=Path(tmp)/('palpites.'+ext)
+                cv2.imwrite(str(photo),image)
+                with patch('palpites_ocr.LocalReader',return_value=local):
+                    output=read_guess_file(str(Path(__file__).resolve().parents[1]/'motor'),str(photo),mime)
+                assert output.upper().splitlines()==expected, (ext,output)
             output=pdf_text(str(scanned),local)
             assert output.upper().splitlines()==expected, output
         print('Meus Palpites · OCR local de foto e PDF digitalizado',flush=True)

@@ -6,7 +6,10 @@ export const face=g=>`<img class="face" src="/bichos/${pad(g)}.png" alt="${anima
 export const date=d=>d.split('-').reverse().join('/');
 export const key=a=>a.Day+'/'+a.Name;
 export const time=a=>Date.parse(a.Day+'T'+a.Time+':00-03:00');
-export const guess=g=>g.Kind=='Grupo'?animals[+g.Value]:g.Value;
+export const guess=g=>g.Kind=='Grupo'?animals[+g.Value]:g.Value.replaceAll('-',' · ');
+export const guessScope=(g,r)=>!(g.Slot&&g.Slot!==r.Name||g.Time&&g.Time!==r.Time||g.Game==='LOOK'&&!r.Name.startsWith('LOOK')||g.Game==='FEDERAL'&&r.Name!=='FEDERAL'||g.Game==='RIO'&&(r.Name.startsWith('LOOK')||r.Name==='FEDERAL'));
+export const guessGroup=g=>g.Kind==='Grupo'?+g.Value:['Dezena','Centena','Milhar'].includes(g.Kind)?Math.floor(((+g.Value.slice(-2)||100)-1)/4)+1:0;
+export const guessLine=g=>[g.Slot||[g.Game,g.Time].filter(Boolean).join(' '),g.Kind==='Grupo'||g.Kind.startsWith('Dupla')||g.Kind.startsWith('Terno')?g.Kind:'',g.Value].filter(Boolean).join(' ');
 export const count=(a,now)=>{if(!a)return '––:––:––';let s=Math.max(0,Math.ceil((time(a)-now)/1000));return [Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(pad).join(':')};
 export const brand=`<div class="brand"><svg viewBox="0 0 42 42" aria-hidden="true"><path fill="#2ce4c0" d="M7 4h10v13L29 4h12L23 22l-6 6v10H7z"/><path fill="#ffc856" d="M21 28l7-7 13 17H29z"/></svg><strong>KYARA</strong></div>`;
 export async function state(action){
@@ -14,7 +17,7 @@ export async function state(action){
   ?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(action)}
   :{cache:'no-store',signal:AbortSignal.timeout(4000)}
  if(action?.Op==='channel')options.signal=AbortSignal.timeout(6000)
- if(action?.Op==='guess-sheet'||action?.Op==='guess-undo')options.signal=AbortSignal.timeout(12000)
+ if(['guess-sheet','guess-undo','guess-restore'].includes(action?.Op))options.signal=AbortSignal.timeout(12000)
  if(action?.Op==='guess-sheet'&&document.hidden)options.keepalive=true
  const r=await fetch(action?'/api/action':'/api/state',options)
  if(!r.ok)throw Error(await r.text())
@@ -28,7 +31,7 @@ export function cycle(list,n,ms=8000){
 }
 export function picksPage(data,preview=false){
  const rounds=[data.Focus,data.Pair].filter(Boolean)
- const visible=(data.Guesses||[]).filter(g=>!g.Slot||rounds.some(r=>r.Name===g.Slot)||preview&&!rounds.length)
+ const visible=(data.Guesses||[]).filter(g=>(!g.Slot&&!g.Game&&!g.Time)||rounds.some(r=>guessScope(g,r))||preview&&!rounds.length)
  const values=[...new Set(visible.map(guess))]
  const pages=Math.max(1,Math.ceil(values.length/4))
  const index=Math.floor(data.Now/12000)%pages

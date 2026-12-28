@@ -42,6 +42,7 @@ type Guess struct {
 	ID                     int64
 	PlacedAt               int64 `json:",omitempty"`
 	Day, Kind, Value, Slot string
+	Game, Time             string `json:",omitempty"`
 }
 type Hit struct {
 	Guess  Guess
@@ -75,6 +76,7 @@ type Studio struct {
 	recovery     guardianRecovery
 	guardian     guardianJournal
 	verification resultVerification
+	guessNotice  guessParseNotice
 	guardianOCR  sync.Mutex
 	guardianAI   sync.Mutex
 	guessImport  sync.Mutex
@@ -224,7 +226,7 @@ func group(n string) int {
 	return (x-1)/4 + 1
 }
 func match(g Guess, r Result) (bool, bool) {
-	if g.Day != r.Day || g.Slot != "" && g.Slot != r.Name || r.Name == "FEDERAL" && r.Prize > 5 {
+	if !guessApplies(g, r) || guessCombination(g.Kind) != 0 {
 		return false, false
 	}
 	first := r.Prize == 1
@@ -368,6 +370,7 @@ func (s *Studio) fillDisplay(z *State, now time.Time) {
 			}
 		}
 	}
+	s.fillCombinationHits(z, firstPublished)
 	z.Delays = s.rankings(now)
 	if file, err := os.Stat(filepath.Join(s.dir, "media", "kiara.webm")); err == nil && file.Mode().IsRegular() && file.Size() > 0 {
 		z.VideoReady = true
@@ -384,6 +387,21 @@ func absDuration(v time.Duration) time.Duration {
 var digits = regexp.MustCompile("^[0-9]+$")
 
 func validGuess(g Guess) bool {
+	if !validGuessScope(g) {
+		return false
+	}
+	if size := guessCombination(g.Kind); size != 0 {
+		parts := strings.Split(g.Value, "-")
+		if len(parts) != size {
+			return false
+		}
+		for i, part := range parts {
+			if len(part) != 2 || !digits.MatchString(part) || i > 0 && parts[i-1] >= part || guessGroupCombination(g.Kind) && (part < "01" || part > "25") {
+				return false
+			}
+		}
+		return true
+	}
 	n := map[string]int{"Grupo": 2, "Dezena": 2, "Centena": 3, "Milhar": 4}[g.Kind]
 	return len(g.Value) == n && digits.MatchString(g.Value) && (g.Kind != "Grupo" || g.Value >= "01" && g.Value <= "25")
 }
@@ -395,8 +413,11 @@ func (s *Studio) guess(g Guess, now time.Time) error {
 	g.Day = day(now)
 	g.PlacedAt = now.UnixMilli()
 	g.ID = g.PlacedAt
+	if len(guessesForDay(s.Guesses, g.Day)) >= 500 {
+		return errors.New("A lista aceita até 500 palpites por dia.")
+	}
 	for _, v := range s.Guesses {
-		if v.Day == g.Day && v.Kind == g.Kind && v.Value == g.Value && v.Slot == g.Slot {
+		if v.Day == g.Day && v.identity() == g.identity() {
 			return errors.New("Este palpite já está na lista.")
 		}
 		if v.ID >= g.ID {
