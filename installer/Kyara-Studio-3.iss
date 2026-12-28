@@ -24,6 +24,7 @@ ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
 CloseApplications=no
 RestartApplications=no
+UninstallDisplayName={#KyaraName}
 UninstallDisplayIcon={app}\Kyara.ico
 OutputDir=..\dist
 OutputBaseFilename=Kyara-Studio-3-Setup
