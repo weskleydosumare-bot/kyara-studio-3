@@ -126,7 +126,9 @@ class OCRTests(unittest.TestCase):
         self.assertEqual(send.call_count,7)
         self.assertEqual(delay.call_args_list,[call(1),call(2),call(4),call(8),call(8)])
         self.assertEqual(adapter.sync.call_args_list,[call(current),call(current)])
-        status.assert_called_once_with('obs','Conectado · GDI+ verificado')
+        self.assertEqual([entry for entry in status.call_args_list if entry.args[0]=='obs'],
+                         [call('obs','Conectado · GDI+ verificado')])
+        status.assert_any_call('obsPulse','')
 
     def test_all_channel_layouts(self):
         for index, channel in enumerate(CHANNELS):

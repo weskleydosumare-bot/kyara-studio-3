@@ -39,7 +39,7 @@ def run():
             return [type('Segment',(),{'text':'zero um nove quatro'})()],None
     main.whisper=MockVoice()
     main.state={'prefs':{'Voice':True}}
-    main.report=lambda *args:None
+    main.report=lambda *args,**kwargs:None
     q.put((np.zeros(48000,dtype=np.float32),1.5))
     main.speak(q,out,end)
     assert out.get_nowait()==({'0194'},1.5)
@@ -196,6 +196,26 @@ print('Federal 7/7, reserva e sexto canal OK')
 
 # Uma live da LOOK já está em exibição quando a Federal entra no ar.
 from unittest.mock import patch
+
+def guardian_progress():
+    sent=[]
+    clock=[100]
+    def notify(key,value):
+        sent.append((key,value))
+        return True
+    with patch.object(main.time,'monotonic',side_effect=lambda:clock[0]):
+        pulse=main.heartbeat(notify,'readerPulse',5)
+        pulse();pulse()
+        clock[0]=104;pulse()
+        assert sent==[('readerPulse','')]
+        clock[0]=105;pulse()
+        assert len(sent)==2
+        # A confirmação do servidor é necessária para espaçar os sinais.
+        retry=main.heartbeat(lambda *args:None,'readerPulse')
+        retry();retry()
+    print('Guardian · sinal de progresso limitado à própria rotina e sem dados da live')
+
+guardian_progress()
 import time
 
 with patch.object(main.time,'monotonic',side_effect=[0,2]):
