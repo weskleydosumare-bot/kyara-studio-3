@@ -276,6 +276,8 @@ func (s *Studio) recoveryReport(now time.Time) recoveryReport {
 		report.State = "Atualização em andamento"
 	case len(g.events) > 0 && g.events[len(g.events)-1].State == "Verificando":
 		report.State = "Verificando o retorno após reinício"
+	case h.engine == "Falha ao encerrar leitor · aguardando liberação":
+		report.State = "Aguardando a liberação do leitor antigo"
 	case h.ready == 0 || h.engine != "Pronto":
 		report.State = "Aguardando o supervisor preparar o motor"
 	case report.Issue != "" && (left == 0 || now.Before(next)):
