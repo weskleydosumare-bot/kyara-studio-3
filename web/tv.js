@@ -1,4 +1,4 @@
-import {$,brand,state,animals,esc,pad,date,face,key,time,guess,count,html,cycle,picksPage} from './core.js'
+import {$,brand,state,animals,esc,pad,date,face,key,time,guess,count,html,cycle,picksPage,partner} from './core.js'
 const demo=new URLSearchParams(location.search).get('ensaio');
 const path=location.pathname;
 const requested=new URLSearchParams(location.search).get('rodada');
@@ -7,7 +7,7 @@ function review(z){
  const a=z.Schedule.find(s=>s.Name===requested&&s.Day===z.Day)
  if(!a)return z
  z.Focus=a
- z.Pair=z.Schedule.find(s=>s.Day===a.Day&&s.Name.startsWith('LOOK ')!==a.Name.startsWith('LOOK ')&&Math.abs(time(s)-time(a))<=600000)
+ z.Pair=partner(z,a)
  const total=z.Results.filter(r=>key(r)===key(a)||z.Pair&&key(r)===key(z.Pair)).length
  z.Stage=total===(z.Pair?14:7)?'Concluída':'Apuração'
  z.Scene='resultados'
@@ -61,7 +61,7 @@ window.addEventListener('obsSourceActiveChanged',event=>{
 })
 function waiting(z){
  const next=z.Next
- const alongside=next&&z.Schedule.find(s=>s.Day===next.Day&&s.Time===next.Time&&s.Name.startsWith('LOOK ')!==next.Name.startsWith('LOOK '))
+ const alongside=partner(z,next)
  const label=alongside?(next.Name.startsWith('LOOK ')?alongside.Name:next.Name)+' + LOOK':next?.Name?.replace(/^LOOK [0-9]{2}$/, 'LOOK')
  $('#upcoming').textContent=next?(next.Day!==z.Day?'Amanhã':'Próxima rodada'):'Agenda'
  $('#round-title').classList.toggle('joint',!!alongside||label?.length>7)

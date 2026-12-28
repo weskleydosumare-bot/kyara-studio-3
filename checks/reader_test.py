@@ -543,3 +543,31 @@ def placar_generico():
 
 placar_generico()
 print('Placar genérico confirma imagem com voz e OCR de alta confiança, sem repetir o envio')
+
+
+def live_video_priority():
+    from stream_capture import TempoConsultaYouTube
+    class EndTest(BaseException):pass
+    reader=CHANNELS[0]
+    slot=dict(lk,Source='Canal · '+reader,Video='AbC_0123-xY')
+    direct='https://www.youtube.com/watch?v='+slot['Video']
+    snapshot={'day':slot['Day'],'focus':slot,'slots':[slot],'results':[],
+              'prefs':{'Running':True,'Channel':reader}}
+    for failure in (False,True):
+        attempts=[]
+        def resolve(address,*,parada):
+            attempts.append(address)
+            if address==direct and failure:raise TempoConsultaYouTube('vídeo demorou')
+            return Midia(slot['Video'],(),title='LOOK 21:20 26/12/26')
+        def start(media,*args,**kwargs):
+            assert media.announced!=failure
+            raise EndTest
+        with patch.object(main,'state',snapshot),patch.object(main,'ordered',return_value=[reader]), \
+             patch.object(main,'resolver',resolve),patch.object(main,'monitor',start):
+            try:main.live()
+            except EndTest:pass
+        assert attempts==[direct]+(['https://www.youtube.com/'+reader+'/live'] if failure else [])
+
+
+live_video_priority()
+print('Vídeo da dupla tem prioridade e /live assume depois de um timeout')

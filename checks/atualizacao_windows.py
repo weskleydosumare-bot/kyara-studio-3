@@ -88,8 +88,12 @@ def applied(exe, *, broken):
             assert (profile / "estudio.json").read_bytes() == preferences
             assert (stage / "concluido").is_file()
             backup = root / (exe.name + ".anterior")
+            manifest = root / "SHA512.txt"
             if not broken:
                 assert backup.read_bytes() == installed
+                assert manifest.read_text().split() == [hashlib.sha512(installed).hexdigest(), exe.name]
+            else:
+                assert not manifest.exists()
         finally:
             shutdown(base)
             for proc in (parent, helper):

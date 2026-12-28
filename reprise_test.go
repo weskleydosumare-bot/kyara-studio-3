@@ -54,7 +54,7 @@ func TestRepriseComToxiproxy(t *testing.T) {
 		t.Fatal(err)
 	}
 	studio := &Studio{
-		Data: defaults(), dir: profile, mode: "auto", manual: true,
+		Data: defaults(), dir: profile, mode: "auto",
 		password: rand.Text(), token: rand.Text(), bootID: rand.Text(), captureID: rand.Text(),
 		status: map[string]string{},
 	}

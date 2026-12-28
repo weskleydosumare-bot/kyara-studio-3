@@ -16,7 +16,7 @@ import (
 	_ "time/tzdata"
 )
 
-const version = "3.0.0"
+const version = "3.0.1"
 const handle = "@BomPalpiteOficial"
 
 const (
@@ -105,6 +105,7 @@ type Studio struct {
 	retry, quit                         chan struct{}
 }
 type State struct {
+	Partners   map[string]string `json:",omitempty"`
 	Delays     map[string]Ranking
 	VideoReady bool
 	Channels   []string
@@ -260,7 +261,12 @@ func (s *Studio) snapshot(now time.Time, display bool) State {
 			z.Results = append(z.Results, r)
 		}
 	}
+	pairs := pairedSlots(z.Schedule)
 	if display {
+		z.Partners = make(map[string]string, len(pairs))
+		for k, other := range pairs {
+			z.Partners[k] = other.key()
+		}
 		z.Status = s.displayStatus()
 		s.fillDisplay(&z, now)
 	}
@@ -301,7 +307,7 @@ func (s *Studio) snapshot(now time.Time, display bool) State {
 		if len(s.liveRounds) > 1 {
 			pair = &s.liveRounds[1]
 		} else {
-			pair = scheduledPartner(*focus, z.Schedule, now, true)
+			pair = partner(*focus, pairs)
 		}
 		last, finished := completedPositions(z.Results, *focus, pair)
 		inWindow := z.Focus != nil && (z.Focus.key() == focus.key() || pair != nil && z.Focus.key() == pair.key())
@@ -316,7 +322,7 @@ func (s *Studio) snapshot(now time.Time, display bool) State {
 		return z
 	}
 	if !live {
-		z.Pair = scheduledPartner(*z.Focus, z.Schedule, now, false)
+		z.Pair = partner(*z.Focus, pairs)
 		_, complete = completedPositions(z.Results, *z.Focus, z.Pair)
 	}
 	start := z.Focus.start()
@@ -333,20 +339,6 @@ func (s *Studio) snapshot(now time.Time, display bool) State {
 		z.Stage = "Apuração"
 	}
 	return z
-}
-
-func scheduledPartner(focus Slot, schedule []Slot, now time.Time, live bool) *Slot {
-	for _, candidate := range schedule {
-		if live && !focus.rio() && !candidate.rio() {
-			continue
-		}
-		if candidate.Day == focus.Day && candidate.look() != focus.look() &&
-			(!candidate.start().After(now.Add(roundPreparation)) || candidate.Time == focus.Time) &&
-			absDuration(candidate.start().Sub(focus.start())) <= 10*time.Minute {
-			return &candidate
-		}
-	}
-	return nil
 }
 
 func completedPositions(results []Result, focus Slot, pair *Slot) (int64, bool) {
@@ -604,7 +596,13 @@ func (s *Studio) setScene(mode string, now time.Time) {
 	if mode == "auto" {
 		return
 	}
-	for _, a := range s.agenda(now.In(zone)) {
+	schedule := s.agenda(now.In(zone))
+	pairs := pairedSlots(schedule)
+	for _, a := range schedule {
+		// A segunda hora da mesma dupla não inicia outra preparação.
+		if other, ok := pairs[a.key()]; ok && other.start().Before(a.start()) {
+			continue
+		}
 		prepare := a.start().Add(-roundPreparation)
 		if prepare.After(now) {
 			s.autoAt = prepare

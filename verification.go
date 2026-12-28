@@ -182,25 +182,20 @@ func verifyResultDay(now time.Time, date string, schedule []Slot, results []Resu
 		d.Slots = append(d.Slots, row)
 	}
 	sort.Slice(d.Slots, func(i, j int) bool { return d.Slots[i].Time+d.Slots[i].Name < d.Slots[j].Time+d.Slots[j].Name })
-	used := map[string]bool{}
+	pairs := pairedSlots(slices.Collect(maps.Values(slots)))
+	byKey := map[string]verificationSlot{}
+	for _, slot := range d.Slots {
+		byKey[slot.key()] = slot
+	}
 	for _, rio := range d.Slots {
 		if !rio.rio() {
 			continue
 		}
-		best := -1
-		for i, look := range d.Slots {
-			if !look.look() || used[look.key()] || absDuration(rio.start().Sub(look.start())) > 10*time.Minute {
-				continue
-			}
-			if best < 0 || absDuration(rio.start().Sub(look.start())) < absDuration(rio.start().Sub(d.Slots[best].start())) {
-				best = i
-			}
-		}
-		if best < 0 {
+		partner, ok := pairs[rio.key()]
+		if !ok {
 			continue
 		}
-		look := d.Slots[best]
-		used[look.key()] = true
+		look := byKey[partner.key()]
 		pair := verificationPair{Rio: rio.Name, Look: look.Name, RioTime: rio.Time, LookTime: look.Time, RioCount: rio.Count, LookCount: look.Count, State: "Agendada"}
 		pair.RioOCR, pair.LookOCR = rio.OCRCount, look.OCRCount
 		if rio.Count == 7 && look.Count == 7 {

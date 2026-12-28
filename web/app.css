@@ -208,3 +208,8 @@ a.slot{color:inherit;text-decoration:none}a.slot:hover{background:#12304a;border
 #guardian-ultima,#guardian-conexao,#guardian-ocr-out,#atualizacao-status,#atualizacao-comprovacao{overflow-wrap:anywhere}
 @media(max-width:950px){.guardian-top,.guardian-columns{grid-template-columns:1fr}}
 @media(max-width:430px){#guardian-lab .field{display:grid;grid-template-columns:1fr 1fr}#guardian-lab .field label:first-child{grid-column:span 2}}
+#guardian-program{margin-bottom:16px}
+#guardian-program .row,.switch{flex-wrap:wrap}
+#program-history a{flex-shrink:0}
+#program-history .guardian-row{flex-wrap:wrap}
+.slot time{overflow-wrap:normal;line-height:1.15}

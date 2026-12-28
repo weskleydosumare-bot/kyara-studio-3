@@ -5,6 +5,10 @@ export const pad=n=>String(n).padStart(2,'0');
 export const face=g=>`<img class="face" src="/bichos/${pad(g)}.png" alt="${animals[+g]}">`;
 export const date=d=>d.split('-').reverse().join('/');
 export const key=a=>a.Day+'/'+a.Name;
+export function partner(z,s){
+ const other=s&&z.Partners?.[key(s)]
+ return other?z.Schedule.find(a=>key(a)===other):undefined
+}
 export const time=a=>Date.parse(a.Day+'T'+a.Time+':00-03:00');
 export const guess=g=>g.Kind=='Grupo'?animals[+g.Value]:g.Value.replaceAll('-',' · ');
 export const guessScope=(g,r)=>!(g.Slot&&g.Slot!==r.Name||g.Time&&g.Time!==r.Time||g.Game==='LOOK'&&!r.Name.startsWith('LOOK')||g.Game==='FEDERAL'&&r.Name!=='FEDERAL'||g.Game==='RIO'&&(r.Name.startsWith('LOOK')||r.Name==='FEDERAL'));

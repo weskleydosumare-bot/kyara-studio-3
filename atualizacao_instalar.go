@@ -220,7 +220,9 @@ func (s *Studio) installUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	started = true
+	s.Lock()
 	s.updating = true
+	s.Unlock()
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusAccepted)
 	json.NewEncoder(w).Encode(map[string]string{"Version": info.Latest, "SHA512": digest, "BootID": s.bootID})
@@ -356,6 +358,42 @@ func exchangeUpdate(target, candidate, backup string, launch func() error) error
 	return nil
 }
 
+// Atualize somente o manifesto desta aplicação, depois de conferir a reabertura.
+// Um manifesto de outro produto na pasta de downloads não pertence à Kyara.
+func updateManifest(target, expected string) error {
+	if !strings.EqualFold(filepath.Base(target), updateExe) {
+		return nil
+	}
+	actual, err := executableDigest(target)
+	if err != nil || !strings.EqualFold(actual, expected) {
+		return errors.New("SHA-512 da nova central não confirmado")
+	}
+	parent := filepath.Dir(target)
+	manifest := filepath.Join(parent, "SHA512.txt")
+	if info, err := os.Lstat(manifest); err == nil {
+		if !info.Mode().IsRegular() || info.Size() > 1024 {
+			return errors.New("manifesto local preservado")
+		}
+		old, err := os.ReadFile(manifest)
+		fields := strings.Fields(strings.TrimPrefix(string(old), "\ufeff"))
+		if err != nil || len(fields) != 2 || !validDigest(fields[0], 64) || !strings.EqualFold(strings.TrimPrefix(fields[1], "*"), updateExe) {
+			return errors.New("manifesto não reconhecido preservado")
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	file, err := os.CreateTemp(parent, ".kyara-sha512-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	_, err = fmt.Fprintf(file, "%s  %s\r\n", actual, updateExe)
+	if err = errors.Join(err, file.Close()); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), manifest)
+}
+
 func startUpdatedCentral(plan updatePlan) error {
 	cmd := exec.Command(plan.Target, plan.Args...)
 	if err := cmd.Start(); err != nil {
@@ -468,6 +506,9 @@ func runUpdate() (updateErr error) {
 			}
 		}
 		return err
+	}
+	if err := updateManifest(plan.Target, plan.SHA512); err != nil {
+		log.Print("Conferência do SHA512.txt: ", err)
 	}
 	log.Print("Atualização conferida e iniciada: ", plan.Version)
 	if err := os.Rename(backup, plan.Target+".anterior"); err != nil {

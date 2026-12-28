@@ -64,10 +64,16 @@ def abrir_obs():
 
 SCENES={'espera':'Kyara 3 | Espera','resultados':'Kyara 3 | Resultados'}
 
+def program_name(client):
+    response=client.get_current_program_scene()
+    return getattr(response, 'scene_name', None) or response.current_program_scene_name
+
+
 class StudioOBS:
     def __init__(self,url):
         self.url=url
         self.client=None
+        self.program=None
         self.previous=None
         self.next_launch=0
         self.receipt=""
@@ -77,6 +83,7 @@ class StudioOBS:
         if self.client:
             with contextlib.suppress(Exception): self.client.disconnect()
         self.client=None
+        self.program=None
         self.previous=None
         self.checked=0
         self.receipt=""
@@ -125,7 +132,8 @@ class StudioOBS:
                 self.client=ReqClient(host='127.0.0.1',port=key[0],password=key[2] or config.OBS_SENHA,timeout=3)
                 self.prepare(key[1])
             c=self.client
-            scene=c.get_current_program_scene().current_program_scene_name
+            scene=program_name(c)
+            self.program=scene
             text=info['text']
             if text!=self.previous and (text or getattr(self,'owned',None)==self.previous):
                 c.set_input_settings(key[1],{'text':text},True)
@@ -146,6 +154,10 @@ class StudioOBS:
                     if scene not in SCENES.values() and (c.get_stream_status().output_active or c.get_record_status().output_active):
                         return 'Conectado · cena externa ativa'
                     c.set_current_program_scene(SCENES[info['scene']])
+                    # Uma transição pode levar mais de um ciclo. Confirmar a leitura de retorno.
+                    self.program=program_name(c)
+                    if self.program!=SCENES[info['scene']]:
+                        return 'Aguardando a troca do Programa'
             return 'Conectado'
         except OBSIndisponivel as ex:
             self.close()

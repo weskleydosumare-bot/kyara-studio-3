@@ -128,3 +128,42 @@ func TestTrocaDeExecutavelRestauraAnteriorEmFalha(t *testing.T) {
 		t.Fatal(err, readErr, string(data))
 	}
 }
+
+func TestManifestoAcompanhaSomenteAEntregaVerificada(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, updateExe)
+	meta := filepath.Join(dir, "SHA512.txt")
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want string) {
+		t.Helper()
+		got, err := os.ReadFile(meta)
+		if err != nil || string(got) != want {
+			t.Fatal(err, string(got))
+		}
+	}
+	write(file, "MZ nova versão")
+	actual, err := executableDigest(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := strings.Repeat("0", 128) + "  " + updateExe
+	write(meta, old)
+	if updateManifest(file, strings.Repeat("a", 128)) == nil {
+		t.Fatal("pacote diferente do aprovado")
+	}
+	check(old)
+	if err := updateManifest(file, actual); err != nil {
+		t.Fatal(err)
+	}
+	check(actual + "  " + updateExe + "\r\n")
+	write(meta, "outro projeto")
+	if updateManifest(file, actual) == nil {
+		t.Fatal("substituiu arquivo alheio")
+	}
+	check("outro projeto")
+}

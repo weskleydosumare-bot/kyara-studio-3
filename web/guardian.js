@@ -1,7 +1,7 @@
 import './guardian_ai.js'
 import {$,esc,html,state} from './core.js'
 
-let selectedTab, latestReport, latestVerification, latestRecovery, lastAudit, refreshPending
+let selectedTab, latestCaptures=[], latestReport, latestVerification, latestRecovery, lastAudit, refreshPending
 let recoveryPending=false
 let receipt, fileChecked, verification = 0
 let updatePending=false, updateChecked=false, officialVersion=''
@@ -28,6 +28,9 @@ export function renderMaintenance(data){
   return
  }
  $('#atualizacao-instalada').textContent=data.Version
+ const observed=data.Settings.Running&&data.Status.obs?.startsWith('Conectado')&&data.Status.program
+ $('#program-scene').textContent=observed||'Sem confirmação'
+ $('#program-notice').textContent=[observed&&data.Status.programAt?'Cena observada desde '+data.Status.programAt:'',data.Status.proof].filter(Boolean).join(' · ')
  const channels=$('#guardian-canal'), previous=channels.value
  html(channels,data.Channels.map(channel=>'<option>'+esc(channel)+'</option>').join(''))
  channels.value=previous || data.Settings.Channel
@@ -82,6 +85,13 @@ async function refreshGuardian(){
     localRequest('/api/guardian/automacao',{signal:AbortSignal.timeout(6000)})
    ])
    renderGuardian(latestReport)
+   try {
+    latestCaptures=await localRequest('/api/guardian/programa',{signal:AbortSignal.timeout(4000)})
+    renderCaptures(latestCaptures)
+   } catch {
+    latestCaptures=[]
+    html($('#program-history'),placeholder('Capturas indisponíveis. A consulta será repetida.'))
+   }
    renderVerification(latestVerification)
    if(!recoveryPending)renderRecovery(latestRecovery)
   } catch(e) {
@@ -91,6 +101,24 @@ async function refreshGuardian(){
   }
  })()
  return refreshPending
+}
+
+function renderCaptures(list){
+ const rows=list.map(capture=>{
+  const details=capture.Rounds.map(round=>{
+   const rows=round.Prizes
+   const live=rows.filter(p=>p.Origin.startsWith('OCR')).length
+   const portal=rows.filter(p=>/^(Rio|LOOK) · /.test(p.Origin)).length
+   const archive=rows.filter(p=>p.Origin==='Arquivo do canal').length
+   const rest=rows.length-live-portal-archive
+   const readers=[...new Set(rows.map(p=>p.Reader).filter(Boolean))]
+   const read=rows.filter(p=>p.ReadAt).length
+   const sources=['OCR '+live, 'portal '+portal,archive?'gravação '+archive:'',rest?'outras origens '+rest:''].filter(Boolean)
+   return `<small>${esc(round.Name)} · ${esc(round.Time)} · ${read}/7 lidos na live${readers.length?' em '+esc(readers.join(', ')):''}</small><small>Publicação · ${sources.join(' · ')}</small>`
+  }).join('')
+  return `<div class="guardian-row"><div><b>${esc(timestamp(capture.At))}</b>${details}<small>Transmissão ${capture.Streaming?'ativa':'inativa'} · Gravação ${capture.Recording?'ativa':'inativa'}</small></div><a href="/api/guardian/programa/${encodeURIComponent(capture.SHA256)}" target="_blank" rel="noopener">Ver captura ↗</a></div>`
+ })
+ html($('#program-history'),rows.join('')||placeholder('Aguardando o primeiro placar completo no Programa.'))
 }
 
 function renderRecovery(report){
@@ -161,7 +189,7 @@ $('#guardian-audit').onclick=async e=>{
 
 $('#guardian-export').onclick=()=>{
  if (!latestReport) return
- const file=new Blob([JSON.stringify({status:latestReport,resultados:latestVerification||null,recuperacao:latestRecovery||null,auditoria:lastAudit||null},null,2)],{type:'application/json'})
+ const file=new Blob([JSON.stringify({status:latestReport,programa:latestCaptures,resultados:latestVerification||null,recuperacao:latestRecovery||null,auditoria:lastAudit||null},null,2)],{type:'application/json'})
  const url=URL.createObjectURL(file)
  const link=document.createElement('a')
  link.href=url
