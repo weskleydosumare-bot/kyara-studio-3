@@ -273,19 +273,30 @@ class OCRTests(unittest.TestCase):
             self.assertFalse(recognize_digits('tesseract',images))
 
     def test_xerifao_keeps_rio_and_look_in_their_own_columns(self):
-        left,labels,expected=table(5,RIO)
-        right,right_labels,_=table(5,LOOK)
+        pt=dict(RIO,Name='PT',Time='14:20')
+        look=dict(LOOK,Name='LOOK 14',Time='14:20')
+        left,labels,expected=table(5,pt)
+        right,right_labels,_=table(5,look)
         first_marker=min(right_labels)
-        right_labels[first_marker]='LK-G0IAS 09:23 23/12/2026'
         right_labels[first_marker+1]='0994'
         right_labels[first_marker+2]=str(animal('0994')).zfill(2)
         for marker,label in right_labels.items():
             right[right==marker]=marker+60
             labels[marker+60]=label
         left[:,450:]=right[:,:450]
-        readings=marked_board(labels).read_all(left,[RIO,LOOK],channel=CHANNELS[5],live=True)
-        self.assertEqual([readings[0][0][i][0] for i in range(1,8)],list(expected))
-        self.assertEqual([readings[1][0][i][0] for i in range(1,8)],['0994',*expected[1:]])
+        for title,valid in (
+            ('RESULTADO LK-GO 14:23 23/12/2026',True),
+            ('LK-G0IAS 14:23 23/12/2026',True),
+            ('LK-GO 16:23 23/12/2026',False),
+            ('LK-GO 14:23 24/12/2026',False),
+            ('LK-GO 14:23',False),
+        ):
+            with self.subTest(title=title):
+                labels[first_marker+60]=title
+                (pt_rows,_),(look_rows,_)=marked_board(labels).read_all(
+                    left,[pt,look],channel=CHANNELS[5],live=True)
+                self.assertEqual([pt_rows[i][0] for i in sorted(pt_rows)],list(expected))
+                self.assertEqual([look_rows[i][0] for i in sorted(look_rows)],['0994',*expected[1:]] if valid else [])
 
     def test_silent_visual_confirmation_does_not_count_duplicate_frames(self):
         check=Verify(RIO['Name'])

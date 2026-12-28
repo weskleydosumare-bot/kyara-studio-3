@@ -454,6 +454,53 @@ func TestLookPairAndBingo(t *testing.T) {
 	}
 }
 
+func TestLiveKeepsRioAndLookTogetherWhenOnlyOneIsConfirmed(t *testing.T) {
+	s := &Studio{Data: defaults(), mode: "auto"}
+	pt := Slot{"PT", "14:20", "2026-12-28", "Canal", "live"}
+	look := Slot{"LOOK 14", "14:23", pt.Day, "Portal", ""}
+	s.slot(pt)
+	s.slot(look)
+	now := look.start().Add(2 * time.Minute)
+	add := func(slot Slot, origin string, numbers []string) {
+		t.Helper()
+		for i, number := range numbers {
+			if ok, err := s.record(Result{Slot: slot, Prize: i + 1, Number: number, Origin: origin}, now, false); err != nil || !ok {
+				t.Fatalf("%s, prêmio %d: %v", slot.Name, i+1, err)
+			}
+		}
+	}
+	check := func(focus, pair Slot, stage string) {
+		t.Helper()
+		z := s.state(now)
+		if z.Focus == nil || *z.Focus != focus || z.Pair == nil || *z.Pair != pair ||
+			z.Scene != "resultados" || z.Stage != stage {
+			t.Fatalf("foco=%+v dupla=%+v cena=%s etapa=%s", z.Focus, z.Pair, z.Scene, z.Stage)
+		}
+	}
+
+	s.liveRounds = []Slot{pt}
+	add(pt, "OCR", []string{"2150", "1602", "2118", "7425", "2362", "5657", "444"})
+	check(pt, look, "Apuração")
+	add(look, "LOOK · Fácil", []string{"2887", "4775", "7723", "6004", "9776", "1165", "785"})
+	check(pt, look, "Concluída")
+	s.liveRounds = []Slot{look}
+	check(look, pt, "Concluída")
+}
+
+func TestLiveDoesNotInferAnUnrelatedPartner(t *testing.T) {
+	s := &Studio{Data: defaults(), mode: "auto"}
+	federal := Slot{"FEDERAL", "21:30", "2026-12-28", "Canal", "live"}
+	s.liveRounds = []Slot{federal}
+	if z := s.state(federal.start()); z.Focus == nil || *z.Focus != federal || z.Pair != nil {
+		t.Fatalf("apuração da Federal: foco=%+v dupla=%+v", z.Focus, z.Pair)
+	}
+	pt := Slot{"PT", "14:02", federal.Day, "Canal", "live"}
+	s.liveRounds = []Slot{pt}
+	if z := s.state(pt.start().Add(25 * time.Minute)); z.Focus == nil || *z.Focus != pt || z.Pair != nil {
+		t.Fatalf("rodadas distantes: foco=%+v dupla=%+v", z.Focus, z.Pair)
+	}
+}
+
 func TestLiveOCRPublishesBeforeTheAgendaAndFollowsTheBoard(t *testing.T) {
 	s := &Studio{Data: defaults(), mode: "auto", dir: t.TempDir(),
 		address: "127.0.0.1:18863", token: "ensaio", captureID: "captura", status: map[string]string{}}
