@@ -284,7 +284,7 @@ def run(manifest, report):
             with managed_process(command, output / "obs-console.log", exe.parent, tree=True) as obs_process:
                 processes = (("OBS Portátil", obs_process), ("Toxiproxy", toxi_process))
                 ws = await_value("WebSocket do OBS Portátil", lambda: connect_obs(ReqClient, obs_port, initial["password"]),
-                                 45, processes)
+                                 70, processes)
                 try:
                     if ws.get_stream_status().output_active or ws.get_record_status().output_active:
                         raise RuntimeError("A instância de ensaio deve estar com transmissão e gravação inativas.")
@@ -391,11 +391,23 @@ def run(manifest, report):
 
 
 def connect_obs(req_client, port, password):
+    from obsws_python.error import OBSSDKRequestError, OBSSDKTimeoutError
     from websocket import WebSocketException
+    ws = None
     try:
-        return req_client(host="127.0.0.1", port=port, password=password, timeout=2)
-    except (OSError, WebSocketException):
-        return None
+        ws = req_client(host="127.0.0.1", port=port, password=password, timeout=2)
+        ws.get_current_program_scene()
+        ws.get_stream_status()
+        ws.get_record_status()
+        return ws
+    except OBSSDKRequestError as error:
+        if error.code != 207:
+            raise
+    except (OSError, WebSocketException, OBSSDKTimeoutError):
+        pass
+    if ws is not None:
+        ws.disconnect()
+    return None
 
 
 if __name__ == "__main__":
