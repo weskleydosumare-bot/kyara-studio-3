@@ -102,7 +102,7 @@ $installed = Join-Path $prepared $exeName
 Set-Content -LiteralPath $installed -Value "Executável anterior do ensaio" -Encoding utf8NoBOM
 Install-Kyara
 Test-Installation -Folder $prepared
-New-Item -Path $runKey -Force | Out-Null
+if (-not (Test-Path -LiteralPath $runKey)) { New-Item -Path $runKey | Out-Null }
 Set-ItemProperty -LiteralPath $runKey -Name KyaraStudio3 -Value ('"{0}" -quiet -dir "{1}"' -f $installed, $prepared)
 Uninstall-Kyara
 if ((Test-Path -LiteralPath $installed) -or
