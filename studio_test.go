@@ -51,6 +51,83 @@ func TestPreviewValidatesChangedAndExpiredFrames(t *testing.T) {
 	}
 }
 
+func TestLiveLabelTracksTheCurrentPreview(t *testing.T) {
+	const label = "Ao vivo · PPT · " + handle + " · vídeo anunciado"
+	const unavailable = "Prévia indisponível · aguardando novo quadro"
+	// O relógio da reprise é histórico. A idade do arquivo segue o computador.
+	now := time.Date(2026, 12, 23, 9, 20, 0, 0, zone)
+	s := &Studio{Data: defaults(), dir: t.TempDir(), address: "127.0.0.1:18863",
+		captureID: "captura", previewID: strings.Repeat("a", 32), mode: "auto",
+		checked: now.Add(-5 * time.Minute).UnixMilli(),
+		status:  map[string]string{"youtube": label, "reader": handle, "ocr": "PPT · 1/7"}}
+	slot := Slot{"PPT", "09:20", day(now), "Canal · " + handle, "video"}
+	s.liveRounds = []Slot{slot}
+	s.Results = []Result{{Slot: slot, Prize: 1, Number: "0123", Origin: "OCR"}}
+	router := s.routes()
+	check := func(want string, code int, guardian string) {
+		t.Helper()
+		url := "http://" + s.address + "/frame.jpg?captura=" + s.captureID + "&previa=" + s.previewID
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("HEAD", url, nil))
+		z := s.state(now)
+		if got := z.Status["youtube"]; got != want || w.Code != code {
+			t.Fatalf("canal %q (esperado %q), prévia HTTP %d (esperado %d)", got, want, w.Code, code)
+		}
+		if s.status["youtube"] != label || s.canUpdate() || z.Status["reader"] != handle ||
+			z.PreviewID != s.previewID || z.Status["ocr"] != "PPT · 1/7" ||
+			z.Focus == nil || *z.Focus != slot || !slices.Equal(z.Results, s.Results) {
+			t.Fatal("a exibição da prévia alterou a sessão, o placar ou a proteção contra atualizações")
+		}
+		for _, c := range s.guardianSnapshot(now).Components {
+			if c.Label == "YouTube" {
+				if c.Detail != want || c.State != guardian {
+					t.Fatal("Guardian divergente", c)
+				}
+				return
+			}
+		}
+		t.Fatal("YouTube ausente do Guardian")
+	}
+	write := func(data string) {
+		t.Helper()
+		if err := os.WriteFile(s.previewPath(), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(s.previewPath()), 0700); err != nil {
+		t.Fatal(err)
+	}
+	check(unavailable, 404, "Atenção")
+	write("")
+	check(unavailable, 404, "Atenção")
+	write("primeiro quadro")
+	check(label, 200, "Ativo")
+	old := time.Now().Add(-11 * time.Second)
+	if err := os.Chtimes(s.previewPath(), old, old); err != nil {
+		t.Fatal(err)
+	}
+	check(unavailable, 404, "Atenção")
+	write("quadro recuperado")
+	check(label, 200, "Ativo")
+	s.previewID = strings.Repeat("b", 32)
+	check(unavailable, 404, "Atenção")
+	write("nova sessão")
+	check(label, 200, "Ativo")
+	if err := os.Remove(s.previewPath()); err != nil {
+		t.Fatal(err)
+	}
+	check(unavailable, 404, "Atenção")
+	s.Settings.Running = false
+	if s.state(now).Status["youtube"] != "Pausado" {
+		t.Fatal("o aviso de queda ocultou a pausa")
+	}
+	s.Settings.Running = true
+	s.status["youtube"] = "Buscando sinal da live novamente"
+	if s.state(now).Status["youtube"] != s.status["youtube"] {
+		t.Fatal("o aviso de queda ocultou a reconexão")
+	}
+}
+
 func TestWorkerKeepsSceneAndResultsWithoutCalculatingDisplay(t *testing.T) {
 	s := &Studio{Data: defaults(), mode: "auto", dir: t.TempDir()}
 	primary := Slot{"PT", "14:20", "2026-12-23", "Canal", "abc"}

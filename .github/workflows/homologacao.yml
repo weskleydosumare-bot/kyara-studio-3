@@ -107,3 +107,63 @@ jobs:
             dist/Kyara-Studio-3-Setup.exe
             dist/SHA512.txt
           if-no-files-found: error
+  reprise:
+    name: Reprise de extração com Toxiproxy e OBS Portátil
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: "1"
+      PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK: "True"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      KYARA_REPLAY_OUTPUT: ${{ github.workspace }}\build\reprise-evidencias
+      KYARA_REPLAY_TOXIPROXY: ${{ github.workspace }}\build\reprise\kyara-toxiproxy.exe
+      KYARA_REPLAY_OBS_ZIP: ${{ github.workspace }}\build\reprise\kyara-obs-portatil.zip
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Compilar o ensaio da revisão em teste
+        run: |
+          New-Item -ItemType Directory -Force build\reprise | Out-Null
+          go test -c -o build\reprise\reprise.test.exe .
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $hash = (Get-FileHash -LiteralPath build\reprise\reprise.test.exe -Algorithm SHA512).Hash.ToLowerInvariant()
+          "$hash  reprise.test.exe" | Set-Content build\reprise\SHA512.txt -Encoding utf8NoBOM
+          git rev-parse HEAD | Set-Content build\reprise\REVISAO.txt -Encoding utf8NoBOM
+      - uses: actions/upload-artifact@v6
+        with:
+          name: kyara-reprise-windows-${{ github.sha }}
+          path: build/reprise/*
+          if-no-files-found: error
+      - name: Preparar Toxiproxy e OBS Portátil oficiais
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest -Uri 'https://github.com/Shopify/toxiproxy/releases/download/v2.13.0/toxiproxy-server-windows-amd64.exe' -OutFile $env:KYARA_REPLAY_TOXIPROXY
+          Invoke-WebRequest -Uri 'https://github.com/obsproject/obs-studio/releases/download/33.0.1/OBS-Studio-33.0.1-Windows-x64.zip' -OutFile $env:KYARA_REPLAY_OBS_ZIP
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --yes --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            "C:\ProgramData\chocolatey\bin" >> $env:GITHUB_PATH
+          }
+          python -m pip install -r motor/requirements.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Verificar publicação única e imagem do Programa após a queda
+        run: |
+          & .\build\reprise\reprise.test.exe '-test.v' '-test.timeout=9m' '-test.run=^TestRepriseComToxiproxy$'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: kyara-reprise-evidencias-${{ github.sha }}
+          path: |
+            build/reprise-evidencias/relatorio.json
+            build/reprise-evidencias/programa.png
+          if-no-files-found: warn

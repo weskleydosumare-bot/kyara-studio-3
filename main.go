@@ -47,11 +47,15 @@ type Action struct {
 }
 
 func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
+	s.handleWithClock(w, r, time.Now)
+}
+
+func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock func() time.Time) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	s.Lock()
 	defer s.Unlock()
-	now := time.Now().In(zone)
+	now := clock().In(zone)
 	if r.Method == "GET" && r.URL.Path == "/api/state" {
 		json.NewEncoder(w).Encode(s.state(now))
 		return
@@ -467,6 +471,33 @@ func (s *Studio) previewPath() string {
 	return filepath.Join(s.dir, "motor", name+".jpg")
 }
 
+const previewUnavailable = "Prévia indisponível · aguardando novo quadro"
+
+// Mesmo critério para o JPEG e para o estado público. A data do sorteio
+// pode ser histórica numa reprise, mas o arquivo é gravado no relógio local.
+func freshPreview(info fs.FileInfo) bool {
+	return info != nil && info.Mode().IsRegular() && info.Size() > 0 && time.Since(info.ModTime()) < 10*time.Second
+}
+
+func (s *Studio) displayStatus() map[string]string {
+	if !strings.HasPrefix(s.status["youtube"], "Ao vivo") {
+		return s.status
+	}
+	label := "Pausado"
+	if s.Settings.Running {
+		info, err := os.Stat(s.previewPath())
+		if err == nil && s.status["reader"] != "" && freshPreview(info) {
+			return s.status
+		}
+		label = previewUnavailable
+	}
+	// Preserve o anúncio da sessão e a proteção contra atualização. O próximo
+	// quadro válido restaura o rótulo sem reiniciar o leitor nem o placar.
+	status := maps.Clone(s.status)
+	status["youtube"] = label
+	return status
+}
+
 func (s *Studio) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/", s.handle)
@@ -506,7 +537,7 @@ func (s *Studio) routes() http.Handler {
 			return
 		}
 		info, err := frame.Stat()
-		if err != nil || !info.Mode().IsRegular() || time.Since(info.ModTime()) > 10*time.Second {
+		if err != nil || !freshPreview(info) {
 			frame.Close()
 			http.NotFound(w, r)
 			return

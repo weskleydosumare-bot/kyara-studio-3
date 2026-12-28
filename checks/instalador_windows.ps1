@@ -112,12 +112,28 @@ try {
         throw "O instalador tentou substituir a central em uso."
     }
 } finally {
-    if (-not $central.HasExited) { Stop-Process -Id $central.Id; $central.WaitForExit() }
+    if (-not $central.HasExited) {
+        Stop-Process -Id $central.Id
+        if (-not $central.WaitForExit(10000)) { throw "A central de ensaio não encerrou." }
+    }
+    $central.Dispose()
 }
 Write-Host "Atalho abre a central e o instalador respeita o executável em uso."
 
 $installed = Join-Path $prepared $exeName
-Set-Content -LiteralPath $installed -Value "Executável anterior do ensaio" -Encoding utf8NoBOM
+# O Windows pode manter o arquivo de teste bloqueado após o fim do processo.
+# Repita só a gravação da versão fictícia, sem repetir o instalador.
+$deadline = [DateTime]::UtcNow.AddSeconds(12)
+while ($true) {
+    try {
+        [IO.File]::WriteAllText($installed, "Executável anterior do ensaio")
+        break
+    } catch {
+        $code = $_.Exception.GetBaseException().HResult -band 0xffff
+        if ($code -notin 32, 33, 1224 -or [DateTime]::UtcNow -ge $deadline) { throw }
+        Start-Sleep -Milliseconds 200
+    }
+}
 Install-Kyara
 Test-Installation -Folder $prepared
 if (-not (Test-Path -LiteralPath $runKey)) { New-Item -Path $runKey | Out-Null }

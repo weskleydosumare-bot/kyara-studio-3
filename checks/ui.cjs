@@ -42,9 +42,12 @@ async function test(){
   assert.equal(await page.locator('#noframe').isVisible(),true)
 
   // A prévia deve aparecer quando o motor começa a escrever quadros.
-  let reader=initial.Settings.Channel, previewID=''
-  await page.route('**/api/state',route=>route.fulfill({
-   json:{...initial,PreviewID:previewID,Status:{...initial.Status,reader}}
+  let reader=initial.Settings.Channel, previewID='', centralDown=false
+  const liveLabel='Ao vivo · PPT · '+reader+' · vídeo anunciado'
+  const offlineLabel='Prévia indisponível · aguardando novo quadro'
+  const channelInfo=page.locator('#health')
+  await page.route('**/api/state',route=>centralDown?route.fulfill({status:503}):route.fulfill({
+   json:{...initial,PreviewID:previewID,Status:{...initial.Status,reader,youtube:liveLabel}}
   }))
   const frameFile=path.join(home,'motor',`frame-${initial.CaptureID}.jpg`)
   fs.mkdirSync(path.dirname(frameFile),{recursive:true})
@@ -64,6 +67,25 @@ async function test(){
   await page.reload()
   await page.waitForSelector('#video:not([hidden])')
   await page.locator('#health').getByText('Modo manual').waitFor()
+
+  // Mesmo que a resposta de estado ainda diga Ao vivo, uma prévia retirada
+  // some do Leitor. O próximo JPEG válido restaura o canal sem recarregar.
+  await channelInfo.getByText(liveLabel).waitFor()
+  fs.unlinkSync(frameFile)
+  await channelInfo.getByText(offlineLabel).waitFor()
+  assert.equal(await page.locator('#video').isVisible(),false)
+  assert.equal(await page.locator('#crop').isDisabled(),true)
+  fs.writeFileSync(frameFile,jpeg)
+  await channelInfo.getByText(liveLabel).waitFor()
+  assert.equal(await page.locator('#video').isVisible(),true)
+  centralDown=true
+  await channelInfo.getByText('Central desconectada',{exact:true}).waitFor()
+  assert.equal(await channelInfo.getByText(liveLabel).count(),0)
+  const disconnectedSrc=await page.locator('#video').getAttribute('src')
+  centralDown=false
+  fs.writeFileSync(frameFile,jpeg)
+  await channelInfo.getByText(liveLabel).waitFor()
+  await page.waitForFunction(previous=>document.querySelector('#video').src!==previous,disconnectedSrc)
 
   // Uma resposta lenta ocupa só uma consulta e uma falha breve preserva a imagem da mesma live.
   const originalFrame=await page.locator('#video').getAttribute('src')
@@ -86,6 +108,7 @@ async function test(){
    await failed
    assert.equal(await page.locator('#video').getAttribute('src'),originalFrame)
    assert.equal(await page.locator('#video').isVisible(),true)
+   assert.equal(await channelInfo.getByText(liveLabel).count(),1)
   }finally{
    releaseSlow()
    await page.unroute('**/frame.jpg?*',slowFrame)
