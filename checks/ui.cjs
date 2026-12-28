@@ -43,10 +43,9 @@ async function test(){
 
   // A prévia deve aparecer quando o motor começa a escrever quadros.
   let reader=initial.Settings.Channel, previewID=''
-  await page.route('**/api/state',async route=>{
-   const response=await route.fetch(), data=await response.json()
-   return route.fulfill({response,json:{...data,PreviewID:previewID,Status:{...data.Status,reader}}})
-  })
+  await page.route('**/api/state',route=>route.fulfill({
+   json:{...initial,PreviewID:previewID,Status:{...initial.Status,reader}}
+  }))
   const frameFile=path.join(home,'motor',`frame-${initial.CaptureID}.jpg`)
   fs.mkdirSync(path.dirname(frameFile),{recursive:true})
   const jpeg=Buffer.from(
@@ -122,7 +121,7 @@ async function test(){
   await alternate
   await page.locator('#noframe:not([hidden])').waitFor()
   assert.equal(await page.locator('#crop').isDisabled(),true)
-  await page.unroute('**/api/state')
+  await page.unrouteAll({behavior:'wait'})
   fs.unlinkSync(frameFile)
   await page.waitForSelector('#noframe:not([hidden])')
   assert.deepEqual(errors,[])
@@ -224,10 +223,8 @@ async function test(){
   await page.locator('#atualizacao-encerrar').click()
   await page.locator('#atualizacao-comprovacao').getByText(/reiniciando com o mesmo perfil/).waitFor()
   assert.equal(localInstall,true)
-  await page.route('**/api/state',async route=>{
-   const response=await route.fetch()
-   return route.fulfill({response,json:{...(await response.json()),BootID:'central-reaberta'}})
-  })
+  const reopenedState=await (await fetch(base+'/api/state')).json()
+  await page.route('**/api/state',route=>route.fulfill({json:{...reopenedState,BootID:'central-reaberta'}}))
   await page.waitForEvent('load')
   await page.unroute('**/api/state')
   assert.match(page.url(),/#atualizacao$/)

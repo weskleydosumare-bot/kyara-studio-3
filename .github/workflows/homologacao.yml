@@ -1,7 +1,6 @@
 name: Homologação da Kyara no Windows
 on:
   pull_request:
-    branches: [main]
   push:
     branches: [main]
   workflow_dispatch:
@@ -32,6 +31,30 @@ jobs:
       - name: Testar as regras da central
         run: go test -count=1 -v ./...
       - run: go vet ./...
+      - name: Compilar o mesmo aplicativo da central
+        run: go build -trimpath -buildvcs=false -ldflags="-s -w -H windowsgui" -o Kyara-Studio-3.exe .
+      - name: Compilar e testar o instalador nativo do Windows
+        run: |
+          $ProgressPreference = "SilentlyContinue"
+          $compiler = Join-Path $env:RUNNER_TEMP "Inno Setup 6.4.3"
+          $download = Join-Path $env:RUNNER_TEMP "innosetup-6.4.3.exe"
+          Invoke-WebRequest -Uri "https://github.com/jrsoftware/issrc/releases/download/is-6_4_3/innosetup-6.4.3.exe" -OutFile $download
+          $compilerHash = (Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash
+          if ($compilerHash -ne "f3c42116542c4cc57263c5ba6c4feabfc49fe771f2f98a79d2f7628b8762723b") {
+            throw "O compilador Inno Setup não passou na verificação SHA-256 ($compilerHash)."
+          }
+          $install = Start-Process -FilePath $download -Wait -PassThru -ArgumentList @(
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", ('/DIR="{0}"' -f $compiler)
+          )
+          if ($install.ExitCode) { throw "Falha ao preparar Inno Setup: $($install.ExitCode)" }
+          if ((Get-Content -LiteralPath studio.go -Raw) -notmatch '(?m)^const version = "(\d+\.\d+\.\d+)"\r?$') {
+            throw "Versão da Kyara indisponível."
+          }
+          & (Join-Path $compiler "ISCC.exe") "/DKyaraVersion=$($Matches[1])" installer\Kyara-Studio-3.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & .\checks\instalador_windows.ps1
+          $hash = (Get-FileHash -LiteralPath dist\Kyara-Studio-3-Setup.exe -Algorithm SHA512).Hash.ToLowerInvariant()
+          "$hash  Kyara-Studio-3-Setup.exe" | Set-Content -LiteralPath dist\SHA512.txt -Encoding utf8NoBOM
       - name: Preparar motor e testar histórico, leitor e OBS simulado
         run: |
           python -m pip install -r motor/requirements.txt "websockets>=14,<17"
@@ -55,8 +78,6 @@ jobs:
             $env:PATH = "C:\ProgramData\chocolatey\bin;" + $env:PATH
           }
           python checks/ocr_test.py --real
-      - name: Compilar o mesmo aplicativo da central
-        run: go build -trimpath -buildvcs=false -ldflags="-s -w -H windowsgui" -o Kyara-Studio-3.exe .
       - name: Testar a reabertura e a recuperação do executável no Windows
         run: python checks/atualizacao_windows.py
       - name: Conferir mesa e transmissão no Chromium
@@ -76,4 +97,11 @@ jobs:
           path: |
             Kyara-Studio-3.exe
             SHA512.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: kyara-instalador-windows-${{ github.sha }}
+          path: |
+            dist/Kyara-Studio-3-Setup.exe
+            dist/SHA512.txt
           if-no-files-found: error
