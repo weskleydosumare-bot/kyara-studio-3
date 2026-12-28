@@ -51,8 +51,12 @@ function Test-Installation([string]$Folder) {
 }
 
 function Install-Kyara {
-    $process = Start-Process -FilePath $Setup -ArgumentList $silent -PassThru -Wait
-    if ($process.ExitCode -ne 0) { throw "Falha do instalador: $($process.ExitCode)" }
+    $log = Join-Path ([IO.Path]::GetTempPath()) "kyara-ensaio-instalador.log"
+    $process = Start-Process -FilePath $Setup -ArgumentList ($silent + ('/LOG="{0}"' -f $log)) -PassThru -Wait
+    if ($process.ExitCode -ne 0) {
+        if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 24 }
+        throw "Falha do instalador: $($process.ExitCode)"
+    }
 }
 
 function Uninstall-Kyara {
