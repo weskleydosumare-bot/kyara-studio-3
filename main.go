@@ -47,11 +47,15 @@ type Action struct {
 }
 
 func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
+	s.handleWithClock(w, r, time.Now)
+}
+
+func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock func() time.Time) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	s.Lock()
 	defer s.Unlock()
-	now := time.Now().In(zone)
+	now := clock().In(zone)
 	if r.Method == "GET" && r.URL.Path == "/api/state" {
 		json.NewEncoder(w).Encode(s.state(now))
 		return

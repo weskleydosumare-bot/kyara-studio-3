@@ -124,3 +124,15 @@ py -3.11 -m venv .venv
 Os utilitários de validação da raiz usam o perfil instalado. `VALIDAR_WINDOWS_OBS.bat` confere conexão e estado da fonte. `VALIDAR_VOZ.bat` testa o modelo com silêncio. `VALIDAR_30_MINUTOS.bat` faz amostragens periódicas da central durante meia hora. Esses testes não confirmam a disponibilidade de fontes externas em sorteios futuros.
 
 O ensaio do OCR usa quadros sintéticos dos seis layouts e verifica a captura por FFmpeg de um vídeo sem áudio. Com o ambiente do leitor e o modelo de OCR disponíveis, execute `checks/ocr_test.py --real` para repetir as leituras com PaddleOCR. O GitHub Actions fornece o executável que passou pela homologação, acompanhado de `SHA512.txt`.
+
+### Reprise de uma extração com falha de conexão
+
+A homologação no Windows reproduz recortes de um quadro real da Federal e da LOOK 18 de 23/12/2026, sem áudio. O gabarito e o SHA-256 do quadro de origem ficam em `checks/fixtures/reprise`. A data da gravação é usada pela central descartável do ensaio. O leitor consulta um anúncio de ensaio e recebe vídeo pelo FFmpeg, sem consultar portais nem publicar na instalação de produção.
+
+O Toxiproxy interrompe as conexões de vídeo, da central e do WebSocket. O ensaio verifica a retomada pelo próprio leitor, conta as publicações recebidas pela central e relê a imagem do Programa do OBS Portátil. O GitHub Actions guarda `relatorio.json` e `programa.png` no artefato da reprise.
+
+Para repetir em um Windows com Go, FFmpeg e o ambiente Python do leitor, defina `KYARA_REPLAY_OBS_ZIP` com o caminho do [ZIP oficial do OBS 33.0.1](https://github.com/obsproject/obs-studio/releases/tag/33.0.1), `KYARA_REPLAY_TOXIPROXY` com o [executável do Toxiproxy 2.13.0](https://github.com/Shopify/toxiproxy/releases/tag/v2.13.0) e `KYARA_REPLAY_OUTPUT` com a pasta de saída. Defina `KYARA_REPLAY_PYTHON` se o Python do leitor não for o comando `python` do terminal.
+
+```powershell
+go test -run '^TestRepriseComToxiproxy$' -count=1 -v -timeout=9m .
+```
