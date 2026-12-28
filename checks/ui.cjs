@@ -176,7 +176,11 @@ async function test(){
   await page.waitForFunction(()=>document.querySelector('#guardian-audit-out').textContent.includes('arquivos conferem'))
   const download=page.waitForEvent('download')
   await page.locator('#guardian-export').click()
-  assert.equal((await download).suggestedFilename(),'KYARA-GUARDIAN.json')
+  const diagnosticDownload=await download
+  assert.equal(diagnosticDownload.suggestedFilename(),'KYARA-GUARDIAN.json')
+  const diagnostic=JSON.parse(fs.readFileSync(await diagnosticDownload.path(),'utf8'))
+  assert.equal(diagnostic.recuperacao.Automatic,true)
+  assert.equal(diagnostic.recuperacao.Events.length,0)
   await page.route('**/api/guardian/ocr?*',route=>route.fulfill({json:{
    message:'FEDERAL · 1/7',rows:[{prize:1,number:'3701',confidence:.99,accepted:true}]
   }}))

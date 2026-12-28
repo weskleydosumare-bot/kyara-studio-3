@@ -161,7 +161,7 @@ $('#guardian-audit').onclick=async e=>{
 
 $('#guardian-export').onclick=()=>{
  if (!latestReport) return
- const file=new Blob([JSON.stringify({status:latestReport,resultados:latestVerification||null,auditoria:lastAudit||null},null,2)],{type:'application/json'})
+ const file=new Blob([JSON.stringify({status:latestReport,resultados:latestVerification||null,recuperacao:latestRecovery||null,auditoria:lastAudit||null},null,2)],{type:'application/json'})
  const url=URL.createObjectURL(file)
  const link=document.createElement('a')
  link.href=url
