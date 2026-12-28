@@ -386,17 +386,24 @@ def run(manifest, report):
                                   depois_da_queda={"novos": len(expected)-len(first_expected),
                                                   "total": len(expected), "previa_disponivel": True,
                                                   "via": recovered["Status"]["youtube"]})
+                    # A desconexão do OBS continua enquanto o OCR completa a segunda rodada.
+                    # A fonte precisa receber um prêmio novo, não apenas reter o da Federal.
+                    new_texts = {f"{name} · {i}º prêmio • {n}" for (name, i), n in expected.items()
+                                 if (name, i) not in first_expected}
+
+                    def restored_text():
+                        if state()["Status"].get("obs") != "Conectado · GDI+ verificado":
+                            return None
+                        gdi = ws.get_input_settings(SOURCE)
+                        if not gdi.input_kind.startswith("text_gdiplus"):
+                            raise RuntimeError("Texto_Resultado deixou de ser uma fonte GDI+.")
+                        text = gdi.input_settings.get("text", "")
+                        return text if text in new_texts else None
+
                     proxy.enable("obs", True)
-                    await_value("conexão e GDI+ restaurados",
-                                lambda: state()["Status"].get("obs") == "Conectado · GDI+ verificado",
-                                22, processes)
-                    gdi = ws.get_input_settings(SOURCE)
-                    if not gdi.input_kind.startswith("text_gdiplus") or not gdi.input_settings.get("text"):
-                        raise RuntimeError("A fonte Texto_Resultado não recebeu o resultado após a queda.")
-                    latest = gdi.input_settings["text"]
-                    last_texts = {f"{name} · {i}º prêmio • {n}" for (name, i), n in expected.items()}
-                    if latest not in last_texts:
-                        raise RuntimeError("A fonte GDI+ recebeu texto fora da rodada de ensaio.")
+                    obs_resumed = time.monotonic()
+                    latest = await_value("reconexão e novo prêmio no GDI+", restored_text, 60, processes)
+                    report["segundos_para_gdi"] = round(time.monotonic() - obs_resumed, 2)
 
                     values = list(expected.values())
                     def check_program():
@@ -405,7 +412,8 @@ def run(manifest, report):
                             report["programa_lido"] = reading[0]
                         return reading and reading[1]
 
-                    await_value("catorze números na imagem do Programa", check_program, 28, processes)
+                    await_value("catorze números na imagem do Programa", check_program, 45, processes)
+                    report["segundos_ate_conferir_programa"] = round(time.monotonic() - obs_resumed, 2)
                     accepted = [r for r in request(backend + "/__reprise/publicacoes") if 200 <= r["HTTP"] < 300]
                     actual = Counter((r["Name"], r["Prize"], r["Number"]) for r in accepted)
                     if actual != Counter((name, i, n) for (name, i), n in expected.items()):
@@ -432,7 +440,7 @@ def connect_obs(req_client, port, password):
     from websocket import WebSocketException
     ws = None
     try:
-        ws = req_client(host="127.0.0.1", port=port, password=password, timeout=2)
+        ws = req_client(host="127.0.0.1", port=port, password=password, timeout=6)
         ws.get_current_program_scene()
         ws.get_stream_status()
         ws.get_record_status()
