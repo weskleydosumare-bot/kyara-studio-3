@@ -405,9 +405,14 @@ func TestLiveOCRPublishesBeforeTheAgendaAndFollowsTheBoard(t *testing.T) {
 	if ok, err := s.record(prize, rio.start().Add(-time.Hour), false); ok || err == nil {
 		t.Fatal("publicação fora da apuração antecipou um prêmio")
 	}
-	post(Action{Key: "youtube", Reader: handle, PreviewID: preview}, 200)
+	if body := post(Action{Key: "youtube", Value: "Ao vivo", Reader: handle, PreviewID: preview, Ack: true}, 204); len(body) != 0 {
+		t.Fatal("confirmação do leitor retornou um estado inteiro")
+	}
+	if s.previewID != preview || s.status["reader"] != handle {
+		t.Fatal("sessão da prévia não foi registrada")
+	}
 	post(Action{Key: "ocr", LiveRounds: []Slot{rio, look}}, 409)
-	post(Action{Key: "ocr", PreviewID: preview, LiveRounds: []Slot{rio, look}}, 200)
+	post(Action{Key: "ocr", PreviewID: preview, LiveRounds: []Slot{rio, look}, Ack: true}, 204)
 	body := post(Action{PreviewID: preview, Result: prize}, 200)
 	post(Action{PreviewID: preview, Result: prize}, 200)
 	var receipt struct{ Text, Scene string }
@@ -421,7 +426,7 @@ func TestLiveOCRPublishesBeforeTheAgendaAndFollowsTheBoard(t *testing.T) {
 		t.Fatal("placar ao vivo", z.Focus, z.Pair, z.Stage, z.Results)
 	}
 	post(Action{Key: "youtube", Reader: channels[1], PreviewID: strings.Repeat("b", 32)}, 200)
-	post(Action{PreviewID: preview, Result: Result{Slot: rio, Prize: 6, Number: "4355", Origin: "OCR"}}, 409)
+	post(Action{PreviewID: preview, Ack: true, Result: Result{Slot: rio, Prize: 6, Number: "4355", Origin: "OCR"}}, 409)
 	if len(s.liveRounds) != 0 || len(s.Results) != 1 {
 		t.Fatal("a prévia anterior alterou a apuração")
 	}

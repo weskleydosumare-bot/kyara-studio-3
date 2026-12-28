@@ -189,11 +189,48 @@ jobs[0]=Future()
 jobs[0].set_result(('video',dict(lk,OCRHeader=True),False))
 assert main.select_live(jobs)[0][1]==sat
 assert main.select_live({0:jobs[0]})[0][1]['OCRHeader']
+slow=Future()
+ready=Future()
+ready.set_result(('alternativo',lk,False))
 print('Federal 7/7, reserva e sexto canal OK')
 
 # Uma live da LOOK já está em exibição quando a Federal entra no ar.
 from unittest.mock import patch
 import time
+
+with patch.object(main.time,'monotonic',side_effect=[0,2]):
+    assert main.select_live({CHANNELS[0]:slow,CHANNELS[1]:ready})==(
+        ('alternativo',lk,CHANNELS[1]),0)
+assert not slow.done()
+
+def direct_video_after_timeout():
+    from stream_capture import TempoConsultaYouTube
+    preferred=CHANNELS[0]
+    direct='https://www.youtube.com/watch?v=AbC_0123-xY'
+    queries=[]
+
+    class EndTest(BaseException):pass
+
+    def resolve(url,*,parada):
+        queries.append(url)
+        if url!=direct:raise TempoConsultaYouTube('Consulta vencida')
+        return Midia('AbC_0123-xY',(),title='LOOK 21:20 26/12/26')
+
+    def play(media,channel,slot,reader,*args,**kwargs):
+        assert (media.id,slot['Name'],reader)==('AbC_0123-xY','LOOK 21',preferred)
+        raise EndTest
+
+    announced=dict(lk,Source='Canal · '+preferred,Video='AbC_0123-xY')
+    snapshot={'day':lk['Day'],'slots':[announced],'results':[],
+              'prefs':{'Running':True,'Channel':preferred}}
+    with patch.object(main,'state',snapshot),patch.object(main,'ordered',return_value=[preferred]), \
+         patch.object(main,'resolver',resolve),patch.object(main,'monitor',play):
+        try:main.live()
+        except EndTest:pass
+    assert queries==['https://www.youtube.com/'+preferred+'/live',direct]
+
+direct_video_after_timeout()
+print('A reserva pronta passa o canal lento e o vídeo anunciado cobre o timeout no endereço do canal')
 
 def handoff():
     observed=[]

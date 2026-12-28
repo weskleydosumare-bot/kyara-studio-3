@@ -33,7 +33,7 @@ type Action struct {
 	Note                                                  string
 	Op, Scene, Focus, Password, Key, Value, Last, Channel string
 	CaptureID, PreviewID, Reader                          string
-	Reset, Replace                                        bool
+	Reset, Replace, Ack                                   bool
 	ID                                                    int64
 	Settings                                              Preferences
 	Guess                                                 Guess
@@ -379,6 +379,10 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if worker {
+		if a.Ack {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		z := s.snapshot(now, false)
 		text := ""
 		var latest int64

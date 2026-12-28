@@ -344,9 +344,17 @@ class OCRTests(unittest.TestCase):
             attempts.clear()
             early=dict(RIO,Time='09:03')
             image,labels,_=table(2,early)
+            registrations=[]
+            def retry_registration(key,value,**data):
+                if key=='youtube':
+                    registrations.append(data['PreviewID'])
+                    if len(registrations)==1:raise TimeoutError('central ocupada')
+                return snapshot
             with patch.object(main,'board',marked_board(labels)), \
+                 patch.object(main,'report',side_effect=retry_registration), \
                  patch.object(main.time,'time',return_value=main.slot_time(RIO)-3600):
                 main.monitor(Midia('fixture',()),kind,dict(RIO,Video='fixture'),kind,preview_id='live-frame')
+            self.assertEqual(registrations,['live-frame','live-frame'])
             self.assertEqual([r['Number'] for r in snapshot['results']],list(expected))
             self.assertEqual([r['Prize'] for r in snapshot['results']],list(range(1,8)))
 
@@ -398,7 +406,7 @@ class OCRTests(unittest.TestCase):
                  patch.object(stream_capture,'iniciar_processo',return_value=process), \
                  patch.object(stream_capture,'encerrar_processo'), \
                  patch.object(stream_capture,'retirar_processo'), \
-                 patch.object(stream_capture,'TEMPO_SEM_VIDEO',.15):
+                 patch.object(stream_capture,'TEMPO_PRIMEIRO_QUADRO',.15):
                 with self.assertRaises(stream_capture.ErroCaptura):
                     list(stream_capture.capturar(Midia('fixture',(Entrada('fixture'),)),stopped))
             process.kill.assert_called_once()
@@ -428,6 +436,31 @@ class OCRTests(unittest.TestCase):
         self.assertEqual(video.get_nowait()[0].shape,(16,16,3))
         self.assertTrue(audio.empty())
         self.assertTrue(finished.is_set())
+
+    def test_capture_recovers_when_video_stops_after_the_first_frame(self):
+        from fractions import Fraction
+        import av
+        from stream_capture import SinalDeVideoPerdido
+
+        frames=queue.Queue(1)
+        stop=threading.Event()
+        attempts,shapes=[],[]
+
+        def capture(media,stopped,*,com_audio):
+            attempts.append(com_audio)
+            frame=av.VideoFrame(16,16,'yuv420p')
+            frame.time_base=Fraction(1,1)
+            frame.pts=100 if com_audio else 0
+            yield frame
+            if com_audio:raise SinalDeVideoPerdido('Sem novos quadros')
+
+        with patch.object(main,'capturar',side_effect=capture):
+            main.feed(Midia('fixture',()),frames,queue.Queue(1),stop,
+                      notify=Mock(),preview=lambda frame:shapes.append(frame.shape))
+        self.assertEqual(attempts,[True,False])
+        self.assertEqual(shapes,[(16,16,3)]*2)
+        self.assertGreater(frames.get_nowait()[1],12)
+        self.assertTrue(stop.is_set())
 
     def test_portal_rechecks_ocr_after_all_prizes_are_present(self):
         import look
