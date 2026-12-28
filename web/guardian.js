@@ -97,10 +97,10 @@ function renderVerification(report){
   : 'Aguardando a primeira conferência automática.')
  html($('#guardian-resultados'),days.map(day=>{
   const incomplete=day.Slots.filter(slot=>slot.State==='Incompleta')
-  return `<div class="guardian-row"><div><b>${esc(day.Day)} · ${esc(day.State)}</b><small>${day.Complete}/${day.Due} rodadas vencidas completas · ${day.Missing} prêmios ausentes em horários confirmados · ${day.EstimatedMissing} em estimativas</small>${incomplete.map(slot=>`<small>${esc(slot.Name)} · ${esc(slot.Time)}${slot.Estimated?' · estimativa':''} · ${slot.Count}/7 · faltam ${slot.Missing.map(n=>n+'º').join(', ')}</small>`).join('')}</div></div>`
+  return `<div class="guardian-row"><div><b>${esc(day.Day)} · ${esc(day.State)}</b><small>${day.Complete}/${day.Due} rodadas vencidas completas · ${day.Missing} prêmios ausentes em horários confirmados · ${day.EstimatedMissing} em estimativas · ${day.OCRCount} prêmios publicados por OCR</small>${incomplete.map(slot=>`<small>${esc(slot.Name)} · ${esc(slot.Time)}${slot.Estimated?' · estimativa':''} · ${slot.Count}/7 · faltam ${slot.Missing.map(n=>n+'º').join(', ')}</small>`).join('')}</div></div>`
  }).join('')||placeholder('Nenhuma conferência disponível.'))
  html($('#guardian-duplas'),days.flatMap(day=>day.Pairs.map(pair=>
-  `<div class="guardian-row"><div><b>${esc(day.Day)} · ${esc(pair.Rio)} + ${esc(pair.Look)}</b><small>${esc(pair.RioTime)} / ${esc(pair.LookTime)} · ${pair.RioCount}/7 + ${pair.LookCount}/7</small></div><span>${esc(pair.State)}</span></div>`
+  `<div class="guardian-row"><div><b>${esc(day.Day)} · ${esc(pair.Rio)} + ${esc(pair.Look)}</b><small>${esc(pair.RioTime)} / ${esc(pair.LookTime)} · ${pair.RioCount}/7 + ${pair.LookCount}/7 · OCR ${pair.RioOCR}/7 + ${pair.LookOCR}/7</small></div><span>${esc(pair.State)}</span></div>`
  )).join('')||placeholder('Nenhuma dupla na agenda.'))
  html($('#guardian-regressoes'),days.flatMap(day=>[...day.Issues,...(day.Changes||[])].map(issue=>
   `<div class="guardian-row"><div><b>${esc(day.Day)} · ${esc(issue.Round)} · ${issue.Prize}º</b><small>${esc(issue.Detail)} · ${esc(timestamp(issue.At))}</small></div></div>`

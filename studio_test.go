@@ -11,6 +11,46 @@ import (
 	"time"
 )
 
+func TestPreviewValidatesChangedAndExpiredFrames(t *testing.T) {
+	s := &Studio{dir: t.TempDir(), address: "127.0.0.1:18863", captureID: "ensaio"}
+	path := s.previewPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("quadro"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	router := s.routes()
+	frame := func(tag string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest("GET", "http://"+s.address+"/frame.jpg?captura="+s.captureID, nil)
+		request.Header.Set("If-None-Match", tag)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, request)
+		return w
+	}
+	initial := frame("")
+	tag := initial.Header().Get("ETag")
+	if initial.Code != 200 || tag == "" || initial.Body.String() != "quadro" {
+		t.Fatal("quadro atual sem validação", initial.Code, tag, initial.Body)
+	}
+	if same := frame(tag); same.Code != 304 || same.Body.Len() != 0 {
+		t.Fatal("quadro inalterado foi transferido novamente", same.Code, same.Body)
+	}
+	if err := os.WriteFile(path, []byte("outro quadro"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if next := frame(tag); next.Code != 200 || next.Body.String() != "outro quadro" {
+		t.Fatal("quadro atualizado não foi servido", next.Code, next.Body)
+	}
+	old := time.Now().Add(-11 * time.Second)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if expired := frame(tag); expired.Code != 404 {
+		t.Fatal("quadro vencido continua disponível", expired.Code)
+	}
+}
+
 func TestWorkerKeepsSceneAndResultsWithoutCalculatingDisplay(t *testing.T) {
 	s := &Studio{Data: defaults(), mode: "auto", dir: t.TempDir()}
 	primary := Slot{"PT", "14:20", "2026-12-23", "Canal", "abc"}
@@ -365,9 +405,14 @@ func TestLiveOCRPublishesBeforeTheAgendaAndFollowsTheBoard(t *testing.T) {
 	if ok, err := s.record(prize, rio.start().Add(-time.Hour), false); ok || err == nil {
 		t.Fatal("publicação fora da apuração antecipou um prêmio")
 	}
-	post(Action{Key: "youtube", Reader: handle, PreviewID: preview}, 200)
+	if body := post(Action{Key: "youtube", Value: "Ao vivo", Reader: handle, PreviewID: preview, Ack: true}, 204); len(body) != 0 {
+		t.Fatal("confirmação do leitor retornou um estado inteiro")
+	}
+	if s.previewID != preview || s.status["reader"] != handle {
+		t.Fatal("sessão da prévia não foi registrada")
+	}
 	post(Action{Key: "ocr", LiveRounds: []Slot{rio, look}}, 409)
-	post(Action{Key: "ocr", PreviewID: preview, LiveRounds: []Slot{rio, look}}, 200)
+	post(Action{Key: "ocr", PreviewID: preview, LiveRounds: []Slot{rio, look}, Ack: true}, 204)
 	body := post(Action{PreviewID: preview, Result: prize}, 200)
 	post(Action{PreviewID: preview, Result: prize}, 200)
 	var receipt struct{ Text, Scene string }
@@ -381,7 +426,7 @@ func TestLiveOCRPublishesBeforeTheAgendaAndFollowsTheBoard(t *testing.T) {
 		t.Fatal("placar ao vivo", z.Focus, z.Pair, z.Stage, z.Results)
 	}
 	post(Action{Key: "youtube", Reader: channels[1], PreviewID: strings.Repeat("b", 32)}, 200)
-	post(Action{PreviewID: preview, Result: Result{Slot: rio, Prize: 6, Number: "4355", Origin: "OCR"}}, 409)
+	post(Action{PreviewID: preview, Ack: true, Result: Result{Slot: rio, Prize: 6, Number: "4355", Origin: "OCR"}}, 409)
 	if len(s.liveRounds) != 0 || len(s.Results) != 1 {
 		t.Fatal("a prévia anterior alterou a apuração")
 	}

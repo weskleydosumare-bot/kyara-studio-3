@@ -13,6 +13,8 @@ from urllib.parse import urlsplit, urlunsplit
 import config
 
 TAXA_AUDIO = 16_000
+TEMPO_PRIMEIRO_QUADRO = 18
+TEMPO_SEM_VIDEO = 15
 SEM_LIVE = re.compile(
     r"not currently live|not live at the moment|live event will begin|"
     r"will begin in|this live event has ended|is offline|premieres in|"
@@ -23,6 +25,14 @@ SEM_LIVE = re.compile(
 
 
 class ErroCaptura(RuntimeError):
+    pass
+
+
+class TempoConsultaYouTube(ErroCaptura):
+    pass
+
+
+class SinalDeVideoPerdido(ErroCaptura):
     pass
 
 
@@ -109,6 +119,11 @@ def url_da_live(url):
     return urlunsplit((parsed.scheme, parsed.netloc, path, parsed.query, ""))
 
 
+def url_do_video(video):
+    if re.fullmatch(r"[-_a-zA-Z0-9]{11}", video or ""):
+        return "https://www.youtube.com/watch?v=" + video
+
+
 def executar_consulta(comando, *, timeout, parada=None, check=False, **opcoes):
     if parada is not None and parada.is_set():
         return None
@@ -136,16 +151,16 @@ def resolver(url, *, so_live=True, parada=None):
     comando = [
         sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-playlist",
         "--no-warnings", "--skip-download", "--dump-single-json",
-        "--socket-timeout", "8", "--extractor-retries", "0",
+        "--socket-timeout", "6", "--extractor-retries", "0", "--retries", "0",
         "--js-runtimes", "deno", "--extractor-args", "youtube:lang=pt",
         "-f", "b[height<=720][protocol^=m3u8]/b[height<=720]/bv[height<=720]+ba/b/bv+ba",
         "--", url,
     ]
     try:
         proc = executar_consulta(comando, parada=parada, creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0,
-                                 text=True, encoding="utf-8", errors="replace", timeout=30)
+                                 text=True, encoding="utf-8", errors="replace", timeout=22)
     except subprocess.TimeoutExpired as erro:
-        raise ErroCaptura("O YouTube demorou para responder.") from erro
+        raise TempoConsultaYouTube("O YouTube demorou para responder.") from erro
     if proc is None:
         return None
     if proc.returncode:
@@ -154,6 +169,8 @@ def resolver(url, *, so_live=True, parada=None):
         erro_texto = proc.stderr.lower()
         if any(s in erro_texto for s in ("403", "sign in", "not a bot", "faça login")):
             raise ErroCaptura("O YouTube restringiu esta consulta. Confira se a live é pública e abre normalmente.")
+        if any(s in erro_texto for s in ("timed out", "timeout", "tempo limite")):
+            raise TempoConsultaYouTube("A conexão com o YouTube excedeu o tempo limite.")
         if "no module named yt_dlp" in erro_texto:
             raise ErroCaptura("yt-dlp indisponível. Execute instalar.bat.")
         raise ErroCaptura("yt-dlp não conseguiu consultar o vídeo. Confira a URL, a rede e a versão do yt-dlp.")
@@ -233,11 +250,14 @@ def capturar(midia, parada, *, apenas_video=False, com_audio=True, tempo_real=Fa
         raise ErroCaptura("FFmpeg não encontrado. Execute instalar.bat ou ajuste FFMPEG.") from erro
 
     encerrado = Event()
-    ultimo_quadro = time.monotonic()
+    sem_video = Event()
+    prazo_video = time.monotonic() + TEMPO_PRIMEIRO_QUADRO
 
     def vigiar():
         while not encerrado.wait(0.25):
-            if parada.is_set() or time.monotonic() - ultimo_quadro > 25:
+            if parada.is_set() or time.monotonic() >= prazo_video:
+                if not parada.is_set():
+                    sem_video.set()
                 if processo.poll() is None:
                     processo.kill()
                 return
@@ -247,15 +267,20 @@ def capturar(midia, parada, *, apenas_video=False, com_audio=True, tempo_real=Fa
     try:
         with av.open(FluxoAoVivo(processo.stdout), format="nut", options={"probesize": "65536", "analyzeduration": "1000000"}) as video:
             for quadro in video.decode():
-                ultimo_quadro = time.monotonic()
                 if parada.is_set():
                     break
                 if quadro.time is not None:
+                    if isinstance(quadro, av.VideoFrame):
+                        prazo_video = time.monotonic() + TEMPO_SEM_VIDEO
                     yield quadro
+        if sem_video.is_set() and not parada.is_set():
+            raise SinalDeVideoPerdido("O YouTube parou de entregar quadros de vídeo.")
         if not parada.is_set() and processo.wait(timeout=2):
             raise ErroCaptura("O FFmpeg perdeu o sinal ou encontrou um formato indisponível.")
     except (av.FFmpegError, subprocess.TimeoutExpired, OSError) as erro:
         if not parada.is_set():
+            if sem_video.is_set():
+                raise SinalDeVideoPerdido("O YouTube parou de entregar quadros de vídeo.") from erro
             raise ErroCaptura("FFmpeg não recebeu vídeo e áudio legíveis. Confira a origem e a conexão.") from erro
     finally:
         encerrado.set()

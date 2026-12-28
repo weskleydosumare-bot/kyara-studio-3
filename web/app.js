@@ -13,7 +13,10 @@ function go(page){
  if(!Object.hasOwn(tabs,page))page='mesa'
  const entering=tab!==page
  tab=page
- if(page!='leitor')finishCrop(true)
+ if(page!='leitor'){
+  finishCrop(true)
+  abortFrameRequest()
+ }
  if(page!='ajustes')pauseLocalMusic()
  document.querySelectorAll('main>section').forEach(el=>el.hidden=el.id!=page)
  document.querySelectorAll('nav button').forEach(el=>el.classList.toggle('selected',el.dataset.go==page))
@@ -59,10 +62,11 @@ function status(key,name,page){
  return `<button data-go="${page}" class="st ${style}"><span><i></i>${name}</span><b>${esc(t)}</b></button>`
 }
 function render(data){
- const init=!z, changedPreview=!init&&(data.CaptureID!==z.CaptureID||data.PreviewID!==z.PreviewID||data.Status.reader!==z.Status.reader)
+ const init=!z, changedPreview=!init&&(data.CaptureID!==z.CaptureID||data.PreviewID!==z.PreviewID||data.Status.reader!==z.Status.reader||data.Settings.Running!==z.Settings.Running)
  z=data
  if(init)settings()
  if(changedPreview)resetPreview()
+ if(init&&tab=='leitor')image()
  if(!changingChannel)$('#handle').value=z.Settings.Channel
  renderMaintenance(data)
  renderPicks(data)
@@ -165,24 +169,74 @@ $('#prefs').onsubmit=async e=>{
 }
 $('#sound').onclick=()=>new Audio('/bingo.wav').play().catch(()=>toast('Verifique a permissão de áudio'))
 $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(location.origin+'/tv');toast('Endereço copiado')}catch{prompt('Endereço da saída',location.origin+'/tv')}}
-const frame=$('#frame')
-let drag
-function image(){
- if(!drag)$('#video').src='/frame.jpg?'+new URLSearchParams({captura:z?.CaptureID||'',previa:z?.PreviewID||'',t:Date.now()})
+const frame=$('#frame'),video=$('#video'),noFrame=$('#noframe')
+const frameMaxAge=10000
+let drag,frameRequest,frameURL,frameTag,frameUntil=0
+function abortFrameRequest(){
+ frameRequest?.abort()
+ frameRequest=undefined
 }
-function resetPreview(){
- finishCrop(true,false)
- crop=undefined
- $('#video').hidden=true
- $('#video').removeAttribute('src')
- $('#noframe').hidden=false
+function clearFrame(message){
+ video.hidden=true
+ video.removeAttribute('src')
+ if(frameURL)URL.revokeObjectURL(frameURL)
+ frameURL=frameTag=undefined
+ frameUntil=0
+ noFrame.textContent=message
+ noFrame.hidden=false
  $('#crop').disabled=true
  box()
+}
+async function image(){
+ if(tab!='leitor'||!z?.Settings.Running||drag)return
+ if(frameURL&&Date.now()>=frameUntil)clearFrame('Imagem atrasada · aguardando novo quadro')
+ if(frameRequest)return
+ const request=new AbortController()
+ frameRequest=request
+ let nextURL
+ try{
+  const query=new URLSearchParams({captura:z.CaptureID,previa:z.PreviewID||''})
+  const response=await fetch('/frame.jpg?'+query,{
+   cache:'no-store',signal:AbortSignal.any([request.signal,AbortSignal.timeout(4000)]),
+   headers:frameTag?{'If-None-Match':frameTag}:{}
+  })
+  if(!response.ok||frameRequest!==request||drag)return
+  const blob=await response.blob()
+  nextURL=URL.createObjectURL(blob)
+  const candidate=new Image()
+  candidate.src=nextURL
+  await candidate.decode()
+  if(frameRequest!==request||drag)return
+  const modified=Date.parse(response.headers.get('Last-Modified'))
+  const now=Date.now()
+  const validUntil=(Number.isFinite(modified)?Math.min(modified,now):now)+frameMaxAge
+  if(now>=validUntil)return
+  const previous=frameURL
+  frameURL=nextURL
+  frameUntil=validUntil
+  nextURL=undefined
+  frameTag=response.headers.get('ETag')
+  video.src=frameURL
+  video.hidden=false
+  noFrame.hidden=true
+  $('#crop').disabled=!crop||!canCrop()
+  box(crop||z.Settings.Crop)
+  if(previous)URL.revokeObjectURL(previous)
+ }catch{
+  // A próxima consulta mantém a prévia ativa após uma falha transitória.
+ }finally{
+  if(nextURL)URL.revokeObjectURL(nextURL)
+  if(frameRequest===request)frameRequest=undefined
+ }
+}
+function resetPreview(){
+ abortFrameRequest()
+ finishCrop(true,false)
+ crop=undefined
+ clearFrame('Aguardando imagem da transmissão')
  if(tab=='leitor')image()
 }
-$('#video').onload=()=>{$('#video').hidden=false;$('#noframe').hidden=true;box(crop||z?.Settings.Crop)}
-$('#video').onerror=()=>{$('#video').hidden=true;$('#noframe').hidden=false;$('#box').hidden=true}
-function canCrop(){return z?.Settings.Running&&z.Status.reader===z.Settings.Channel&&!$('#video').hidden}
+function canCrop(){return z?.Settings.Running&&z.Status.reader===z.Settings.Channel&&!video.hidden&&Date.now()<frameUntil}
 function box(c){
  if(!canCrop()||!c?.[2]){$('#box').hidden=true;return}
  $('#box').hidden=false
@@ -227,4 +281,4 @@ $('#resetcrop').onclick=()=>{
 window.onhashchange=()=>go(location.hash.slice(1))
 go(location.hash.slice(1))
 poll()
-setInterval(()=>{if(tab=='leitor')image()},3000)
+setInterval(image,750)

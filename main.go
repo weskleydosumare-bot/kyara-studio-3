@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"embed"
@@ -8,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"maps"
@@ -31,7 +33,7 @@ type Action struct {
 	Note                                                  string
 	Op, Scene, Focus, Password, Key, Value, Last, Channel string
 	CaptureID, PreviewID, Reader                          string
-	Reset, Replace                                        bool
+	Reset, Replace, Ack                                   bool
 	ID                                                    int64
 	Settings                                              Preferences
 	Guess                                                 Guess
@@ -377,6 +379,10 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if worker {
+		if a.Ack {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		z := s.snapshot(now, false)
 		text := ""
 		var latest int64
@@ -477,11 +483,32 @@ func (s *Studio) routes() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		if info, e := os.Stat(p); e != nil || time.Since(info.ModTime()) > time.Minute {
+		frame, err := os.Open(p)
+		if err != nil {
 			http.NotFound(w, r)
 			return
 		}
-		http.ServeFile(w, r, p)
+		info, err := frame.Stat()
+		if err != nil || !info.Mode().IsRegular() || time.Since(info.ModTime()) > 10*time.Second {
+			frame.Close()
+			http.NotFound(w, r)
+			return
+		}
+		tag := fmt.Sprintf("\"%x-%x\"", info.ModTime().UnixNano(), info.Size())
+		w.Header().Set("ETag", tag)
+		if r.Header.Get("If-None-Match") == tag {
+			frame.Close()
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		data, err := io.ReadAll(frame)
+		frame.Close()
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "image/jpeg")
+		http.ServeContent(w, r, "frame.jpg", info.ModTime(), bytes.NewReader(data))
 	})
 	files, _ := fs.Sub(resources, "web")
 	static := http.FileServer(http.FS(files))
@@ -498,7 +525,7 @@ func (s *Studio) routes() http.Handler {
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'; object-src 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'; object-src 'none'")
 		mux.ServeHTTP(w, r)
 	})
 }

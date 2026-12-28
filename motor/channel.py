@@ -85,22 +85,24 @@ def schedule(entries,today):
 def catalog(channel, *, parada=None):
     from stream_capture import executar_consulta
     result=executar_consulta([sys.executable,'-m','yt_dlp','--ignore-config','--no-warnings','--flat-playlist',
-        '--playlist-end','120','--dump-single-json','--socket-timeout','8','--extractor-retries','0',
+        '--playlist-end','120','--dump-single-json','--socket-timeout','6','--extractor-retries','0','--retries','0',
         '--extractor-args','youtube:lang=pt','--','https://www.youtube.com/'+channel+'/streams'],
         parada=parada,creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0,timeout=40)
     if result is None:return []
     result.check_returncode()
     return [e for e in json.loads(result.stdout)['entries'] if e]
 
-def archived_frame(video, fractions=(.96,.92,.88)):
+def archived_frame(video, fractions=(.96,.92,.88), *, parada=None):
     import cv2, numpy as np, config
-    from stream_capture import Entrada, entrada_ffmpeg, executar_consulta
+    from stream_capture import Entrada, entrada_ffmpeg, executar_consulta, url_do_video
     from urllib.parse import urlsplit
-    if not re.fullmatch(r'[-_a-zA-Z0-9]{11}',video):return
+    watch=url_do_video(video)
+    if not watch:return
     p=executar_consulta([sys.executable,'-m','yt_dlp','--ignore-config','--no-playlist','--no-warnings',
        '--skip-download','-J','--socket-timeout','8','--extractor-retries','0','--js-runtimes','deno',
        '-f','bv[height<=720]/b[height<=720]','--',
-       'https://www.youtube.com/watch?v='+video],creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0,timeout=35,check=True)
+       watch],parada=parada,creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0,timeout=35,check=True)
+    if p is None:return
     info=json.loads(p.stdout)
     if info.get('live_status')!='was_live' or not info.get('duration'):return
     source=info.get('url','')
@@ -110,9 +112,10 @@ def archived_frame(video, fractions=(.96,.92,.88)):
         try:
             frame=executar_consulta([config.FFMPEG,'-v','error','-nostdin','-ss',str(round(info['duration']*part)),
                 *entrada_ffmpeg(entrada),'-map','0:v:0','-an','-frames:v','1','-c:v','png','-f','image2pipe','pipe:1'],
-                creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0,timeout=25)
+                parada=parada,creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0,timeout=25)
         except subprocess.TimeoutExpired:
             continue
+        if frame is None:return
         if frame.returncode==0 and frame.stdout:
             img=cv2.imdecode(np.frombuffer(frame.stdout,dtype=np.uint8),cv2.IMREAD_COLOR)
             if img is not None: yield img
