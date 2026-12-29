@@ -108,7 +108,11 @@ No Canal Felicidade, o leitor identifica a data no quadro e distingue as tabelas
 
 Em **Kyara Guardian**, confira o motor, OBS, OCR, voz, portais e os seis canais. A Federal mostra os prêmios publicados no dia e quantos vieram de OCR ao vivo ou de gravação. O diário do perfil registra transições de estado. **Auditar arquivos** compara os módulos do motor com o conteúdo incorporado no executável. O arquivo personalizável de configuração fica fora dessa conferência. **Baixar diagnóstico** exporta estado e auditoria em JSON.
 
-Em **KIARA GUARDIAN AI**, consulte os modelos já instalados no Ollama local e escolha um componente. O assessor usa uma observação técnica do Guardian e devolve hipóteses para conferência. A consulta vai apenas ao endereço local do Ollama e exige um modelo local disponível. A supervisão por regras continua em operação quando o Ollama está indisponível.
+Em **KIARA GUARDIAN AI**, selecione **Ollama local** ou **FreeLLMAPI**, consulte os modelos e escolha um componente. O assessor devolve hipóteses a partir de uma observação técnica resumida. A supervisão por regras funciona mesmo quando o provedor de IA está indisponível.
+
+Para usar o FreeLLMAPI, instale o [roteador original](https://github.com/tashfeenahmed/freellmapi) no mesmo computador da Kyara, usando o aplicativo Desktop ou Docker. No painel do roteador, adicione um provedor em **Keys** e copie a chave unificada `freellmapi-…`. Na Guardian, escolha **FreeLLMAPI**, informe a porta do roteador e salve a chave. O Desktop costuma usar `31415`, e o Docker, `3001`. Em **Consultar modelos**, escolha **Automático (auto)** para usar a ordem configurada no roteador, ou escolha um modelo disponível.
+
+A Guardian acessa a API OpenAI compatível em `127.0.0.1`. O FreeLLMAPI pode encaminhar o estado técnico resumido aos provedores que você habilitou. A observação contém o nome do componente, uma categoria de estado e uma descrição padronizada. A chave do roteador é protegida pelo Windows no perfil da Kyara. No Linux, o cadastro vale durante a sessão.
 
 O quadro **Recuperação automática** acompanha sinais separados do motor, do leitor e do controle do OBS. Após três minutos sem progresso de uma rotina já preparada, solicita ao supervisor o reinício do leitor. A pausa, a troca de canal, o carregamento de modelos e a instalação têm tratamento próprio. A espera por uma live, com a rotina respondendo, não provoca reinício.
 
@@ -124,7 +128,7 @@ A API usa o mesmo endereço local da central. As operações de escrita exigem `
 | `POST /api/guardian/automacao` | Salvar `{"Automatic":true}` ou `{"Automatic":false}` |
 | `POST /api/guardian/recuperar` | Enviar `{}` para conferir as condições de recuperação agora |
 
-Esta etapa funciona sem chave ou serviço de IA externo. O assessor Ollama continua consultivo; respostas de modelos não executam comandos nem definem prêmios. Uma integração futura com um provedor de IA precisa de configuração e credencial próprias, independentes dos conectores desta conversa.
+A recuperação automática por regras funciona sem chave ou serviço de IA externo. Ollama e FreeLLMAPI atuam como assessores consultivos. As respostas dos modelos não executam comandos nem definem prêmios.
 
 O **Laboratório de OCR** lê uma imagem PNG ou JPEG local com o mesmo PaddleOCR da captura. Informe o canal, a rodada, a data, o horário e, se tiver, o gabarito. O ensaio fica fora dos resultados e do OBS.
 

@@ -97,9 +97,10 @@ type Studio struct {
 	archive      []PriorWinner
 	publicRanks  map[string]PublicRanking
 
-	mobile         mobileService
-	mobileSettings sync.Mutex
-	visualImport   sync.Mutex
+	mobile          mobileService
+	mobileSettings  sync.Mutex
+	visualImport    sync.Mutex
+	guardianFreeLLM guardianFreeLLMState
 
 	sync.Mutex
 	Data
