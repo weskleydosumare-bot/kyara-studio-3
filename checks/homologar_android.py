@@ -82,11 +82,23 @@ def smoke(info, evidence):
     tap("Conectar ao PC")
     tap("android.widget.EditText", "class")
     adb("shell", "input", "text", shlex.quote(code))
+    entered = find_node("android.widget.EditText", "class")
+    entered_text = entered.get("text", "") if entered is not None else ""
+    assert entered_text == code, (
+        f"O emulador digitou {len(entered_text)} caracteres e {entered_text.count('|')} separadores. "
+        f"Eram esperados {len(code)} caracteres e {code.count('|')} separadores."
+    )
     if b"mInputShown=true" in adb("shell", "dumpsys", "input_method"):
         adb("shell", "input", "keyevent", "BACK")
     tap("android:id/button1", "resource-id")
-    wait_for(lambda: any(node.get("text", "").startswith(("Conectado ao PC", "Conectado à Kyara"))
-                         for node in screen()))
+    try:
+        wait_for(lambda: any(node.get("text", "").startswith(("Conectado ao PC", "Conectado à Kyara"))
+                             for node in screen()))
+    except AssertionError as error:
+        pair_status = call("/api/mobile")
+        labels = [node.get("text") for node in screen() if node.get("class") == "android.widget.TextView"]
+        raise AssertionError(f"Pareamentos na central: {len(pair_status['devices'])}. "
+                             f"Textos na tela: {labels}") from error
     device = call("/api/mobile")["devices"][0]
     assert not call("/api/mobile")["code"], "O código deve ser consumido no pareamento."
 
