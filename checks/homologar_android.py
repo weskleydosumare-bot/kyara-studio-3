@@ -48,7 +48,12 @@ def tap(label, field="text"):
         node = find_node(label, field)
         return node.attrib if node is not None else None
 
-    x1, y1, x2, y2 = map(int, re.findall(r"\d+", wait_for(locate)["bounds"]))
+    try:
+        bounds = wait_for(locate)["bounds"]
+    except AssertionError as error:
+        present = [node.get("resource-id") for node in screen() if node.get("resource-id")]
+        raise AssertionError(f"Controle {label!r} ausente. IDs visíveis: {present}") from error
+    x1, y1, x2, y2 = map(int, re.findall(r"\d+", bounds))
     adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
 
 
@@ -77,7 +82,9 @@ def smoke(info, evidence):
     tap("Conectar ao PC")
     tap("android.widget.EditText", "class")
     adb("shell", "input", "text", shlex.quote(code))
-    tap("Conectar")
+    if b"mInputShown=true" in adb("shell", "dumpsys", "input_method"):
+        adb("shell", "input", "keyevent", "BACK")
+    tap("android:id/button1", "resource-id")
     wait_for(lambda: any(node.get("text", "").startswith(("Conectado ao PC", "Conectado à Kyara"))
                          for node in screen()))
     device = call("/api/mobile")["devices"][0]
@@ -92,7 +99,7 @@ def smoke(info, evidence):
     assert now.strftime("%H:%M") < slot
     rio = {"Name": "PT", "Day": date, "Time": slot, "Source": "Homologação Android"}
     look = {**rio, "Name": "LOOK 14"}
-    capture = {"CaptureID": info["capture"], "PreviewID": "1234567890abcdef"}
+    capture = {"CaptureID": info["capture"], "PreviewID": "1234567890abcdef" * 2}
     call("/api/worker", {**capture, "Key": "youtube", "Value": "Ao vivo",
                          "Reader": info["channel"]}, worker=True)
     capture["Channel"] = info["channel"]
