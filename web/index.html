@@ -171,6 +171,40 @@
 <div class="buttons"><button class="primary" id="music-save" disabled>Salvar áudio</button><button type="button" id="music-listen" disabled>Ouvir aqui</button><button type="button" id="music-remove" disabled>Remover faixa</button></div>
 <audio id="music-preview" controls preload="none" hidden></audio>
 </form></div></article></section>
+<section id="mobile" hidden>
+<div class="twocol">
+ <article><h2>Conectar Android</h2>
+  <p>Conecte os dois aparelhos ao mesmo Wi-Fi ou à mesma rede Tailscale.</p>
+  <p id="mobile-status" role="status"></p>
+  <div class="buttons"><button type="button" id="mobile-enable">Ativar conexão</button></div>
+  <label>Endereço privado deste PC<select id="mobile-address"></select></label>
+  <button type="button" id="mobile-pair" disabled>Gerar código de pareamento</button>
+  <div id="mobile-code-box" hidden>
+   <label>Código temporário de uso único<input id="mobile-code" readonly autocomplete="off" spellcheck="false"></label>
+   <button id="mobile-copy" type="button">Copiar código</button>
+  </div>
+  <h3>Aparelhos pareados</h3><div id="mobile-devices"></div>
+ </article>
+ <article><h2>Visual da Kiara</h2>
+  <p id="original-ready"></p>
+  <form id="original-upload"><label>APK da Kiara<input id="original-apk" type="file" accept=".apk" required></label>
+   <button type="submit">Importar vídeos, ilustrações e áudio</button>
+   <p id="original-status" role="status"></p>
+  </form>
+  <label>Prévia dos vídeos<select id="original-clip"></select></label>
+  <video id="original-preview" controls muted playsinline preload="none" style="width:100%;max-height:250px" hidden></video>
+  <form id="visual-options">
+   <label class="check"><input id="visual-OriginalMedia" type="checkbox">Usar as mídias importadas na saída</label>
+   <label class="check"><input id="visual-Ambient" type="checkbox">Tocar o áudio original na espera do OBS</label>
+   <label class="check"><input id="visual-Animate" type="checkbox">Animar os bichos do placar</label>
+   <label class="check"><input id="visual-HidePrizes" type="checkbox">Ocultar prêmios na saída</label>
+   <label class="check"><input id="visual-Paused" type="checkbox">Pausar a exibição na saída</label>
+   <button type="submit" class="primary">Salvar visual</button>
+   <p id="visual-status" role="status"></p>
+  </form>
+ </article>
+</div>
+</section>
 </main>
 <dialog id="demo"><div class="row"><h2>Ensaio local</h2><button id="close">Fechar ×</button></div><div class="viewport"></div></dialog>
 <div role="status" id="toast" hidden></div><script type="module" src="/app.js"></script></body></html>

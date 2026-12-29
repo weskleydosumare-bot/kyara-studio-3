@@ -61,6 +61,12 @@ with serve(on_socket,'127.0.0.1',0) as server:
     info['prefs']['Switch']=True
     assert obs.sync(info)=='Conectado' and program==SCENES['espera']
     obs.close()
+    # O operador pode pausar com uma fonte preenchida por uma sessão anterior.
+    inputs['Texto_Resultado']['inputSettings']['text']='Primeiro prêmio anterior'
+    paused=StudioOBS('http://127.0.0.1:18863')
+    assert paused.sync(dict(info,textSuppressed=True))=='Conectado'
+    assert inputs['Texto_Resultado']['inputSettings']['text']==''
+    paused.close()
     server.shutdown()
 print('OBS v5 · criação, preservação de cena, troca, reconexão e deduplicação OK')
 
