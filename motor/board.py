@@ -1,5 +1,5 @@
 """Leitura por quadro e posição. Coordenadas relativas a 480 × 270."""
-import config,re,threading
+import config,re,threading,time
 from collections import deque
 from ocr_retry import CellReader, CropReads, find_tesseract, recognize_digits
 # cabeçalho, coluna número, coluna grupo, centros das sete linhas, meia-altura
@@ -148,13 +148,27 @@ class Board:
         return self.predict_cells(boxes,len(boxes),range(1,15))
 
     def predict(self,boxes,batch_size):
+        if not boxes:return []
+        # Cabeçalhos largos não devem aumentar o preenchimento de todo o lote
+        # de dígitos. Lotes pequenos também liberam o controle ao OBS entre
+        # chamadas nativas que podem reter o interpretador no Windows.
+        order=sorted(range(len(boxes)),key=lambda i:boxes[i].shape[1]/max(1,boxes[i].shape[0]))
+        size=max(1,min(4,batch_size))
+        def infer():
+            out=[None]*len(boxes)
+            for start in range(0,len(order),size):
+                ids=order[start:start+size]
+                values=list(self.reader.predict([boxes[i] for i in ids],batch_size=len(ids)))
+                for index,value in zip(ids,values):out[index]=value
+                time.sleep(0)
+            return out
         with self.lock:
-            try:out=list(self.reader.predict(boxes,batch_size=batch_size))
+            try:out=infer()
             except (RuntimeError,ValueError,NotImplementedError):
                 if not self.fast:raise
                 self.fast=False
                 self.reader=self.load(False)
-                out=list(self.reader.predict(boxes,batch_size=batch_size))
+                out=infer()
         return [(x['rec_text'].strip(),round(float(x['rec_score']),4)) for x in out]
 
     def sixth_boxes(self,frame,crop,right=False):

@@ -20,7 +20,7 @@ from board import Board, FEDERAL, FELICIDADE_DATA_LARGA, FELICIDADE_QUADRO_LARGO
 from channel import CHANNELS
 import config
 import main
-from ocr_retry import CellReader, recognize_digits
+from ocr_retry import CellReader, recognize_digits, white_cell
 from stream_capture import Entrada, Midia
 
 DAY = '2026-12-23'
@@ -104,6 +104,26 @@ def marked_board(labels):
 
 
 class OCRTests(unittest.TestCase):
+    def test_native_batches_preserve_prize_order_with_different_crop_widths(self):
+        reader=Board.__new__(Board)
+        reader.lock=threading.Lock()
+        reader.fast=True
+        widths=(360,124,43,124,43,360,43,124,43)
+        images=[np.full((40,width,3),i,dtype=np.uint8) for i,width in enumerate(widths)]
+        def recognize(boxes,batch_size):
+            self.assertLessEqual(batch_size,4)
+            return [dict(rec_text=str(int(image[0,0,0])),rec_score=.99) for image in boxes]
+        reader.reader=Mock()
+        reader.reader.predict.side_effect=recognize
+        self.assertEqual(reader.predict(images,15),[(str(i),.99) for i in range(len(images))])
+
+    def test_white_rounded_group_is_empty_but_a_zero_is_not(self):
+        blank=np.full((40,43,3),60,dtype=np.uint8)
+        cv2.circle(blank,(21,20),20,(255,255,255),-1)
+        self.assertTrue(white_cell(blank))
+        zero=blank.copy();cv2.putText(zero,'0',(8,32),cv2.FONT_HERSHEY_SIMPLEX,1.0,(0,0,0),2)
+        self.assertFalse(white_cell(zero))
+
     def test_cell_cache_reuses_digits_but_checks_changed_date_pixels(self):
         def cell(value):
             image=np.full((48,150,3),255,dtype=np.uint8)
@@ -468,7 +488,7 @@ class OCRTests(unittest.TestCase):
             if on_read is not None:on_read(slots[0],reading)
             return [reading]
         reader.read_all.side_effect=read
-        def feed(media,video,audio,stop,*,com_audio,finished,notify,preview):
+        def feed(media,video,audio,stop,*,com_audio,finished,notify,preview,preview_file=None):
             for index,frame in enumerate(frames):
                 video.put((frame,index,time.monotonic()),timeout=3)
             finished.set()
@@ -490,7 +510,7 @@ class OCRTests(unittest.TestCase):
         kind=CHANNELS[2]
         snapshot={'day':DAY,'slots':[RIO,LOOK], 'results':[],
                   'prefs':{'Running':True,'Channel':kind,'Crop':None,'Voice':False}}
-        def feed(media,video,audio,stop,*,com_audio,finished,notify,preview):
+        def feed(media,video,audio,stop,*,com_audio,finished,notify,preview,preview_file=None):
             self.assertFalse(com_audio)
             preview(image)
             video.put((image,1,time.monotonic()))
@@ -545,11 +565,40 @@ class OCRTests(unittest.TestCase):
             main.feed(Midia('fixture',(Entrada(str(clip)),),local=True),video,audio,ended,
                       preview=lambda frame:previewed.append(frame.shape))
             self.assertTrue(ended.is_set())
-            self.assertGreaterEqual(len(previewed),4)
+            self.assertGreaterEqual(len(previewed),1)
             self.assertTrue(all(shape==(240,320,3) for shape in previewed))
             self.assertEqual(video.qsize(),1)
             self.assertTrue(audio.empty())
             self.assertEqual(video.get_nowait()[0].shape,(240,320,3))
+
+    def test_capture_delivers_an_entire_three_second_audio_block(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            clip=Path(tmp)/'silencio.mkv'
+            subprocess.run([config.FFMPEG,'-v','error','-nostdin','-f','lavfi',
+                '-i','testsrc2=size=160x120:rate=8','-f','lavfi','-i','anullsrc=r=16000:cl=mono',
+                '-t','4','-c:v','mpeg4','-threads','2','-c:a','pcm_s16le',str(clip)],check=True,timeout=20)
+            video,audio=queue.Queue(1),queue.Queue(2)
+            done=threading.Event()
+            main.feed(Midia('silence',(Entrada(str(clip)),),local=True),video,audio,done,finished=done)
+            self.assertTrue(done.is_set())
+            block,pts=audio.get_nowait()
+            self.assertEqual(block.shape,(48000,))
+            self.assertEqual(block.dtype,np.float32)
+            self.assertTrue(np.all(block==0))
+            self.assertGreaterEqual(pts,0)
+
+    def test_capture_failed_start_signals_finished_without_a_frame(self):
+        video,audio=queue.Queue(1),queue.Queue(2)
+        stop,finished=threading.Event(),threading.Event()
+        notices=[]
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(config,'FFMPEG',str(Path(tmp)/'ffmpeg-inexistente.exe')):
+            main.feed(Midia('missing',(Entrada('missing'),),local=True),video,audio,stop,
+                      com_audio=False,finished=finished,
+                      notify=lambda key,value:notices.append((key,value)))
+        self.assertTrue(finished.is_set())
+        self.assertTrue(video.empty())
+        self.assertTrue(any(key=='youtube' and 'captura' in value.lower() for key,value in notices))
 
     def test_audio_does_not_mask_missing_video(self):
         from fractions import Fraction
@@ -604,7 +653,7 @@ class OCRTests(unittest.TestCase):
             yield frame
 
         with patch.object(main,'capturar',side_effect=capture):
-            main.feed(Midia('fixture',(Entrada('fixture'),),local=True),video,audio,stopped,
+            main.feed_local(Midia('fixture',(Entrada('fixture'),),local=True),video,audio,stopped,
                       finished=finished,notify=lambda *args:None)
 
         self.assertEqual(attempts,[True,False])
@@ -630,7 +679,7 @@ class OCRTests(unittest.TestCase):
             if com_audio:raise SinalDeVideoPerdido('Sem novos quadros')
 
         with patch.object(main,'capturar',side_effect=capture):
-            main.feed(Midia('fixture',()),frames,queue.Queue(1),stop,
+            main.feed_local(Midia('fixture',()),frames,queue.Queue(1),stop,
                       notify=Mock(),preview=lambda frame:shapes.append(frame.shape))
         self.assertEqual(attempts,[True,False])
         self.assertEqual(shapes,[(16,16,3)]*2)

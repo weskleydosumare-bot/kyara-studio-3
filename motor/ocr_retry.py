@@ -21,8 +21,17 @@ def white_cell(image):
         return False
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
     h,w = gray.shape
-    center = gray[h//4:max(h//4+1,3*h//4), w//8:max(w//8+1,7*w//8)]
-    return bool(center.size and center.min() > 235 and int(center.max())-int(center.min()) < 12)
+    center = gray[h//3:max(h//3+1,2*h//3), w//3:max(w//3+1,2*w//3)]
+    if not (center.size and center.min()>235 and int(center.max())-int(center.min())<12
+            and (gray>235).mean()>.5):
+        return False
+    # O fundo fora de uma célula arredondada toca a borda do recorte.
+    # Um zero continua contendo tinta interna, mesmo com o centro branco.
+    count,_,stats,_=cv2.connectedComponentsWithStats((gray<225).astype('uint8'),8)
+    for x,y,width,height,area in stats[1:count]:
+        if area and x>0 and y>0 and x+width<w and y+height<h:
+            return False
+    return True
 
 
 class CellReader:
