@@ -232,7 +232,7 @@ class Board:
         rows={i:next(iter(scores.items())) for i,scores in variants.items() if len(scores)==1}
         return rows,variants.keys()-rows.keys()
 
-    def read_sixth(self,frame,slots,crops,reserve,*,live):
+    def read_sixth(self,frame,slots,crops,reserve,*,live,on_read=None):
         scanned={}
         def attempts(slot):
             passes=[]
@@ -265,13 +265,18 @@ class Board:
                 _,ambiguous=self.sixth_positions(cells.raw,slot,heads[0],live=live)
                 yield self.reread(cells,(0,*middle),[heads[0],*cells.raw[17:31]],slot,5,
                                   live=live,header_recovered=recovered,excluded=ambiguous)
-        return [combine_rows(slot,attempts(slot),confirm_confidence=True) for slot in slots]
+        readings=[]
+        for slot in slots:
+            reading=combine_rows(slot,attempts(slot),confirm_confidence=True)
+            readings.append(reading)
+            if on_read is not None:on_read(slot,reading)
+        return readings
 
     def read(self,frame,slot,crop=None,channel=None,announced=None):
         return self.read_all(frame,[slot],crop,channel,announced)[0]
 
-    def read_all(self,frame,slots,crop=None,channel=None,announced=None,*,require_date=False,live=False):
-        """Uma leitura por tabela, mesmo quando o vídeo alterna duas rodadas."""
+    def read_all(self,frame,slots,crop=None,channel=None,announced=None,*,require_date=False,live=False,on_read=None):
+        """Entrega cada tabela validada antes de examinar as outras do quadro."""
         from channel import CHANNELS
         k=CHANNELS.index(channel or CHANNELS[0])
         if not slots:return []
@@ -285,7 +290,7 @@ class Board:
             return recognize_digits(tesseract,images)
 
         if k==5:
-            return self.read_sixth(frame,slots,crops,reserve,live=live)
+            return self.read_sixth(frame,slots,crops,reserve,live=live,on_read=on_read)
         jb=k==4 and jb_double_table(frame)
         scanned={}
         def scan(layout,area,extra):
@@ -346,6 +351,7 @@ class Board:
                     slot,same_frame=bool(anchor_reading and anchor_reading[0]))
             if reading[0]:matched.add(family)
             readings.append(reading)
+            if on_read is not None:on_read(slot,reading)
         return readings
 
     @staticmethod

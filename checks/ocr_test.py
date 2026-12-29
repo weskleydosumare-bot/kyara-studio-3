@@ -155,6 +155,61 @@ class OCRTests(unittest.TestCase):
         self.assertFalse(jb_double_table(None))
 
 
+    def test_each_live_position_publishes_before_other_tables_and_before_schedule(self):
+        # A live já mostra um prêmio; o resto do quadro ainda pode levar tempo
+        # para ser examinado. Não esperar a outra tabela, a voz nem sete prêmios.
+        for index in range(len(CHANNELS)):
+            with self.subTest(channel=CHANNELS[index]):
+                channel=CHANNELS[index]
+                image,labels,numbers=table(index,RIO)
+                frames=[]
+                for count in (1,2,2):
+                    partial=image.copy()
+                    for marker,label in labels.items():
+                        if label in numbers[count:]:
+                            partial[np.all(partial==marker,axis=2)]=255
+                    frames.append(partial)
+                snapshot={'day':DAY,'slots':[RIO,LOOK], 'results':[],
+                          'prefs':{'Running':True,'Channel':channel,'Crop':None,'Voice':True}}
+                reader=marked_board(labels)
+                decode=reader.decode
+                sixth=reader.sixth
+                examined=[]
+                def other_table(slot):
+                    if slot['Name']!=RIO['Name']:
+                        # A central já recebeu a posição antes de examinar
+                        # uma tabela que ainda não apresentou resultado.
+                        self.assertTrue(snapshot['results'],'Prêmio ficou preso na varredura das outras tabelas')
+                        examined.append(slot['Name'])
+                def examine(values,slot,*args,**kwargs):
+                    other_table(slot)
+                    return decode(values,slot,*args,**kwargs)
+                def examine_sixth(values,slot,**kwargs):
+                    other_table(slot)
+                    return sixth(values,slot,**kwargs)
+                def feed(media,video,audio,stop,*,finished,**kwargs):
+                    for index,frame in enumerate(frames):
+                        video.put((frame,index,time.monotonic()),timeout=3)
+                    finished.set()
+                def accept(**request):
+                    result=request['Result']
+                    self.assertGreater(main.slot_time(result),main.time.time())
+                    snapshot['results'].append(result)
+                    return snapshot
+                with patch.object(main,'state',snapshot),patch.object(main,'board',reader,create=True), \
+                     patch.object(Board,'decode',side_effect=examine), \
+                     patch.object(Board,'sixth',side_effect=examine_sixth), \
+                     patch.object(main,'feed',feed),patch.object(main,'speak'), \
+                     patch.object(main,'report',return_value=snapshot), \
+                     patch.object(main,'send',side_effect=accept),patch.object(main,'save_preview'), \
+                     patch.object(main.time,'time',return_value=main.slot_time(RIO)-3600):
+                    main.monitor(Midia('fixture',()),channel,dict(RIO,Video='fixture'),channel,
+                                 preview_id='progressive-live')
+                self.assertTrue(examined)
+                self.assertEqual([(r['Prize'],r['Number']) for r in snapshot['results']],
+                                 [(1,numbers[0]),(2,numbers[1])])
+                self.assertTrue(all(r['Origin']=='OCR' for r in snapshot['results']))
+
     def test_obs_control_recovers_after_repeated_central_timeouts(self):
         class EndTest(BaseException):
             pass
@@ -421,7 +476,11 @@ class OCRTests(unittest.TestCase):
         final={**stale,7:('992',.99)}
         frames=[partial,partial,stale,final,final]
         reader=Mock()
-        reader.read_all.side_effect=lambda frame,*a,**kw:[(frame,'PTM')]
+        def read(frame,slots,*args,on_read=None,**kwargs):
+            reading=(frame,'PTM')
+            if on_read is not None:on_read(slots[0],reading)
+            return [reading]
+        reader.read_all.side_effect=read
         def feed(media,video,audio,stop,*,com_audio,finished,notify,preview):
             for index,frame in enumerate(frames):
                 video.put((frame,index,time.monotonic()),timeout=3)
