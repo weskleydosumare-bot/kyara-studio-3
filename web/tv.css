@@ -7,9 +7,30 @@ header{height:7cqw;padding:0 3.6cqw;border-bottom:1px solid #ffffff24;gap:2cqw;b
 .channel{border-left:1px solid #65808e;padding-left:2cqw;font-size:1.65cqw;letter-spacing:.05em}.channel b{color:#47e4c9}
 #day{margin-left:auto;color:#aec5dc;font-size:1.65cqw}
 #clock{font-size:2.4cqw;font-weight:800;font-variant-numeric:tabular-nums}
-footer{position:absolute;bottom:0;height:5.2cqw;width:100%;background:#0b203c;border-top:1px solid #91c5ef44;font-size:1.65cqw;font-weight:650;gap:2.3cqw}
+footer{position:absolute;bottom:0;height:5.2cqw;width:100%;padding-right:3.6cqw;background:#0b203c;border-top:1px solid #91c5ef44;font-size:1.65cqw;font-weight:650;gap:2.3cqw}
 #phase{height:100%;padding:0 3.4cqw;display:grid;place-items:center;background:#2de2ba;clip-path:polygon(0 0,100% 0,93% 100%,0 100%);color:#021b29;text-transform:uppercase;font-weight:900;letter-spacing:.06em}
-#hit{margin-left:auto;margin-right:3cqw;color:#ffd272}
+.footer-results{display:grid;gap:.15cqw;align-content:center;min-width:0;flex:1}
+.prize-strip{display:flex;align-items:center;gap:1.35cqw;min-width:0}
+#first-prize-label{flex:none;padding-right:1.35cqw;border-right:1px solid #91c5ef55;color:#5ff3d4;font-weight:850;font-size:1.35cqw;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap}
+#first-prize-ticker{overflow:hidden;flex:1;min-width:0;line-height:1.4;white-space:nowrap}
+#first-prize-ticker.rolling{mask-image:linear-gradient(90deg,transparent,#000 1.2cqw,#000 calc(100% - 1.2cqw),transparent)}
+.ticker-track,.ticker-list{display:flex;width:max-content}
+.ticker-list{list-style:none;margin:0;padding:0 2.2cqw 0 0;gap:2.2cqw;flex:none}
+.ticker-list li{display:flex;align-items:baseline;gap:.7cqw;padding-left:1.5cqw;border-left:1px solid #91c5ef55;white-space:nowrap}
+.ticker-list li:first-child{border-left:0;padding-left:0}
+.ticker-list time{color:#aec5dc;font-size:1.38cqw;font-variant-numeric:tabular-nums}
+.ticker-list b{color:#ffcf62;font-weight:850;font-variant-numeric:tabular-nums;letter-spacing:.035em}
+.ticker-list .ticker-group,.ticker-empty{color:#aec5dc;font-size:1.4cqw}
+.ticker-copy{display:none}
+.rolling .ticker-copy{display:flex}
+.rolling .ticker-track{animation:pass-first-prizes var(--ticker-duration) linear infinite}
+@keyframes pass-first-prizes{to{transform:translateX(-50%)}}
+@media(prefers-reduced-motion:reduce){
+ #first-prize-ticker.rolling{overflow:auto;mask-image:none}
+ .rolling .ticker-track{animation:none}
+ .rolling .ticker-copy{display:none}
+}
+#hit{color:#ffd272;white-space:nowrap}
 #board,#waiting{position:relative;padding:2cqw 3.6cqw;height:44cqw;display:flex;flex-direction:column;gap:1.5cqw;font-size:2cqw;justify-content:center}
 .wait,.prizes{display:grid;grid-template-columns:1.24fr 1fr;gap:1.55cqw;flex:1;min-height:0}
 article{border:1px solid #71b0e34a;border-radius:1.7cqw;background:linear-gradient(165deg,#163557,#0e2241);position:relative;overflow:hidden}
@@ -89,5 +110,5 @@ small{font-size:1.55cqw;color:#bad4e6}
 .daily b,.daily small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .daily b{font-size:1.82cqw;align-self:start}
 .daily small{align-self:end;font-weight:600}
-#foot{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#foot{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#bad4e6;font-size:1.18cqw}
 #phase,#hit{flex:none}

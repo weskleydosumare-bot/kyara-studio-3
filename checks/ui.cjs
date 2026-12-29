@@ -470,7 +470,32 @@ async function test(){
   assert.doesNotMatch(await page.innerText('footer'),/BINGO|ACERTO/i)
   assert.equal(await page.locator('#win').isVisible(),false)
   mock.Guesses=[]
-  await page.locator('#foot').getByText('Horário de Brasília').waitFor()
+  await page.locator('#foot').waitFor({state:'hidden'})
+  const ticker=page.locator('#first-prize-ticker')
+  const tickerNumbers=ticker.locator('.ticker-list:not(.ticker-copy) b')
+  assert.deepEqual(await tickerNumbers.allTextContents(),['5042'])
+  assert.doesNotMatch(await page.innerText('footer'),/Horário de Brasília|KYARA\s*\/\s*STUDIO|7953/)
+  const earlier=['PPT','LOOK 09','LOOK 11','PT','LOOK 14','PTV','LOOK 16'].map((Name,i)=>({
+   ...one,Name,Time:['09:20','09:20','11:20','14:20','14:20','16:20','16:20'][i],
+   Number:String(616+i).padStart(4,'0'),At:initial.Now-100-i,
+  }))
+  const yesterday=new Date(Date.parse(initial.Day+'T12:00:00Z')-86400000).toISOString().slice(0,10)
+  mock.Results=[two,one,...earlier,{...one,Day:yesterday,Number:'9999'}]
+  await page.locator('#first-prize-ticker.rolling').waitFor()
+  assert.deepEqual(await tickerNumbers.allTextContents(),['5042',...earlier.map(r=>r.Number)])
+  assert.equal(await ticker.locator('.ticker-copy').getAttribute('aria-hidden'),'true')
+  await page.evaluate(()=>{window.tickerTrack=document.querySelector('.ticker-track')})
+  await page.waitForFunction(()=>window.tickerTrack===document.querySelector('.ticker-track')&&
+   window.tickerTrack.getAnimations().some(animation=>animation.currentTime>900))
+  await save('faixa-primeiros-premios')
+  mock.Results=[two,{...one,Number:'0042',At:initial.Now+1},...earlier]
+  await page.waitForFunction(()=>document.querySelector('.ticker-list b')?.textContent==='0042')
+  assert.equal(await tickerNumbers.count(),8)
+  mock.Day=new Date(Date.parse(initial.Day+'T12:00:00Z')+86400000).toISOString().slice(0,10)
+  await ticker.getByText('Aguardando o primeiro prêmio de hoje').waitFor()
+  assert.equal(await tickerNumbers.count(),0)
+  mock.Day=initial.Day
+  mock.Results=[two,one]
   mock.Guesses=[guess,numeric]
   await page.goto(base+'/#palpites')
   await page.locator('#pick-inspection summary').click()
@@ -631,6 +656,7 @@ async function test(){
   await page.locator('#music-track').getByText('Nenhuma faixa adicionada').waitFor()
   assert.deepEqual(errors,[])
   console.log('Palpites em lote, filtros, faixa local, volume e pausa na apuração OK')
+  console.log('Faixa do Programa: primeiros prêmios do dia, passagem contínua, correção e virada de data OK')
   console.log('Mesa automática, alternância, 1º prêmio, BINGO, 14 posições e três tamanhos OK')
   if(clip)console.log('WebM privado com reprodução contínua e repetição OK')
  }finally{

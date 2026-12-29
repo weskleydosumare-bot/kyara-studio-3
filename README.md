@@ -6,7 +6,7 @@ Central local para Windows 10 e 11 de 64 bits. A Kyara acompanha transmissões d
 
 Baixe o artefato `kyara-instalador-windows` de uma execução aprovada do [GitHub Actions](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/workflows/homologacao.yml), extraia o ZIP e abra **Kyara-Studio-3-Setup.exe**. O instalador em português cria o atalho **Kyara Studio 3** na Área de Trabalho e no menu Iniciar para o usuário atual.
 
-O instalador reaproveita o perfil existente da Kyara, inclusive o perfil preparado via SentinelX. Para atualizar pelo instalador, encerre a central após a apuração e execute o novo pacote. Resultados, preferências e arquivos do OBS Portátil ficam no perfil. O Windows oferece a remoção em **Configurações → Aplicativos**, com preservação dos dados do perfil.
+O instalador reaproveita o perfil registrado no Windows ou os dados já configurados na Kyara, inclusive via SentinelX. O arquivo `SHA512.txt` da pasta instalada identifica o executável em uso. Para atualizar pelo instalador, encerre a central após a apuração e execute o novo pacote. Resultados, preferências e arquivos do OBS Portátil ficam no perfil. O Windows oferece a remoção em **Configurações → Aplicativos**, com preservação dos dados do perfil.
 
 ## Compilar
 
@@ -20,7 +20,13 @@ go build -trimpath -buildvcs=false -ldflags="-s -w -H windowsgui" -o Kyara-Studi
 
 A compilação incorpora a interface e o motor. Os arquivos BAT da raiz usam o executável já compilado na mesma pasta. O executável abre a central e prepara o ambiente no perfil do Windows.
 
-Para compilar a mesma entrega do GitHub, execute `installer\preparar_tesseract.ps1` no PowerShell com o 7-Zip instalado. Em seguida, com [Inno Setup 6.4.3](https://github.com/jrsoftware/issrc/releases/tag/is-6_4_3) e o executável já compilado, execute `ISCC.exe /DReserveOCR=1 installer\Kyara-Studio-3.iss`. O instalador é gerado em `dist`.
+Para compilar a mesma entrega do GitHub, execute `installer\preparar_tesseract.ps1` no PowerShell com o 7-Zip instalado. Com o executável já compilado, gere o manifesto e rode o compilador Inno Setup 6.4.3. O instalador é gerado em `dist`. [Inno Setup 6.4.3](https://github.com/jrsoftware/issrc/releases/tag/is-6_4_3)
+
+```powershell
+$hash = (Get-FileHash -LiteralPath Kyara-Studio-3.exe -Algorithm SHA512).Hash.ToLowerInvariant()
+"$hash  Kyara-Studio-3.exe" | Set-Content -LiteralPath SHA512.txt -Encoding utf8NoBOM
+ISCC.exe /DReserveOCR=1 installer\Kyara-Studio-3.iss
+```
 
 ## Primeira execução
 
@@ -40,6 +46,8 @@ Para compilar a mesma entrega do GitHub, execute `installer\preparar_tesseract.p
 | http://127.0.0.1:18863/resultados | Resultados |
 
 O OBS recebe a saída gráfica em fontes Navegador. A fonte de texto GDI+ `Texto_Resultado` recebe o prêmio mais recente. Ao criar essa fonte, a Kyara a mantém oculta para evitar sobreposição ao placar. A central não inicia uma transmissão pública.
+
+A faixa inferior do Programa exibe os primeiros prêmios publicados no dia, com horário, rodada, número e bicho. A faixa começa pelos registros mais recentes e passa pelos demais quando a lista excede a largura disponível. Durante a apuração, o Programa consulta os resultados em intervalos mais curtos.
 
 Com **Abrir OBS automaticamente** ativo, um OBS oficial extraído em `OBS PORTATIL` dentro do perfil da Kyara tem abertura própria. A central mantém a porta do WebSocket configurada em **OBS e ajustes** e abre essa cópia também quando outro OBS está em execução. Um caminho diferente indicado em `OBS_EXECUTAVEL` continua tendo preferência.
 

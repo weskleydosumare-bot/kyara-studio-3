@@ -61,6 +61,15 @@ with serve(on_socket,'127.0.0.1',0) as server:
     info['prefs']['Switch']=True
     assert obs.sync(info)=='Conectado' and program==SCENES['espera']
     obs.close()
+    # As fontes já abertas no OBS precisam carregar o novo rodapé na primeira conexão.
+    for path,name in SCENES.items():
+        inputs['Tela '+name]['inputSettings']['url']=obs.url+'/'+path+'?placar=primeiros'
+    count=len(writes)
+    assert obs.sync(info)=='Conectado'
+    assert sorted(s['url'] for s in writes[count:])==sorted(
+        obs.url+'/'+path+'?placar=primeiros-do-dia' for path in SCENES)
+    assert obs.sync(info)=='Conectado' and len(writes)==count+2
+    obs.close()
     server.shutdown()
 print('OBS v5 · criação, preservação de cena, troca, reconexão e deduplicação OK')
 
