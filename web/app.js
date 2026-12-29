@@ -1,4 +1,4 @@
-import {$,esc,brand,pad,guess,animals,date,key,state,face,html,time} from './core.js'
+import {$,esc,brand,pad,guess,animals,date,key,state,face,html,time,partner} from './core.js'
 import {enterMaintenance,renderMaintenance} from './guardian.js'
 import {attachPicks,renderPicks} from './palpites.js'
 import {attachMusic,renderMusic,pauseLocalMusic} from './music.js'
@@ -91,15 +91,19 @@ function render(data){
  $('#power').textContent=z.Settings.Running?'Pausar leitor':'Retomar leitor'
  $('#error').hidden=!z.Pending.length&&!z.Conflict&&!z.Status.engine.startsWith('Falha')
  $('#error').textContent=z.Conflict||(z.Pending.length?z.Pending.length+' posições aguardam conferência em Resultados.':z.Status.engine+' · consulte Leitor da live.')
- $('#scene-label').textContent=z.Stage+(z.Focus?' · '+z.Focus.Name:'')+(z.Mode==='auto'?'':' · temporário')
+ const visible=[z.Focus,z.Pair].filter(Boolean).map(a=>a.Name).sort((a,b)=>Number(a.startsWith('LOOK '))-Number(b.startsWith('LOOK ')))
+ $('#scene-label').textContent=z.Stage+(visible.length?' · '+visible.join(' + '):'')+(z.Mode==='auto'?'':' · temporário')
  document.querySelectorAll('[data-scene]').forEach(b=>b.classList.toggle('active',b.dataset.scene==z.Mode))
  const slots=z.Schedule.filter(a=>a.Day==z.Day)
- const grouped=new Map()
+ const grouped=[],seen=new Set()
  for(const slot of slots){
-  if(!grouped.has(slot.Time))grouped.set(slot.Time,[])
-  grouped.get(slot.Time).push(slot)
+  if(seen.has(key(slot)))continue
+  const other=partner(z,slot)
+  if(other)seen.add(key(other))
+  grouped.push(other?[slot,other]:[slot])
  }
- const rows=[...grouped].map(([clock,group])=>{
+ const rows=grouped.map(group=>{
+  const clock=[...new Set(group.map(s=>s.Time))].join(' / ')
   const active=group.some(s=>[z.Focus,z.Pair].some(f=>f&&key(f)==key(s)))
   const next=!z.Focus&&group.some(s=>z.Next&&key(s)==key(z.Next))
   const n=z.Results.filter(r=>group.some(a=>key(r)==key(a))).length
@@ -107,7 +111,7 @@ function render(data){
   const desc=n?n+'/'+7*group.length:(active?'Na tela':next?'Próxima':time(group[0])<z.Now?'Em busca':group.some(a=>a.Source.startsWith('Canal'))?'Anunciada':'Prevista')
   const tag=n?'a':'div'
   const link=n?'href="/tv?rodada='+encodeURIComponent(group[0].Name)+'" target="_blank" rel="noopener" title="Conferir placar sem mudar o OBS"':''
-  return `<${tag} ${link} class="slot ${active||next?'now':''}"><time>${clock}</time><b>${esc(labels.join(' + '))}</b><small class="${n===7*group.length?'full':''}">${desc}</small></${tag}>`
+  return `<${tag} ${link} class="slot ${active||next?'now':''}"><time>${esc(clock)}</time><b>${esc(labels.join(' + '))}</b><small class="${n===7*group.length?'full':''}">${desc}</small></${tag}>`
  })
  html($('#schedule'),rows.join('')||empty('Sem horários de hoje.'))
  $('#agendanote').textContent=z.Status.agenda||'Horários de Brasília'
@@ -132,7 +136,7 @@ function renderSignal(){
  $('#live-channel').textContent=reader&&label.startsWith('Ao vivo')?`Leitor em ${reader}${alternative?' (canal alternativo)':''}`:z.Settings.Running?label:'Leitor pausado'
  $('#crop-channel').hidden=!alternative
  html($('#status'),status('engine','Motor','leitor')+status('youtube','YouTube','leitor')+status('look','LOOK Goiás','leitor')+status('rio','Rio','leitor')+status('obs','OBS Studio','ajustes'))
- let labels={engine:'Motor',startup:'Início no Windows',youtube:'Canal',agenda:'Agenda',ocr:'Imagem',ocrReserve:'OCR de reserva',ocrCheck:'Última conferência do OCR',voice:'Voz',rio:'Rio · portais',look:'LOOK Goiás',archive:'Gravações',history:'Histórico de atrasos',obs:'OBS Studio'}
+ let labels={engine:'Motor',startup:'Início no Windows',youtube:'Canal',agenda:'Agenda',ocr:'Imagem',ocrReserve:'OCR de reserva',ocrCheck:'Última conferência do OCR',voice:'Voz',rio:'Rio · portais',look:'LOOK Goiás',archive:'Gravações',history:'Histórico de atrasos',obs:'OBS Studio',program:'Cena Programa',programAt:'Última mudança observada',proof:'Captura do Programa'}
  html($('#health'),Object.entries(labels).map(([k,v])=>`<div class="listitem">${v}<small>${esc(k==='youtube'?label:z.Status[k]||'Em espera')}</small></div>`).join('')+`<p>Última consulta · ${z.Checked?new Date(z.Checked).toLocaleTimeString('pt-BR'):'pendente'}</p><p>Última leitura · ${esc(z.Last)||'aguardando'}</p>`)
 }
 async function poll(){

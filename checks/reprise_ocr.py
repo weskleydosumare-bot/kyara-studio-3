@@ -196,10 +196,6 @@ def unpack_obs(archive, directory, port, password):
 
 
 def program_image(ws, board, expected, destination):
-    import cv2
-    import numpy as np
-    from PIL import Image
-
     if ws.get_current_program_scene().current_program_scene_name != PROGRAM:
         return None
     items = ws.get_scene_item_list(PROGRAM).scene_items
@@ -211,11 +207,18 @@ def program_image(ws, board, expected, destination):
     if ws.get_current_program_scene().current_program_scene_name != PROGRAM:
         return None
     data = base64.b64decode(shot.image_data.split(",", 1)[1], validate=True)
+    destination.write_bytes(data)
+    return check_pixels(data, board, expected)
+
+
+def check_pixels(data, board, expected):
+    import cv2
+    import numpy as np
+    from PIL import Image
     with Image.open(BytesIO(data)) as image:
         if image.size != (1600, 900):
             raise RuntimeError(f"A captura do Programa tem dimensões inesperadas: {image.size}.")
         screenshot = cv2.cvtColor(np.asarray(image.convert("RGB")), cv2.COLOR_RGB2BGR)
-    destination.write_bytes(data)
     # Colunas numéricas e centros das sete posições dos dois cartões de web/tv.css.
     samples = [screenshot[y-30:y+30, x:x+120]
                for x in (151, 905) for y in (346, 413, 480, 547, 614, 681, 748)]
@@ -264,6 +267,7 @@ def run(manifest, report):
     print("Carregando o PaddleOCR para a reprise.", flush=True)
     board = Board()
     motor.board = board
+    motor.proof = motor.ProgramProof(profile / "guardian-programa")
     motor.config.FFMPEG = ffmpeg
     os.chdir(profile / "motor")
     report["etapas"].append("PaddleOCR carregado")
@@ -414,6 +418,22 @@ def run(manifest, report):
 
                     await_value("catorze números na imagem do Programa", check_program, 45, processes)
                     report["segundos_ate_conferir_programa"] = round(time.monotonic() - obs_resumed, 2)
+                    def auto_image():
+                        captures = request(backend + "/api/guardian/programa")
+                        return next((item for item in captures if len(item["Rounds"]) == 2), None)
+
+                    proof = await_value("captura automática do Guardian", auto_image, 45, processes)
+                    digest = proof["SHA256"]
+                    with HTTP.open(backend + "/api/guardian/programa/" + digest, timeout=6) as reply:
+                        png = reply.read()
+                    if hashlib.sha256(png).hexdigest() != digest or not check_pixels(png, board, values)[1]:
+                        raise RuntimeError("A captura automática não contém as duas tabelas completas.")
+                    prizes = [p for slot in proof["Rounds"] for p in slot["Prizes"]]
+                    if len(prizes) != 14 or not all(p.get("Reader") == recording["channel"] and
+                                                     p["Origin"].startswith("OCR") for p in prizes):
+                        raise RuntimeError("Origem ou canal ausente no relatório da reprise.")
+                    (output / "programa.png").write_bytes(png)
+                    report["captura_automatica"] = proof
                     accepted = [r for r in request(backend + "/__reprise/publicacoes") if 200 <= r["HTTP"] < 300]
                     actual = Counter((r["Name"], r["Prize"], r["Number"]) for r in accepted)
                     if actual != Counter((name, i, n) for (name, i), n in expected.items()):

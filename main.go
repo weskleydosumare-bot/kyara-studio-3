@@ -55,25 +55,43 @@ func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
 func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock func() time.Time) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	worker := r.URL.Path == "/api/worker"
+	reading := r.Method == "GET" && r.URL.Path == "/api/state"
+	var a Action
+	if !reading {
+		if r.Method != "POST" || r.Header.Get("Content-Type") != "application/json" {
+			http.Error(w, "Requisição inválida.", 400)
+			return
+		}
+		if !worker && (r.URL.Path != "/api/action" || r.Header.Get("Origin") != "http://"+s.address) {
+			http.Error(w, "Origem inválida.", 403)
+			return
+		}
+		// Uma aba lenta não pode paralisar o leitor ou a troca do Programa.
+		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(10 * time.Second))
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&a) != nil {
+			http.Error(w, "Dados inválidos.", 400)
+			return
+		}
+	}
+	// Serializar o estado ainda protegido, liberar a central antes de enviar
+	// os bytes para o navegador, a fonte do OBS ou o motor.
+	var body bytes.Buffer
+	defer func() {
+		if body.Len() > 0 {
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(8 * time.Second))
+			_, _ = body.WriteTo(w)
+		}
+	}()
 	s.Lock()
 	defer s.Unlock()
 	now := clock().In(zone)
-	if r.Method == "GET" && r.URL.Path == "/api/state" {
-		json.NewEncoder(w).Encode(s.state(now))
+	if reading {
+		json.NewEncoder(&body).Encode(s.state(now))
 		return
 	}
-	if r.Method != "POST" || r.Header.Get("Content-Type") != "application/json" {
-		http.Error(w, "Requisição inválida.", 400)
-		return
-	}
-	worker := r.URL.Path == "/api/worker"
-	if worker && r.Header.Get("X-Kyara") != s.token || !worker && (r.URL.Path != "/api/action" || r.Header.Get("Origin") != "http://"+s.address) {
+	if worker && (s.token == "" || r.Header.Get("X-Kyara") != s.token) {
 		http.Error(w, "Origem inválida.", 403)
-		return
-	}
-	var a Action
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&a) != nil {
-		http.Error(w, "Dados inválidos.", 400)
 		return
 	}
 	if a.CaptureID != "" && a.CaptureID != s.captureID {
@@ -123,6 +141,16 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 		} else if a.Key == "obsPulse" {
 			s.obsPulse = now.UnixMilli()
 		} else if a.Key != "" {
+			if a.Key == "program" && s.status[a.Key] != a.Value {
+				switch a.Value {
+				case "Kyara 3 | Espera", "Kyara 3 | Resultados", "Cena externa", "Sem confirmação":
+					log.Print("Programa do OBS · ", a.Value)
+					s.status["programAt"] = now.Format("02/01 15:04:05")
+				default:
+					http.Error(w, "Cena do Programa inválida.", 400)
+					return
+				}
+			}
 			s.status[a.Key] = a.Value
 			if a.Key == "engine" && a.Value == "Pronto" && s.workerReady == 0 {
 				s.workerReady = now.UnixMilli()
@@ -379,6 +407,7 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 			default:
 			}
 		case "quit":
+			log.Print("Encerramento solicitado pelo painel")
 			select {
 			case s.quit <- struct{}{}:
 			default:
@@ -410,11 +439,11 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 				text = fmt.Sprintf("%s · %dº prêmio • %s", v.Name, v.Prize, v.Number)
 			}
 		}
-		json.NewEncoder(w).Encode(map[string]any{"prefs": s.Settings, "captureID": s.captureID, "password": s.password,
-			"scene": z.Scene, "focus": z.Focus, "pair": z.Pair, "latest": latest, "text": text,
+		json.NewEncoder(&body).Encode(map[string]any{"prefs": s.Settings, "captureID": s.captureID, "password": s.password,
+			"scene": z.Scene, "stage": z.Stage, "mode": z.Mode, "proofEnabled": !s.manual, "focus": z.Focus, "pair": z.Pair, "latest": latest, "text": text,
 			"day": z.Day, "slots": z.Schedule, "results": z.Results, "now": z.Now})
 	} else {
-		json.NewEncoder(w).Encode(s.state(now))
+		json.NewEncoder(&body).Encode(s.state(now))
 	}
 }
 func validCrop(c [4]float64) bool {
@@ -509,6 +538,8 @@ func (s *Studio) routes() http.Handler {
 	mux.HandleFunc("GET /api/guardian", s.guardianStatus)
 	mux.HandleFunc("GET /api/guardian/auditoria", s.guardianAudit)
 	mux.HandleFunc("GET /api/guardian/resultados", s.verificationStatus)
+	mux.HandleFunc("GET /api/guardian/programa", s.programHistory)
+	mux.HandleFunc("GET /api/guardian/programa/{id}", s.programHistory)
 	mux.HandleFunc("POST /api/guardian/ocr", s.guardianReadImage)
 	mux.HandleFunc("GET /api/guardian/modelos", s.guardianModelList)
 	mux.HandleFunc("POST /api/guardian/assessor", s.guardianAnalyze)

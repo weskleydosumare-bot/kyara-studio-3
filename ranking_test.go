@@ -38,7 +38,7 @@ func TestRodadaAutomatica(t *testing.T) {
 		offset      int
 		focus, pair string
 	}{
-		{-11, "", ""}, {-10, "LOOK 21", ""}, {-1, "LOOK 21", ""}, {0, "COR", "LOOK 21"}, {39, "COR", "LOOK 21"}, {40, "", ""},
+		{-11, "", ""}, {-10, "LOOK 21", "COR"}, {-1, "LOOK 21", "COR"}, {0, "COR", "LOOK 21"}, {39, "COR", "LOOK 21"}, {40, "", ""},
 	} {
 		z := s.state(a.start().Add(time.Duration(c.offset) * time.Minute))
 		name := func(a *Slot) string {

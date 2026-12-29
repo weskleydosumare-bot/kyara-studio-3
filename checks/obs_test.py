@@ -117,3 +117,111 @@ def abrir_a_copia_portatil():
 
 abrir_a_copia_portatil()
 print("OBS Portátil · abre com outro OBS em execução e preserva a instância portátil existente")
+
+
+def verificar_captura():
+    import base64, hashlib
+    from io import BytesIO
+    from PIL import Image, ImageDraw
+    from programa import ProgramProof, capture_image, completed, trim, RESULTS
+
+    class FakeOBS:
+        def __init__(self):
+            self.scene=RESULTS
+            self.enabled=True
+            self.blank=False
+            self.switch=False
+            self.count=0
+
+        def get_current_program_scene(self):
+            return SimpleNamespace(scene_name=self.scene)
+
+        def get_scene_item_list(self,scene):
+            assert scene==RESULTS
+            return SimpleNamespace(scene_items=[dict(sourceName='Tela '+scene,sceneItemEnabled=self.enabled)])
+
+        def get_stream_status(self):
+            return SimpleNamespace(output_active=False)
+
+        def get_record_status(self):
+            return SimpleNamespace(output_active=True)
+
+        def send(self,method,args):
+            assert method=='GetSourceScreenshot' and args['sourceName']==RESULTS
+            self.count+=1
+            image=Image.new('RGB',(1600,900))
+            if not self.blank:ImageDraw.Draw(image).rectangle((0,0,800,450),fill='white')
+            with BytesIO() as data:
+                image.save(data,format='PNG')
+                if self.switch:self.scene='Outra'
+                return SimpleNamespace(image_data='data:image/png;base64,'+base64.b64encode(data.getvalue()).decode())
+
+        def disconnect(self):pass
+
+    obs=FakeOBS()
+    obs.scene='Outra'
+    assert capture_image(obs) is None and obs.count==0
+    obs.scene=RESULTS
+    obs.enabled=False
+    assert capture_image(obs) is None and obs.count==0
+    obs.enabled=True
+    obs.blank=True
+    assert capture_image(obs) is None
+    obs.blank=False
+    obs.switch=True
+    assert capture_image(obs) is None
+    obs=FakeOBS()
+    rio=dict(Day='2026-12-28',Time='16:20',Name='PTV')
+    look=dict(rio,Name='LOOK 16')
+    rows=[dict(slot,Prize=i,Origin='OCR + voz' if slot==rio else 'LOOK · Fácil',At=1000+i,Number='099' if i==7 else '0263')
+          for slot in (rio,look) for i in range(1,8)]
+    info=dict(day=rio['Day'],focus=look,pair=rio,results=rows,prefs=dict(Running=True,Port=4457,Switch=True),
+              stage='Concluída',mode='auto',scene='resultados')
+    assert not completed(dict(info,mode='resultados'))
+    assert not completed(dict(info,results=rows[:-1]))
+    assert not completed(dict(info,results=rows[:-1]+[rows[0]]))
+    with TemporaryDirectory() as tmp, patch('obsws_python.ReqClient',return_value=obs):
+        proof=ProgramProof(tmp)
+        proof.read(look,[(7,'099','OCR')],'@exemplo')
+        proof.read(look,[(6,'9999','OCR')],'@divergente')
+        proof.observe(info,True,'privado')
+        assert not proof.job
+        proof.retry_at=0
+        proof.observe(info,True,'privado')
+        proof.job.join(timeout=5)
+        assert not proof.job.is_alive() and proof.done
+        proof.retry_at=0
+        proof.observe(info,True,'privado')
+        assert obs.count==1
+        report,=Path(tmp).glob('*.json')
+        meta=json.loads(report.read_text('utf8'))
+        assert meta['SHA256']==hashlib.sha256(report.with_suffix('.png').read_bytes()).hexdigest()
+        assert not meta['Streaming'] and meta['Recording'] and 'privado' not in str(meta)
+        assert meta['Rounds'][0]['Name']=='PTV' and meta['Rounds'][1]['Prizes'][-1]['Reader']=='@exemplo'
+        assert meta['Rounds'][1]['Prizes'][-1]['Origin']=='LOOK · Fácil'
+        assert 'Reader' not in meta['Rounds'][1]['Prizes'][-2]
+        assert 'Reader' not in rows[-1]
+        keep=Path(tmp,'pessoal.json')
+        keep.touch()
+        for i in range(32):Path(tmp,f'{i:064x}.json').touch()
+        trim(Path(tmp))
+        assert keep.exists() and len(list(Path(tmp).glob('*.json')))==31
+
+
+verificar_captura()
+print('Programa · imagem válida, troca de cena, privacidade, origem, deduplicação e retenção OK')
+
+def diagnostic_privacy():
+    adapter=StudioOBS('http://127.0.0.1:18863')
+    info={'prefs':{'Running':True,'Launch':False,'Port':4455,'Source':'Texto_Resultado'},
+          'password':'só no perfil','scene':'espera','text':''}
+    with patch('obsws_python.ReqClient') as client, patch.object(obs_updater.LOG,'warning') as log:
+        client.return_value.get_scene_list.side_effect=[RuntimeError('dado externo') for _ in range(2)]
+        for _ in range(2):
+            assert adapter.sync(info)=='Verifique as fontes do OBS'
+        assert log.call_count==1
+        detail=str(log.call_args)
+        assert 'dado externo' not in detail and 'só no perfil' not in detail
+        assert 'prepare:' in detail and 'RuntimeError' in detail
+
+diagnostic_privacy()

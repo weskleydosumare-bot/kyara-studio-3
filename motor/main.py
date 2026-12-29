@@ -9,7 +9,8 @@ from uuid import uuid4
 import config
 from channel import catalog,merge_catalogs,parse,live_slot,archived_frame,CHANNELS,DATE,ZONE
 from stream_capture import ErroCaptura,SinalDeVideoPerdido,TempoConsultaYouTube,resolver,capturar,encerrar_consultas,url_da_live,url_do_video
-from obs_updater import StudioOBS
+from obs_updater import StudioOBS, SCENES
+from programa import ProgramProof
 from voice_runtime import preparar_voz
 from board import Board, Verify, OcrAudit
 from detector import normalizar,EXTENSO,NUMEROS_PT
@@ -24,6 +25,7 @@ changed=threading.Event()
 whisper=None
 active=threading.Event()
 historical=queue.Queue(maxsize=12)
+proof=ProgramProof(config.PASTA.parent/'guardian-programa')
 
 def send(**data):
     req=Request(url+'/api/worker',json.dumps(data,ensure_ascii=False).encode(),
@@ -556,7 +558,9 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
                     live_rounds=current_rounds
             else:notify('ocr',message)
             for a,check,hits in pending:
-                audit.add(a,publish(channel,a,check,hits,capture_id=capture_id,preview_id=preview_id))
+                accepted=publish(channel,a,check,hits,capture_id=capture_id,preview_id=preview_id)
+                audit.add(a,accepted)
+                proof.read(a,accepted,reader)
             summary=audit.summary(state['results'])
             if summary and summary!=audit_text:
                 if notify('ocrCheck',summary) is not None:audit_text=summary
@@ -587,31 +591,42 @@ def live():
 
         try:
             url=url_da_live(config.URL_LIVE) if config.MODO_PLACAR else 'https://www.youtube.com/'+c+'/live'
-            timeout=None
-            try:
-                channel_media=resolver(url,parada=stop)
-            except TempoConsultaYouTube as exc:
-                channel_media=None
-                timeout=exc
-            current=usable(channel_media)
-            if current:return current
-            if stop.is_set():return None,None,False
-
             now=time.monotonic()
             checked=checked_announcements.setdefault(c,{})
             recent={video for video,at in checked.items() if now-at<25}
             announced=None if config.MODO_PLACAR else announced_video(c,state,recent,exclude=exclude,unfinished=unfinished)
             hint=announced or known_live.get(c)
             direct=url_do_video(hint)
-            if (direct and hint!=exclude and direct!=url and (channel_media is None or channel_media.id!=hint)
-                and retry_at.get((c,hint),0)<=now):
-                if announced:checked[hint]=now
-                media=resolver(direct,parada=stop)
-                if media and media.id==hint:
-                    current=usable(replace(media,announced=bool(announced)))
-                    if current:return current
-            elif timeout is not None:
-                raise timeout
+            if hint==exclude or direct==url or retry_at.get((c,hint),0)>now:
+                direct=None
+            # Se já temos o vídeo desta apuração, não gastar o primeiro prazo
+            # com /live. O horário só ordena as tentativas, nunca autoriza OCR.
+            current_ids={s.get('Video') for s in (state.get('focus'),state.get('pair'))
+                         if s and s.get('Source')=='Canal · '+c}
+            first=bool(direct and hint not in recent and (hint in current_ids or hint==known_live.get(c)))
+            last_error=None
+            channel_media=None
+            for address in ([direct,url] if first else [url,direct]):
+                if stop.is_set():return None,None,False
+                if not address:continue
+                if address==direct:
+                    if channel_media and channel_media.id==hint:continue
+                    checked[hint]=time.monotonic()
+                try:
+                    media=resolver(address,parada=stop)
+                except ErroCaptura as exc:
+                    # Um anúncio indisponível não invalida outro vídeo público do canal.
+                    if address!=direct and not isinstance(exc,TempoConsultaYouTube):raise
+                    last_error=exc
+                    continue
+                if address==direct:
+                    if not media or media.id!=hint:continue
+                    media=replace(media,announced=bool(announced))
+                else:
+                    channel_media=media
+                current=usable(media)
+                if current:return current
+            if last_error is not None:raise last_error
             return None,None,False
         except Exception as exc:
             if stop.is_set():return None,None,False
@@ -701,6 +716,8 @@ def control_obs(obs):
     global state
     delay=1
     last_status=None
+    last_program=None
+    last_proof=None
     progress=heartbeat(status,'obsPulse',10)
     while True:
         try:
@@ -715,6 +732,17 @@ def control_obs(obs):
             message=obs_status+(' · '+obs.receipt if obs.receipt else '')
             if message!=last_status and status('obs',message) is not None:
                 last_status=message
+            program=obs.program if obs.program in SCENES.values() else ('Cena externa' if obs.program else 'Sem confirmação')
+            if program!=last_program and status('program',program) is not None:
+                last_program=program
+            if not config.MODO_PLACAR and snapshot.get('proofEnabled'):
+                try:
+                    proof.observe(snapshot,obs.program==SCENES['resultados'] and obs_status=='Conectado',
+                                  snapshot['password'] or config.OBS_SENHA)
+                    if proof.notice!=last_proof and status('proof',proof.notice) is not None:
+                        last_proof=proof.notice
+                except Exception as exc:
+                    log.warning('Conferência do Programa %s',type(exc).__name__)
         except Exception as ex:
             log.warning("Central %s · nova tentativa em %s s",type(ex).__name__,delay)
             time.sleep(delay)

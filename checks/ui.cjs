@@ -187,6 +187,17 @@ async function test(){
   assert.equal(verification.GraceMinutes,15)
   assert.equal(verification.IntervalSeconds,60)
   assert.equal(verification.Days.length,2)
+  const getProof=route=>route.fulfill({json:[{
+   SHA256:'a'.repeat(64),At:initial.Now,Scene:'Kyara 3 | Resultados',Recording:false,Streaming:false,
+   Rounds:[{Name:'PTV',Time:'16:20',Prizes:[{Origin:'OCR',Reader:'@canal',ReadAt:initial.Now}]},
+    {Name:'LOOK 16',Time:'16:20',Prizes:[{Origin:'LOOK · Fácil',Reader:'@canal',ReadAt:initial.Now}]}]
+  }]})
+  await page.route('**/api/guardian/programa',getProof)
+  await page.locator('#guardian-refresh').click()
+  await page.getByText('Publicação · OCR 0 · portal 1',{exact:true}).waitFor({timeout:10000})
+  assert.match(await page.innerText('#program-history'),/Publicação · OCR 1 · portal 0/)
+  assert.equal(await page.locator('#program-history a').getAttribute('href'),'/api/guardian/programa/'+'a'.repeat(64))
+  await page.unroute('**/api/guardian/programa',getProof)
   await page.locator('#guardian-ai').getByRole('heading',{name:'KIARA GUARDIAN AI'}).waitFor()
   assert.equal(await page.locator('#guardian-ai-analyze').isDisabled(),true)
   let localAIAvailable=false
@@ -377,11 +388,21 @@ async function test(){
   const laterRound={...liveRound,Name:'LOOK 14',Time:'14:23'}
   const beforePair={...live,Now:Date.parse(initial.Day+'T14:19:00-03:00'),
     Stage:'Preparação',Focus:laterRound,Pair:liveRound,Results:[]}
+  beforePair.Schedule=[liveRound,laterRound]
+  beforePair.Partners={[initial.Day+'/PT']:initial.Day+'/LOOK 14',[initial.Day+'/LOOK 14']:initial.Day+'/PT'}
   const pairedCountdown=route=>route.fulfill({json:beforePair})
   await page.route('**/api/state',pairedCountdown)
   try {
     await page.goto(base+'/resultados')
     await page.getByText('Começa em 00:01:00',{exact:true}).waitFor()
+    await page.goto(base+'/#mesa')
+    await page.locator('#schedule').getByText('PT + LOOK',{exact:true}).waitFor()
+    assert.equal(await page.locator('#schedule .slot').count(),1)
+    assert.equal(await page.innerText('#schedule time'),'14:20 / 14:23')
+    assert.match(await page.innerText('#scene-label'),/PT \+ LOOK/)
+    await page.goto(base+'/tv?rodada=LOOK%2014')
+    await page.waitForSelector('.pair-card')
+    assert.equal(await page.locator('.pair-row').count(),14)
   } finally {
     await page.unroute('**/api/state',pairedCountdown)
   }
