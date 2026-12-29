@@ -212,6 +212,53 @@ class OCRTests(unittest.TestCase):
                                  [(1,numbers[0]),(2,numbers[1])])
                 self.assertTrue(all(r['Origin']=='OCR' for r in snapshot['results']))
 
+    def test_look_sends_validated_prize_and_round_together(self):
+        channel=CHANNELS[5]
+        snapshot={'day':DAY,'slots':[RIO,LOOK],'results':[],'captureID':'captura',
+                  'prefs':{'Running':True,'Channel':channel,'Crop':None,'Voice':False}}
+        reader=Mock()
+
+        def read(frame,slots,*args,on_read=None,**kwargs):
+            results=[]
+            for slot in slots:
+                reading=({1:('0194',.99),2:('0100',.99)},'LOOK · 2/7') if slot['Name']==LOOK['Name'] else ({},'Aguardando quadro')
+                results.append(reading)
+                on_read(slot,reading)
+            return results
+
+        def feed(media,video,audio,stop,*,finished,**kwargs):
+            video.put((object(),1,time.monotonic()))
+            finished.set()
+
+        def report(key,value,**data):
+            if 'LiveRounds' in data:
+                self.assertTrue(sent,'A ativação da cena atrasou a publicação')
+            return True
+
+        def accept(**data):
+            self.assertTrue(data['Ack'])
+            self.assertEqual(data['PreviewID'],'quadro-da-live')
+            self.assertEqual(data['Result']['Name'],LOOK['Name'])
+            sent.append(data)
+            snapshot['results'].append(data['Result'])
+            return True
+
+        reader.read_all.side_effect=read
+        for portal_first in (False,True):
+            with self.subTest(portal_first=portal_first):
+                sent=[]
+                snapshot['results']=[dict(LOOK,Prize=1,Number='0194',Origin='LOOK · Fácil')] if portal_first else []
+                with patch.object(main,'state',snapshot),patch.object(main,'board',reader,create=True), \
+                     patch.object(main,'feed',feed),patch.object(main,'report',side_effect=report), \
+                     patch.object(main,'send',side_effect=accept),patch.object(main,'save_preview'), \
+                     patch.object(main.time,'time',return_value=main.slot_time(LOOK)-3600):
+                    main.monitor(Midia('fixture',()),channel,RIO,channel,
+                                 capture_id='captura',preview_id='quadro-da-live')
+                self.assertEqual(sent[0]['LiveRounds'][0]['Name'],LOOK['Name'])
+                self.assertEqual([d['Result']['Prize'] for d in sent],[2] if portal_first else [1,2])
+                self.assertEqual([r['Origin'] for r in snapshot['results']],
+                                 ['LOOK · Fácil','OCR'] if portal_first else ['OCR','OCR'])
+
     def test_obs_control_recovers_after_repeated_central_timeouts(self):
         class EndTest(BaseException):
             pass
@@ -566,8 +613,9 @@ class OCRTests(unittest.TestCase):
             self.assertTrue(audio.empty())
             self.assertEqual(video.get_nowait()[0].shape,(240,320,3))
 
-    def test_hls_preview_starts_at_latest_segment_without_moving_ocr(self):
-        from stream_capture import capturar, comando_ffmpeg
+    def test_hls_preview_and_ocr_start_at_the_latest_segment(self):
+        import av
+        from stream_capture import capturar, comando_ffmpeg, entrada_ffmpeg
 
         class QuietHandler(SimpleHTTPRequestHandler):
             def log_message(self, *args):
@@ -577,8 +625,9 @@ class OCRTests(unittest.TestCase):
             playlist = Path(tmp) / 'live.m3u8'
             subprocess.run([config.FFMPEG, '-v', 'error', '-nostdin', '-f', 'lavfi', '-i',
                             "nullsrc=s=160x90:r=12:d=10,geq=lum='32+20*trunc(T/2)':cb=128:cr=128",
+                            '-f', 'lavfi', '-i', 'anullsrc=r=16000:cl=mono', '-shortest', '-c:a', 'aac',
                             '-c:v', 'libx264', '-preset', 'ultrafast', '-threads', '2', '-g', '24',
-                            '-sc_threshold', '0', '-an', '-f', 'hls', '-hls_time', '2',
+                            '-sc_threshold', '0', '-f', 'hls', '-hls_time', '2',
                             '-hls_list_size', '0', '-hls_flags', 'omit_endlist', str(playlist)],
                            check=True, timeout=20)
             with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=tmp)) as server:
@@ -587,13 +636,34 @@ class OCRTests(unittest.TestCase):
                 address = f'http://127.0.0.1:{server.server_port}/live.m3u8'
                 media = Midia('fixture', (Entrada(address, protocolo='m3u8_native'),))
                 try:
-                    self.assertNotIn('-live_start_index', comando_ffmpeg(media))
+                    self.assertNotIn('-live_start_index', entrada_ffmpeg(media.entradas[0]))
+                    separate = Midia('fixture', (*media.entradas, Entrada(address+'/audio', protocolo='m3u8')))
+                    command = comando_ffmpeg(separate)
+                    self.assertEqual(command.count('-live_start_index'),2)
+                    self.assertEqual(command.count('-threads'),2)
+                    self.assertIn('1:a:0?',command)
+                    mixed = Midia('fixture', (*media.entradas, Entrada(address+'/audio', protocolo='https')))
+                    self.assertEqual(comando_ffmpeg(mixed).count('-live_start_index'),1)
                     levels = []
-                    for live_preview in (False, True):
-                        with closing(capturar(media, threading.Event(), com_audio=False,
+                    for live_preview,with_audio in ((False,True),(False,False),(True,False)):
+                        started=time.monotonic()
+                        first_video=None
+                        received_audio=False
+                        with closing(capturar(media, threading.Event(), com_audio=with_audio,
                                               previa_hls=live_preview)) as frames:
-                            levels.append(float(next(frames).to_ndarray(format='bgr24').mean()))
-                    self.assertGreater(levels[1] - levels[0], 30, levels)
+                            for frame in frames:
+                                if isinstance(frame,av.AudioFrame):
+                                    received_audio=True
+                                if first_video is None and isinstance(frame,av.VideoFrame):
+                                    first_video=time.monotonic()-started
+                                    levels.append(float(frame.to_ndarray(format='bgr24').mean()))
+                                if first_video is not None and (not with_audio or received_audio):
+                                    break
+                        self.assertIsNotNone(first_video)
+                        self.assertLess(first_video,8,'A captura esperou além do segmento mais recente')
+                        self.assertEqual(received_audio,with_audio)
+                    self.assertGreater(min(levels),100,levels)
+                    self.assertLess(max(levels)-min(levels),2,levels)
                 finally:
                     server.shutdown()
                     thread.join()

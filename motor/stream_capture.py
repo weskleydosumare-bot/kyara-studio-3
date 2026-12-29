@@ -222,26 +222,29 @@ def entrada_ffmpeg(entrada, local=False):
     return args + ["-i", entrada.url]
 
 
-def suporta_previa_hls(midia):
-    if midia is None or midia.local or not midia.entradas:
-        return False
-    entrada = midia.entradas[0]
+def entrada_hls(entrada):
     return (entrada.protocolo.startswith("m3u8")
             or urlsplit(entrada.url).path.lower().endswith(".m3u8"))
 
 
+def suporta_previa_hls(midia):
+    if midia is None or midia.local or not midia.entradas:
+        return False
+    return entrada_hls(midia.entradas[0])
+
+
 def comando_ffmpeg(midia, *, apenas_video=False, com_audio=True, tempo_real=False, previa_hls=False):
     comando = [config.FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin"]
-    if previa_hls:
-        if not suporta_previa_hls(midia):
-            raise ErroCaptura("Prévia de baixa latência indisponível para este formato.")
-        # Só a prévia começa no segmento mais novo. O fluxo do OCR e da voz
-        # conserva o início padrão, inclusive quando precisa ser reaberto.
-        comando += ["-live_start_index", "-1", "-threads", "2"]
+    if previa_hls and not suporta_previa_hls(midia):
+        raise ErroCaptura("Prévia de baixa latência indisponível para este formato.")
     entradas = midia.entradas if com_audio and not (apenas_video or previa_hls) else midia.entradas[:1]
     for entrada in entradas:
         if tempo_real and midia.local:
             comando += ["-re"]
+        if not midia.local and entrada_hls(entrada):
+            # Decodificar poucos quadros em paralelo evita esperar além do
+            # segmento disponível para entregar o primeiro quadro ao leitor.
+            comando += ["-live_start_index", "-1", "-threads", "2"]
         comando += entrada_ffmpeg(entrada, midia.local)
     fps = 2 if previa_hls else 1 / config.INTERVALO_OCR
     comando += ["-map", "0:v:0", "-filter:v", f"fps={fps}",
@@ -263,7 +266,8 @@ class FluxoAoVivo:
         self.pipe = pipe
 
     def read(self, size=-1):
-        return self.pipe.read(size)
+        # Entrega os bytes já disponíveis no pipe sem esperar encher o buffer.
+        return self.pipe.read1(size)
 
     def seekable(self):
         return False
