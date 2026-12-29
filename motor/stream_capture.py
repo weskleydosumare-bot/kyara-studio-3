@@ -235,18 +235,16 @@ def suporta_previa_hls(midia):
 
 def comando_ffmpeg(midia, *, apenas_video=False, com_audio=True, tempo_real=False, previa_hls=False):
     comando = [config.FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin"]
-    if previa_hls:
-        if not suporta_previa_hls(midia):
-            raise ErroCaptura("Prévia de baixa latência indisponível para este formato.")
-        comando += ["-threads", "2"]
+    if previa_hls and not suporta_previa_hls(midia):
+        raise ErroCaptura("Prévia de baixa latência indisponível para este formato.")
     entradas = midia.entradas if com_audio and not (apenas_video or previa_hls) else midia.entradas[:1]
     for entrada in entradas:
         if tempo_real and midia.local:
             comando += ["-re"]
         if not midia.local and entrada_hls(entrada):
-            # A captura e a prévia abrem o segmento mais novo da mesma live.
-            # Se áudio e vídeo forem HLS separados, aplique a opção nas duas entradas.
-            comando += ["-live_start_index", "-1"]
+            # Decodificar poucos quadros em paralelo evita esperar além do
+            # segmento disponível para entregar o primeiro quadro ao leitor.
+            comando += ["-live_start_index", "-1", "-threads", "2"]
         comando += entrada_ffmpeg(entrada, midia.local)
     fps = 2 if previa_hls else 1 / config.INTERVALO_OCR
     comando += ["-map", "0:v:0", "-filter:v", f"fps={fps}",
@@ -268,7 +266,8 @@ class FluxoAoVivo:
         self.pipe = pipe
 
     def read(self, size=-1):
-        return self.pipe.read(size)
+        # Entrega os bytes já disponíveis no pipe sem esperar encher o buffer.
+        return self.pipe.read1(size)
 
     def seekable(self):
         return False
