@@ -20,7 +20,7 @@ from board import Board, FEDERAL, FELICIDADE_DATA_LARGA, FELICIDADE_QUADRO_LARGO
 from channel import CHANNELS
 import config
 import main
-from ocr_retry import recognize_digits
+from ocr_retry import CellReader, recognize_digits
 from stream_capture import Entrada, Midia
 
 DAY = '2026-12-23'
@@ -104,6 +104,44 @@ def marked_board(labels):
 
 
 class OCRTests(unittest.TestCase):
+    def test_cell_cache_reuses_digits_but_checks_changed_date_pixels(self):
+        def cell(value):
+            image=np.full((48,150,3),255,dtype=np.uint8)
+            cv2.putText(image,value,(8,34),cv2.FONT_HERSHEY_SIMPLEX,.9,(10,10,10),2)
+            return image
+        header,number=cell('28/12'),cell('5864')
+        read=Mock(side_effect=[[('28/12',.99),('5864',.99)],[('29/12',.99)],[('4504',.99)]])
+        cached=CellReader(read)
+        self.assertEqual(cached([header,number],2,numeric=[1])[1],('5864',.99))
+        self.assertEqual(cached([header.copy(),number.copy()],2,numeric=[1])[1],('5864',.99))
+        self.assertEqual(read.call_count,1)
+        self.assertEqual(cached([cell('29/12'),number],2,numeric=[1])[0][0],'29/12')
+        self.assertEqual(read.call_count,2)
+        self.assertEqual(cached([cell('29/12'),cell('4504')],2,numeric=[1])[1][0],'4504')
+        self.assertEqual(read.call_count,3)
+
+    def test_cell_cache_skips_white_numbers_and_retries_uncertain_ones(self):
+        blank=np.full((40,124,3),255,dtype=np.uint8)
+        number=blank.copy();cv2.putText(number,'0100',(4,30),cv2.FONT_HERSHEY_SIMPLEX,.8,(10,10,10),2)
+        read=Mock(side_effect=[[('0100',.89)],[('0100',.99)]])
+        cached=CellReader(read,limit=1)
+        self.assertEqual(cached([blank,number],2,numeric=[0,1]),[('',0),('0100',.89)])
+        self.assertEqual(cached([blank,number],2,numeric=[0,1]),[('',0),('0100',.99)])
+        self.assertEqual(read.call_count,2)
+        self.assertEqual(cached([blank,number],2,numeric=[0,1]),[('',0),('0100',.99)])
+        self.assertEqual(read.call_count,2)
+
+    def test_cell_cache_rechecks_faded_ink_instead_of_reusing_high_confidence(self):
+        def ink(level):
+            image=np.full((40,124,3),255,dtype=np.uint8)
+            cv2.putText(image,'0100',(4,30),cv2.FONT_HERSHEY_SIMPLEX,.8,(level,level,level),2)
+            return image
+        read=Mock(side_effect=[[('0100',.99)],[('0100',.73)]])
+        cached=CellReader(read)
+        self.assertEqual(cached([ink(130)],1,numeric=[0]),[('0100',.99)])
+        self.assertEqual(cached([ink(220)],1,numeric=[0]),[('0100',.73)])
+        self.assertEqual(read.call_count,2)
+
     def test_each_live_position_publishes_before_other_tables_and_before_schedule(self):
         # A live já mostra um prêmio; o resto do quadro ainda pode levar tempo
         # para ser examinado. Não esperar a outra tabela, a voz nem sete prêmios.

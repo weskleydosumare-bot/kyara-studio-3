@@ -1,7 +1,7 @@
 """Leitura por quadro e posição. Coordenadas relativas a 480 × 270."""
 import config,re,threading
 from collections import deque
-from ocr_retry import CropReads, find_tesseract, recognize_digits
+from ocr_retry import CellReader, CropReads, find_tesseract, recognize_digits
 # cabeçalho, coluna número, coluna grupo, centros das sete linhas, meia-altura
 LAYOUTS={
   0: ((96,14,153,27),(44,87),(98,119),[76,99,122,145,167,190,213],9),
@@ -117,6 +117,11 @@ class Board:
             self.reader=self.load(False)
         self.lock=threading.Lock()
         self.tesseract=find_tesseract()
+        self.cells=CellReader(lambda boxes,batch:self.predict(boxes,batch),confidence=config.CONFIANCA_OCR_ALTA)
+
+    def predict_cells(self,boxes,batch_size,numeric):
+        cache=getattr(self,'cells',None)
+        return cache(boxes,batch_size,numeric=numeric) if cache is not None else self.predict(boxes,batch_size)
 
     @staticmethod
     def cropped(frame,crop):
@@ -140,7 +145,7 @@ class Board:
 
     def scan(self,frame,layout,crop=None,dy=0,extra=()):
         boxes=self.boxes(frame,layout,crop,dy,extra)
-        return self.predict(boxes,len(boxes))
+        return self.predict_cells(boxes,len(boxes),range(1,15))
 
     def predict(self,boxes,batch_size):
         with self.lock:
@@ -166,7 +171,8 @@ class Board:
         return boxes
 
     def scan_sixth(self,frame,crop,right=False):
-        return self.predict(self.sixth_boxes(frame,crop,right),15)
+        boxes=self.sixth_boxes(frame,crop,right)
+        return self.predict_cells(boxes,15,range(3,len(boxes)))
 
     @staticmethod
     def sixth_title(title):
@@ -221,7 +227,7 @@ class Board:
                     if key not in scanned:
                         raw=self.scan_sixth(frame,area,True) if right else self.scan_sixth(frame,area)
                         images=lambda area=area,right=right:self.sixth_boxes(frame,area,right)
-                        scanned[key]=CropReads(raw,images,self.predict,reserve)
+                        scanned[key]=CropReads(raw,images,self.predict,reserve,numeric=range(3,len(raw)))
                     cells=scanned[key]
                     passes.append(cells)
                     yield self.sixth(cells.raw,slot,live=live)
@@ -276,7 +282,7 @@ class Board:
             key=(head,n,g,tuple(centers),radius,tuple(area) if area is not None else None,extra)
             if key not in scanned:
                 raw=self.scan(frame,layout,area,0,extra) if extra else self.scan(frame,layout,area)
-                scanned[key]=CropReads(raw,lambda:self.boxes(frame,layout,area,0,extra),self.predict,reserve)
+                scanned[key]=CropReads(raw,lambda:self.boxes(frame,layout,area,0,extra),self.predict,reserve,numeric=range(1,15))
             return scanned[key]
 
         def read_slot(slot,*,same_frame=False):

@@ -1,13 +1,73 @@
 """Prepara células do placar para uma segunda leitura local."""
 
 from io import BytesIO
+from collections import OrderedDict
+import hashlib
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
+import threading
 
 
 PORTABLE_TESSERACT = Path(__file__).resolve().parent / "tesseract"
+
+
+def white_cell(image):
+    """Campo numérico branco, sem tinta no centro; mantém bordas fora do teste."""
+    import cv2
+    if image.size == 0:
+        return False
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
+    h,w = gray.shape
+    center = gray[h//4:max(h//4+1,3*h//4), w//8:max(w//8+1,7*w//8)]
+    return bool(center.size and center.min() > 235 and int(center.max())-int(center.min()) < 12)
+
+
+class CellReader:
+    """Cache limitado da inferência; os cabeçalhos exigem pixels idênticos."""
+    def __init__(self,predict,limit=256,confidence=.95):
+        self.predict,self.limit,self.confidence=predict,limit,confidence
+        self.cache=OrderedDict()
+        self.lock=threading.Lock()
+
+    def __call__(self,images,batch_size,*,numeric=()):
+        import cv2
+        numeric=set(numeric)
+        output=[None]*len(images)
+        pending=OrderedDict()
+        with self.lock:
+            for index,image in enumerate(images):
+                digits=index in numeric
+                if digits and white_cell(image):
+                    output[index]=('',0)
+                    continue
+                if digits:
+                    gray=cv2.cvtColor(image,cv2.COLOR_BGR2GRAY) if image.ndim==3 else image
+                    # Dois níveis preservam traços fracos e toleram variações
+                    # de cor da compressão. Não são usados em datas ou títulos.
+                    pixels=(gray<128).astype('uint8')+2*(gray<224).astype('uint8')
+                    contrast=(round(float(gray.mean())/4),round(float(gray.std())/4))
+                else:
+                    pixels=image
+                    contrast=None
+                key=(digits,image.shape,contrast,hashlib.blake2s(pixels.tobytes()).digest())
+                if key in self.cache:
+                    output[index]=self.cache[key]
+                    self.cache.move_to_end(key)
+                else:
+                    pending.setdefault(key,[]).append(index)
+            if pending:
+                representatives=[images[indices[0]] for indices in pending.values()]
+                values=self.predict(representatives,min(batch_size,len(representatives)))
+                for (key,indices),value in zip(pending.items(),values):
+                    for index in indices:output[index]=value
+                    text,score=value
+                    if score>=self.confidence and (not key[0] or re.fullmatch(r'[0-9]{1,5}(?:[.,][0-9]{3})?',text)):
+                        self.cache[key]=value
+                        while len(self.cache)>self.limit:self.cache.popitem(last=False)
+            return [value if value is not None else ('',0) for value in output]
 
 
 def prepare_crop(image):
@@ -77,7 +137,7 @@ def recognize_digits(executable, images):
 class CropReads:
     """Reaproveita as células quando o mesmo quadro tem várias rodadas candidatas."""
 
-    def __init__(self, raw, get_images, predict, reserve):
+    def __init__(self, raw, get_images, predict, reserve, *, numeric=()):
         self.raw = raw
         self.get_images = get_images
         self.predict = predict
@@ -86,13 +146,15 @@ class CropReads:
         self.prepared = {}
         self.paddle = {}
         self.digits = {}
+        self.numeric = set(numeric)
 
     def crops(self, indices):
         if self.images is None:
             self.images = self.get_images()
         for index in indices:
             if index not in self.prepared:
-                self.prepared[index] = prepare_crop(self.images[index])
+                image=self.images[index]
+                self.prepared[index] = None if index in self.numeric and white_cell(image) else prepare_crop(image)
         return [index for index in indices if self.prepared[index] is not None]
 
     def retry(self, indices):
