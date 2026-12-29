@@ -72,6 +72,20 @@ def heartbeat(notify,key,interval=5):
 def ordered(preferred):
     return [preferred]+[ch for ch in CHANNELS if ch!=preferred]
 
+def live_order(preferred,snapshot):
+    """Reserva as primeiras consultas para a preferência e os vídeos da dupla."""
+    channels=ordered(preferred)
+    priority=[preferred]
+    for slot in (snapshot.get('focus'),snapshot.get('pair')):
+        if not slot or not url_do_video(slot.get('Video')) or slot.get('Day')!=snapshot.get('day'):
+            continue
+        source=slot.get('Source','')
+        for channel in channels:
+            if source=='Canal · '+channel and channel not in priority:
+                priority.append(channel)
+    return priority+[channel for channel in channels if channel not in priority]
+
+
 def complete(slot):
     return len({r['Prize'] for r in state['results'] if r['Name']==slot['Name'] and r['Day']==slot['Day']})==7
 
@@ -190,14 +204,35 @@ def live_targets(slot,snapshot):
     others=[s for s in candidates if s['Name']!=slot['Name']]
     return [slot]+sorted(others,key=lambda s:s['Name'].startswith('LOOK ')==look)
 
-def recover_recording(channel,item,reader,frames,*,capture_id=None):
+def live_priority():
+    # A reserva para a rodada começa na preparação. A live pode chegar fora dela.
+    return active.is_set() or (state.get('mode','auto')=='auto' and state.get('stage') in ('Preparação','Apuração'))
+
+
+class ArchiveStop:
+    """Interrompe yt-dlp e FFmpeg de arquivo, inclusive durante a consulta."""
+    def __init__(self,channel,capture_id,day):
+        self.channel,self.capture_id,self.day=channel,capture_id,day
+        self.interrupted=False
+
+    def current(self):
+        return state.get('day')==self.day and watching(self.channel,self.capture_id)
+
+    def is_set(self):
+        self.interrupted=self.interrupted or not self.current() or live_priority()
+        return self.interrupted
+
+
+def recover_recording(channel,item,reader,frames,*,capture_id=None,stop=None):
+    if stop is None:stop=ArchiveStop(channel,capture_id,item['Day'])
     rounds=targets(item,reader)
     checks={slot['Name']:Verify(slot['Name']) for slot in rounds}
     audit=OcrAudit()
     for index,frame in enumerate(frames):
-        if not watching(channel,capture_id) or item['Day']!=state['day'] or active.is_set():break
+        if stop.is_set():break
         area=state['prefs']['Crop'] if reader==channel else None
         readings=board.read_all(frame,rounds,area,reader,item)
+        if stop.is_set():break
         for slot,(rows,_) in zip(rounds,readings):
             if slot_time(slot)>time.time():continue
             check=checks[slot['Name']]
@@ -206,7 +241,7 @@ def recover_recording(channel,item,reader,frames,*,capture_id=None):
         if checks and all(len({prize for prize,_ in check.sent})==7 for check in checks.values()):
             break
     summary=audit.summary(state['results'])
-    if summary:capture_status(channel,capture_id,'ocrCheck',summary)
+    if summary and not stop.is_set():capture_status(channel,capture_id,'ocrCheck','Gravação · '+summary)
     return {name:len({prize for prize,_ in check.sent}) for name,check in checks.items()}
 
 def recover():
@@ -221,17 +256,24 @@ def recover():
         reader=item['Source'].split(' · ')[-1]
         key=item['Video'],item['Name']
         if reader not in CHANNELS or key in finished or not watching(channel,capture_id) or ocr_complete(item):continue
-        while active.is_set() and watching(channel,capture_id) and item['Day']==state['day']:time.sleep(2)
-        if not watching(channel,capture_id) or item['Day']!=state['day']:continue
-        try:
-            frames=archived_frame(item['Video'],(.96,.94,.92,.89,.84,.78,.70,.60),parada=active)
-            counts=recover_recording(channel,item,reader,frames,capture_id=capture_id)
-            if counts.get(item['Name'])==7:finished.add(key)
-            label=' • '.join(f'{name} · {n}/7' for name,n in counts.items())
-            capture_status(channel,capture_id,'archive',label or 'Aguardando gravação')
-        except Exception as ex:
-            capture_status(channel,capture_id,'archive','Gravação indisponível · nova tentativa')
-            log.warning("Arquivo %s",type(ex).__name__)
+        while watching(channel,capture_id) and item['Day']==state['day'] and not ocr_complete(item):
+            if live_priority():
+                time.sleep(2)
+                continue
+            stop=ArchiveStop(channel,capture_id,item['Day'])
+            try:
+                frames=archived_frame(item['Video'],(.96,.94,.92,.89,.84,.78,.70,.60),parada=stop)
+                counts=recover_recording(channel,item,reader,frames,capture_id=capture_id,stop=stop)
+                if counts.get(item['Name'])==7:finished.add(key)
+                if stop.is_set() and key not in finished:continue
+                label=' • '.join(f'{name} · {n}/7' for name,n in counts.items())
+                capture_status(channel,capture_id,'archive',label or 'Aguardando gravação')
+            except Exception as ex:
+                if stop.is_set():continue
+                capture_status(channel,capture_id,'archive','Gravação indisponível · nova tentativa')
+                log.warning("Arquivo %s",type(ex).__name__)
+            break
+
 
 def portal_monitor(key,portal):
     from look import get_one
@@ -648,7 +690,7 @@ def live():
                 previous_capture=capture
             started=time.monotonic()
             retry_at={key:due for key,due in retry_at.items() if due>started}
-            candidates=[channel] if config.MODO_PLACAR else ordered(channel)
+            candidates=[channel] if config.MODO_PLACAR else live_order(channel,snapshot)
             try:
                 stop=threading.Event()
                 jobs={c:pool.submit(probe,c,stop) for c in candidates}
@@ -681,7 +723,7 @@ def live():
                         if not federal and not finished and reader==channel:return
                         if not searches and time.monotonic()>=again:
                             again=time.monotonic()+config.INTERVALO_LIVE
-                            candidates=ordered(channel) if federal or finished else [channel]
+                            candidates=live_order(channel,state) if federal or finished else [channel]
                             searches.update({c:pool.submit(probe,c,search_stop,exclude=media.id,unfinished=finished)
                                              for c in candidates})
                         for c,job in list(searches.items()):
@@ -761,11 +803,7 @@ def run():
     obs=StudioOBS(url)
     threading.Thread(target=control_obs,args=(obs,),daemon=True).start()
     if not config.MODO_PLACAR:
-        import look,rio,history
-        threading.Thread(target=history.monitor,args=(lambda:state,report),daemon=True).start()
-        for region in history.PUBLIC:
-            threading.Thread(target=history.monitor_ranking,args=(lambda:state,report,region),daemon=True).start()
-        threading.Thread(target=refresh,daemon=True).start()
+        import look,rio
         for k,module in [('look',look),('rio',rio)]:
             threading.Thread(target=portal_monitor,args=(k,module),daemon=True).start()
     try:preparar_voz()
@@ -777,7 +815,15 @@ def run():
     report('engine','Pronto')
     report('ocr','Em espera')
     report('voice','Em espera' if state['prefs']['Voice'] else 'Desativada')
-    if not config.MODO_PLACAR:threading.Thread(target=recover,daemon=True).start()
+    if not config.MODO_PLACAR:
+        # Primeiro o modelo. Não iniciar duas consultas yt-dlp e o histórico
+        # durante o carregamento das DLLs e dos pesos do OCR no Windows.
+        import history
+        threading.Thread(target=refresh,daemon=True).start()
+        threading.Thread(target=recover,daemon=True).start()
+        threading.Thread(target=history.monitor,args=(lambda:state,report),daemon=True).start()
+        for region in history.PUBLIC:
+            threading.Thread(target=history.monitor_ranking,args=(lambda:state,report,region),daemon=True).start()
     live()
 
 if __name__=='__main__':

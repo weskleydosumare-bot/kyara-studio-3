@@ -99,6 +99,16 @@ class ProgramProof:
 
     def observe(self, info, active, password):
         rounds = completed(info) if active else []
+        # Uma confirmação ao vivo pode chegar depois de o portal preencher a
+        # última posição. Incluir as leituras na chave gera uma nova foto após
+        # estabilizar, sem alterar a publicação ou o horário da imagem anterior.
+        if rounds:
+            with self.lock:
+                for slot in rounds:
+                    for row in slot['Prizes']:
+                        read = self.reads.get((slot['Day'], slot['Name'], row['Prize'], row['Number']))
+                        if read:
+                            row.update(Reader=read[0], ReadAt=read[1])
         key = (info['prefs']['Port'], rounds) if rounds else None
         now = time.monotonic()
         if key != self.key:
@@ -127,16 +137,11 @@ class ProgramProof:
                 self.notice = 'Aguardando imagem válida do Programa'
                 return
             image, meta = capture
-            # O relatório não altera o estado recebido da central nem a chave de deduplicação.
-            data = json.loads(json.dumps(rounds))
-            with self.lock:
-                for slot in data:
-                    for row in slot['Prizes']:
-                        read = self.reads.get((slot['Day'],slot['Name'],row['Prize'],row['Number']))
-                        if read and read[1] <= meta['At']:
-                            row.update(Reader=read[0], ReadAt=read[1])
+            if any(p.get('ReadAt', 0) > meta['At'] for slot in rounds for p in slot['Prizes']):
+                self.notice = 'Aguardando sincronização do relógio'
+                return
             digest = hashlib.sha256(image).hexdigest()
-            meta.update(Port=port, SHA256=digest, Rounds=data)
+            meta.update(Port=port, SHA256=digest, Rounds=rounds)
             self.folder.mkdir(parents=True, exist_ok=True)
             write_atomic(self.folder / (digest + '.png'), image)
             write_atomic(self.folder / (digest + '.json'), json.dumps(meta, ensure_ascii=False).encode())

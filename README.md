@@ -43,6 +43,8 @@ O OBS recebe a saída gráfica em fontes Navegador. A fonte de texto GDI+ `Texto
 
 Com **Abrir OBS automaticamente** ativo, um OBS oficial extraído em `OBS PORTATIL` dentro do perfil da Kyara tem abertura própria. A central mantém a porta do WebSocket configurada em **OBS e ajustes** e abre essa cópia também quando outro OBS está em execução. Um caminho diferente indicado em `OBS_EXECUTAVEL` continua tendo preferência.
 
+- Na abertura, o OBS e os portais podem conectar enquanto o OCR carrega. A Kyara inicia a consulta dos catálogos e do histórico depois que o modelo está pronto. No Windows, as consultas da agenda e as gravações usam prioridade de processamento reduzida.
+- As primeiras consultas de vídeo incluem o canal preferencial e os canais que anunciaram a dupla atual. Durante a preparação, a apuração ou uma live fora de horário, a Kyara interrompe as consultas de gravações e retoma a fila depois. A última conferência identifica a gravação quando a leitura veio de arquivo.
 - A agenda consulta seis canais, incluindo o Xerifão como sexta opção no painel. A data e o horário vêm dos títulos quando disponíveis. Horários de reserva aparecem como estimativas. Os ajustes manuais têm prioridade.
 - A agenda programa a preparação da cena. Quando o leitor valida os prêmios de uma live, a cena automática mostra as rodadas reconhecidas no quadro, inclusive se a divulgação começar antes, atrasar ou aparecer fora da grade.
 - O leitor consulta os canais em paralelo. Se houver um vídeo anunciado para a dupla em preparação ou uma conexão recente interrompida, pode tentar primeiro o vídeo específico. A URL `/live` do canal continua disponível quando o anúncio falha. Fora dessa situação, consulta primeiro o canal e usa o anúncio como reserva. A captura só começa quando o YouTube confirma que o vídeo está ao vivo. A Kyara alterna entre anúncios da mesma data e mantém a validação da rodada pelo quadro.
@@ -60,7 +62,7 @@ Em **Kyara Guardian → Programa do OBS**, confira a última cena observada, os 
 
 Com leitor, modo automático e troca de cenas ativos, após oito segundos de placar completo a Kyara pede uma imagem da cena **Kyara 3 | Resultados**. A fonte Navegador da Kyara precisa estar habilitada. A captura usa uma conexão separada, descarta imagens vazias e tenta de novo em caso de falha. A pasta `guardian-programa` do perfil mantém as 30 capturas mais recentes e seus relatórios JSON. O painel confere o SHA-256 da imagem antes de abri-la. Os arquivos ficam no computador e a imagem pode incluir os elementos visíveis na cena, inclusive os palpites exibidos.
 
-O relatório associa o canal às posições lidas na live até aquele instante. Um número recebido primeiro do portal mantém essa origem mesmo quando confirmado depois pelo OCR. O teste de reprise no Windows também confere os números diretamente nos pixels da captura automática.
+O relatório associa o canal às posições lidas na live até aquele instante. Um número recebido primeiro do portal mantém essa origem mesmo quando confirmado depois pelo OCR. Quando a confirmação da live chega depois da foto, a Kyara volta a capturar o placar após oito segundos sem mudanças nas leituras, sem republicar o prêmio. O teste de reprise no Windows também confere os números diretamente nos pixels da captura automática.
 
 ## Configuração e privacidade
 

@@ -571,3 +571,115 @@ def live_video_priority():
 
 live_video_priority()
 print('Vídeo da dupla tem prioridade e /live assume depois de um timeout')
+
+
+def testar_prioridade_da_live():
+    import channel as catalogos
+    import subprocess
+    from unittest.mock import Mock
+    from types import SimpleNamespace
+    # Exemplo de duas origens anunciadas que ficariam no fim da fila normal.
+    preferred=CHANNELS[0]
+    item=dict(lk,Name='COR',Source='Canal · '+CHANNELS[4],Video='C0r_1234xyZ')
+    pair=dict(lk,Source='Canal · '+CHANNELS[5],Video='L0k_1234xyZ')
+    snapshot={'day':lk['Day'],'focus':item,'pair':pair,'slots':[item,pair],'results':[],
+              'prefs':{'Running':True,'Channel':preferred,'Crop':None},'captureID':'atual','stage':'Preparação'}
+    assert main.live_order(preferred,snapshot)==[preferred,CHANNELS[4],CHANNELS[5],*CHANNELS[1:4]]
+    assert main.live_order(CHANNELS[4],snapshot)==[CHANNELS[4],CHANNELS[5],*CHANNELS[:4]]
+    assert main.live_order(preferred,dict(snapshot,focus=dict(item,Video=''),pair=dict(pair,Day='2000-01-01')))==CHANNELS
+    with patch.object(catalogos,'os',SimpleNamespace(name='nt')), \
+         patch.object(subprocess,'CREATE_NO_WINDOW',0x08000000,create=True), \
+         patch.object(subprocess,'BELOW_NORMAL_PRIORITY_CLASS',0x4000,create=True):
+        assert catalogos.background_flags()==0x08004000
+    with patch.object(main,'state',snapshot),patch.object(main,'active',threading.Event()):
+        def stop():return main.ArchiveStop(preferred,'atual',lk['Day'])
+        interrupted=stop()
+        assert interrupted.is_set()
+        snapshot['stage']='Apuração'
+        assert stop().is_set()
+        snapshot['stage']='Espera'
+        assert interrupted.is_set() and not stop().is_set()
+        main.active.set()
+        assert stop().is_set()
+        main.active.clear()
+        assert not stop().is_set()
+        snapshot['captureID']='troca'
+        assert stop().is_set()
+        snapshot['captureID']='atual'
+        def read(*args):
+            main.active.set()
+            return [({1:('0194',.999)},'COR')]
+        reader=Mock()
+        reader.read_all.side_effect=read
+        with patch.object(main,'board',reader,create=True),patch.object(main,'publish') as publish:
+            current=stop()
+            main.recover_recording(preferred,item,CHANNELS[4],[1,2],capture_id='atual',stop=current)
+            assert current.is_set() and reader.read_all.call_count==1 and not publish.called
+
+
+def testar_partida_do_motor():
+    events=[]
+    snapshot={'prefs':{'Voice':True},'day':lk['Day']}
+    class Model:
+        tesseract='tesseract'
+        def __init__(self):events.append('OCR')
+    class Thread:
+        def __init__(self,*,target,**kwargs):self.name=target.__name__
+        def start(self):events.append(self.name)
+    def report(key,value):events.append(key+'/'+value)
+    with patch.object(main,'send',return_value=snapshot),patch.object(main,'url','http://127.0.0.1:18863',create=True), \
+         patch.object(main,'report',report),patch.object(main,'status',report),patch.object(main,'Board',Model), \
+         patch.object(main,'preparar_voz',lambda:events.append('DLL')),patch.object(main,'state',{}), \
+         patch.object(main,'board',None,create=True),patch.object(main.threading,'Thread',Thread), \
+         patch.object(main,'live',lambda:events.append('live')),patch.object(main.config,'MODO_PLACAR',False):
+        main.run()
+    assert events.index('control_obs')<events.index('DLL')<events.index('OCR')<events.index('engine/Pronto')
+    assert events.count('portal_monitor')==2 and events.index('portal_monitor')<events.index('OCR')
+    for work in ('refresh','monitor_ranking','recover','monitor','live'):
+        assert events.index(work)>events.index('engine/Pronto'),events
+
+
+testar_prioridade_da_live()
+testar_partida_do_motor()
+print('Programa e portais disponíveis na abertura. Prioridade ao modelo, vídeos da dupla e live em preparação.')
+
+
+def testar_retomada_da_gravacao():
+    from unittest.mock import Mock
+    class EndTest(BaseException):pass
+    channel=CHANNELS[1]
+    item=dict(lk,Source='Canal · '+channel,Video='Teste000001')
+    snapshot={'day':item['Day'],'slots':[item],'results':[],'captureID':'id',
+              'prefs':{'Running':True,'Channel':channel,'Crop':None},'stage':'Espera'}
+    events=[]
+    def get_frames(video,parts,*,parada):
+        assert video==item['Video']
+        if not events:
+            snapshot['stage']='Preparação'
+            assert parada.is_set()
+            events.append('interrompida')
+            return
+        assert not parada.is_set() and snapshot['stage']=='Espera'
+        events.append('retomada')
+        yield 'quadro'
+    def pause(_):
+        assert events==['interrompida']
+        snapshot['stage']='Espera'
+    queue_mock=Mock()
+    queue_mock.get.side_effect=[(channel,'id',item),EndTest()]
+    model=Mock()
+    model.read_all.return_value=[({1:('0194',.99)},'LOOK')]
+    with patch.object(main,'state',snapshot),patch.object(main,'historical',queue_mock), \
+         patch.object(main,'board',model,create=True),patch.object(main,'archived_frame',get_frames), \
+         patch.object(main,'active',threading.Event()),patch.object(main.time,'sleep',pause), \
+         patch.object(main.time,'time',return_value=main.slot_time(item)+1800), \
+         patch.object(main,'capture_status') as notify, patch.object(main,'store',return_value=True) as publish:
+        try:main.recover()
+        except EndTest:pass
+    assert events==['interrompida','retomada']
+    assert publish.call_count==1 and publish.call_args.args[4]=='Arquivo do canal'
+    assert any(c.args[2]=='ocrCheck' and c.args[3].startswith('Gravação · ') for c in notify.call_args_list)
+
+
+testar_retomada_da_gravacao()
+print('Gravação interrompida na preparação volta à fila sozinha e mantém sua origem.')
