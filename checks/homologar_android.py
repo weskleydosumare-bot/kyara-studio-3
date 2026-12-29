@@ -81,13 +81,21 @@ def smoke(info, evidence):
     visible("KYARA STUDIO 3")
     tap("Conectar ao PC")
     tap("android.widget.EditText", "class")
-    adb("shell", "input", "text", shlex.quote(code))
-    entered = find_node("android.widget.EditText", "class")
-    entered_text = entered.get("text", "") if entered is not None else ""
-    assert entered_text == code, (
-        f"O emulador digitou {len(entered_text)} caracteres e {entered_text.count('|')} separadores. "
-        f"Eram esperados {len(code)} caracteres e {code.count('|')} separadores."
-    )
+    # Injetar todos os eventos de uma vez perde teclas durante a abertura do teclado.
+    time.sleep(1)
+    for offset in range(0, len(code), 12):
+        adb("shell", "input", "text", shlex.quote(code[offset:offset + 12]))
+        time.sleep(0.15)
+
+    def entered_code():
+        entered = find_node("android.widget.EditText", "class")
+        return entered.get("text", "") if entered is not None else ""
+
+    try:
+        wait_for(lambda: entered_code() == code, seconds=9)
+    except AssertionError as error:
+        entered = entered_code()
+        raise AssertionError(f"O emulador digitou {len(entered)} dos {len(code)} caracteres do pareamento.") from error
     if b"mInputShown=true" in adb("shell", "dumpsys", "input_method"):
         adb("shell", "input", "keyevent", "BACK")
     tap("android:id/button1", "resource-id")
