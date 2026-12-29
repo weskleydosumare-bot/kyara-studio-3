@@ -63,6 +63,7 @@ def abrir_obs():
     raise OBSIndisponivel("OBS Studio não encontrado. Instale o OBS ou informe OBS_EXECUTAVEL em config.py.")
 
 SCENES={'espera':'Kyara 3 | Espera','resultados':'Kyara 3 | Resultados'}
+OBS_REQUEST_TIMEOUT=8
 
 def program_name(client):
     response=client.get_current_program_scene()
@@ -130,11 +131,18 @@ class StudioOBS:
             if not self.client or self.key!=key:
                 self.close()
                 self.key=key
-                self.client=ReqClient(host='127.0.0.1',port=key[0],password=key[2] or config.OBS_SENHA,timeout=3)
+                self.client=ReqClient(host='127.0.0.1',port=key[0],password=key[2] or config.OBS_SENHA,
+                                      timeout=OBS_REQUEST_TIMEOUT)
                 self.prepare(key[1])
             c=self.client
             scene=program_name(c)
             self.program=scene
+            target=SCENES[info['scene']] if cfg['Switch'] else scene
+            switching=scene!=target
+            external_output=switching and scene not in SCENES.values() and (
+                c.get_stream_status().output_active or c.get_record_status().output_active)
+            if switching and not external_output:
+                c.set_current_program_scene(target)
             text=info['text']
             if text!=self.previous and (text or getattr(self,'owned',None)==self.previous):
                 c.set_input_settings(key[1],{'text':text},True)
@@ -150,15 +158,13 @@ class StudioOBS:
                 self.receipt='GDI+ verificado' if text else 'GDI+ disponível'
                 self.last_text=text
                 self.checked=time.monotonic()+15
-            if cfg['Switch']:
-                if scene!=SCENES[info['scene']]:
-                    if scene not in SCENES.values() and (c.get_stream_status().output_active or c.get_record_status().output_active):
-                        return 'Conectado · cena externa ativa'
-                    c.set_current_program_scene(SCENES[info['scene']])
-                    # Uma transição pode levar mais de um ciclo. Confirmar a leitura de retorno.
-                    self.program=program_name(c)
-                    if self.program!=SCENES[info['scene']]:
-                        return 'Aguardando a troca do Programa'
+            if external_output:
+                return 'Conectado · cena externa ativa'
+            if switching:
+                # Uma transição pode levar mais de um ciclo. Confirmar a leitura de retorno.
+                self.program=program_name(c)
+                if self.program!=target:
+                    return 'Aguardando a troca do Programa'
             self.last_problem=None
             return 'Conectado'
         except OBSIndisponivel as ex:

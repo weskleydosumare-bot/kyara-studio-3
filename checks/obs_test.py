@@ -2,6 +2,7 @@
 import json
 from threading import Thread
 import sys
+import time
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'motor'))
 from obs_updater import StudioOBS, SCENES
@@ -11,6 +12,8 @@ scenes=['Programa']
 inputs={}
 writes=[]
 program='Programa'
+slow_text_read=False
+scenes_during_readback=[]
 def on_socket(ws):
     global program
     ws.send(json.dumps({'op':0,'d':{'rpcVersion':1,'obsWebSocketVersion':'5.7.6'}}))
@@ -29,7 +32,11 @@ def on_socket(ws):
         elif t=='CreateInput':
             assert args['sceneName'] in scenes
             inputs[args['inputName']]=args
-        elif t=='GetInputSettings':res={k:inputs[args['inputName']][k] for k in ('inputKind','inputSettings')}
+        elif t=='GetInputSettings':
+            if slow_text_read and args['inputName']=='Texto_Resultado':
+                scenes_during_readback.append(program)
+                time.sleep(3.2)
+            res={k:inputs[args['inputName']][k] for k in ('inputKind','inputSettings')}
         elif t=='GetSceneItemList':res={'sceneItems':[{'sourceName':n} for n,d in inputs.items() if d['sceneName']==args['sceneName']]}
         elif t in ('GetRecordStatus','GetStreamStatus'):res={'outputActive':False}
         elif t=='GetCurrentProgramScene':res={'currentProgramSceneName':program}
@@ -47,8 +54,13 @@ with serve(on_socket,'127.0.0.1',0) as server:
     assert obs.sync(info)=='Conectado'
     assert len(inputs)==3 and 'Programa' in scenes and program==SCENES['espera']
     info.update(scene='resultados',text='1º prêmio • 0194')
-    assert obs.sync(info)=='Conectado'
+    slow_text_read=True
+    try:
+        assert obs.sync(info)=='Conectado'
+    finally:
+        slow_text_read=False
     assert program==SCENES['resultados']
+    assert scenes_during_readback==[SCENES['resultados']]
     obs.close()
     assert obs.sync(info)=='Conectado' and len(writes)==1
     info.update(scene='espera',text='')
