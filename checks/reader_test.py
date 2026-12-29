@@ -633,7 +633,7 @@ def testar_retomada_do_mesmo_video():
     direct='https://www.youtube.com/watch?v='+id_jb
     title='Corujinha 21h30 26/12/2026'
 
-    for action in ('retomou','encerrou','segunda queda'):
+    for action in ('retomou','encerrou','segunda queda','novo motor'):
         queries=[]
         played=[]
         snapshot=dict(
@@ -641,11 +641,19 @@ def testar_retomada_do_mesmo_video():
             results=[dict(rio,Prize=i) for i in range(1,8)], captureID='sessao',
             prefs={'Running':True,'Channel':preferred},
         )
+        if action=='novo motor':
+            snapshot['resumeLive']={'Video':id_jb,'Reader':jb,'Day':lk['Day']}
 
-        def resolve(address,*,parada):
+        def resolve(address,*,parada,confirmar_fim=False):
             queries.append(address)
             if address==direct:
-                return None if action=='encerrou' else Midia(id_jb,(),title=title)
+                from stream_capture import TransmissaoEncerrada
+                assert confirmar_fim
+                if action=='encerrou' or action=='segunda queda' and queries.count(direct)==3:
+                    raise TransmissaoEncerrada
+                if action=='segunda queda' and queries.count(direct)==2:
+                    return None
+                return Midia(id_jb,(),title=title)
             if jb in address and not played:
                 return Midia(id_jb,(),title=title)
             if (backup in address or felicidade in address) and direct in queries:
@@ -653,7 +661,7 @@ def testar_retomada_do_mesmo_video():
 
         def play(media,channel,slot,reader,*args,**kwargs):
             played.append((media.id,reader))
-            if media.id==id_backup or (len(played)==2 and action=='retomou'):
+            if media.id==id_backup or action=='novo motor' or (len(played)==2 and action=='retomou'):
                 raise EndTest
 
         with patch.object(main,'state',snapshot),patch.object(main,'resolver',resolve), \
@@ -663,11 +671,12 @@ def testar_retomada_do_mesmo_video():
                 main.live()
             except EndTest:
                 pass
-        assert queries.count(direct)==1,queries
+        assert queries.count(direct)==(3 if action=='segunda queda' else 1),queries
         assert all(felicidade not in address for address in queries),queries
         expected=[(id_jb,jb)]
-        if action!='encerrou':expected.append((id_jb,jb))
-        if action!='retomou':expected.append((id_backup,backup))
+        if action=='novo motor':assert queries==[direct],queries
+        if action in ('retomou','segunda queda'):expected.append((id_jb,jb))
+        if action in ('encerrou','segunda queda'):expected.append((id_backup,backup))
         assert played==expected,(action,played)
 
 

@@ -95,6 +95,45 @@ func TestRecoveryConfereOutroProcessoEProgressoDeAmbasRotinas(t *testing.T) {
 	}
 }
 
+func TestRecoveryMantemVideoEConfereQuadroNovo(t *testing.T) {
+	s, now := recoveryFixture(t)
+	s.captureID, s.previewID = "captura", "previa-perdida"
+	original := liveCapture{Video: "AB_cd-12345", Reader: channels[0], Day: day(now)}
+	s.liveCapture = original
+	s.readerPulse = now.Add(-4 * time.Minute).UnixMilli()
+	s.obsStatusAt = now.UnixMilli()
+	s.recoverTick(now)
+	if len(s.retry) != 1 {
+		t.Fatal("Recuperação não solicitada.")
+	}
+	<-s.retry
+	s.workerGeneration++
+	s.workerReady = now.Add(time.Second).UnixMilli()
+	after := now.Add(2 * time.Second)
+	s.pulse, s.readerPulse, s.obsPulse, s.obsStatusAt = after.UnixMilli(), after.UnixMilli(), after.UnixMilli(), after.UnixMilli()
+	s.previewID = "previa-nova"
+	if err := os.Mkdir(filepath.Join(s.dir, "motor"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.previewPath(), []byte("JPEG de ensaio"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(s.previewPath(), after, after); err != nil {
+		t.Fatal(err)
+	}
+	s.liveCapture.Video = "ZX_cd-12345"
+	s.recoverTick(after)
+	if got := s.recovery.events[0].State; got != "Verificando" {
+		t.Fatal("Outro vídeo confirmou a retomada.", got)
+	}
+	s.liveCapture = original
+	s.recoverTick(after)
+	event := s.recovery.events[0]
+	if event.State != "Rotinas voltaram a responder" || len(event.Evidence) != 3 {
+		t.Fatal(event)
+	}
+}
+
 func TestRecoveryLimitaTentativasMesmoAposReabrirCentral(t *testing.T) {
 	s, now := recoveryFixture(t)
 	s.readerPulse = 0

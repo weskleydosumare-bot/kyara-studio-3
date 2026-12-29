@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -28,12 +29,17 @@ type recoveryEvent struct {
 	Finished     *time.Time `json:",omitempty"`
 	Cause, State string
 	Generation   uint64
+	Action       string   `json:",omitempty"`
+	Evidence     []string `json:",omitempty"`
 }
 
 type guardianRecovery struct {
 	mu           sync.Mutex
 	events       []recoveryEvent
 	storageError string
+	live         *liveCapture
+	previewID    string
+	verifyOBS    bool
 }
 
 type recoveryHealth struct {
@@ -41,13 +47,27 @@ type recoveryHealth struct {
 	engine                               string
 	generation                           uint64
 	ready, worker, reader, obs           int64
+	live                                 *liveCapture
+	previewID                            string
+	frameAt                              int64
+	obsStatus                            string
+	obsStatusAt                          int64
 }
 
-func (s *Studio) recoveryHealth() recoveryHealth {
+func (s *Studio) recoveryHealth(now time.Time) recoveryHealth {
 	s.Lock()
 	defer s.Unlock()
-	return recoveryHealth{s.Guardian.Automatic, s.Settings.Running, s.manual, s.updating,
-		s.status["engine"], s.workerGeneration, s.workerReady, s.pulse, s.readerPulse, s.obsPulse}
+	h := recoveryHealth{automatic: s.Guardian.Automatic, running: s.Settings.Running,
+		manual: s.manual, updating: s.updating, engine: s.status["engine"], generation: s.workerGeneration,
+		ready: s.workerReady, worker: s.pulse, reader: s.readerPulse, obs: s.obsPulse,
+		live: s.resumableLive(now, nil), previewID: s.previewID, obsStatus: s.status["obs"], obsStatusAt: s.obsStatusAt}
+	if h.live != nil && h.previewID != "" {
+		if info, err := os.Stat(s.previewPath()); err == nil && info.Mode().IsRegular() &&
+			info.Size() > 0 && now.Sub(info.ModTime()) < 10*time.Second {
+			h.frameAt = info.ModTime().UnixMilli()
+		}
+	}
+	return h
 }
 
 func recoveryAge(now time.Time, at int64) time.Duration {
@@ -164,23 +184,35 @@ func (s *Studio) recoverTick(now time.Time) {
 	g := &s.recovery
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	h := s.recoveryHealth()
+	h := s.recoveryHealth(now)
 	path := filepath.Join(s.dir, "guardian-recuperacoes.json")
 	if n := len(g.events); n > 0 && g.events[n-1].State == "Verificando" {
 		e := &g.events[n-1]
 		state := ""
+		obsConfirmed := g.verifyOBS && h.obsStatusAt > e.At.UnixMilli() && strings.HasPrefix(h.obsStatus, "Conectado")
+		resumed := g.live != nil && h.live != nil && *h.live == *g.live &&
+			h.previewID != g.previewID && h.frameAt > e.At.UnixMilli()
 		switch {
 		case !h.running || !h.automatic || h.manual || h.updating:
 			state = "Acompanhamento interrompido pelas configurações"
 		case h.generation > e.Generation && h.engine == "Pronto" && h.ready > e.At.UnixMilli() &&
 			h.worker > h.ready && h.reader > h.ready && h.obs > h.ready &&
-			recoveryAge(now, h.worker) < 30*time.Second && recoveryAge(now, h.reader) < 30*time.Second && recoveryAge(now, h.obs) < 30*time.Second:
+			recoveryAge(now, h.worker) < 30*time.Second && recoveryAge(now, h.reader) < 30*time.Second && recoveryAge(now, h.obs) < 30*time.Second &&
+			(g.live == nil || resumed) && (!g.verifyOBS || obsConfirmed):
 			state = "Rotinas voltaram a responder"
+			e.Evidence = []string{"Novo motor e rotinas em atividade"}
+			if resumed {
+				e.Evidence = append(e.Evidence, "Quadro recente do mesmo vídeo")
+			}
+			if obsConfirmed {
+				e.Evidence = append(e.Evidence, "Conexão do OBS confirmada")
+			}
 		case !now.Before(e.At.Add(guardianVerify)):
 			state = "Retorno não confirmado no prazo"
 		}
 		if state != "" {
 			e.State, e.Finished = state, &now
+			g.live, g.previewID, g.verifyOBS = nil, "", false
 			g.save(path)
 		}
 		return
@@ -200,13 +232,17 @@ func (s *Studio) recoverTick(now time.Time) {
 		s.workerReady != h.ready || s.pulse != h.worker || s.readerPulse != h.reader || s.obsPulse != h.obs || len(s.retry) != 0 {
 		return
 	}
-	g.events = append(g.events, recoveryEvent{At: now, Cause: cause, State: "Verificando", Generation: h.generation})
+	g.events = append(g.events, recoveryEvent{At: now, Cause: cause, State: "Verificando",
+		Generation: h.generation, Action: "Reiniciar o motor e conferir a retomada"})
 	if len(g.events) > 50 {
 		g.events = g.events[len(g.events)-50:]
 	}
 	if !g.save(path) {
 		return
 	}
+	g.live, g.previewID = h.live, h.previewID
+	g.verifyOBS = cause == "controle-obs-sem-progresso" ||
+		(h.obsStatusAt != 0 && strings.HasPrefix(h.obsStatus, "Conectado"))
 	select {
 	case s.retry <- struct{}{}:
 	default:
@@ -243,7 +279,7 @@ func (s *Studio) recoveryReport(now time.Time) recoveryReport {
 	g := &s.recovery
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	h := s.recoveryHealth()
+	h := s.recoveryHealth(now)
 	left, next := g.remaining(now)
 	report := recoveryReport{At: now, Automatic: h.automatic, State: "Monitorando as rotinas",
 		Issue: recoveryCauseLabel(h.cause(now)), StorageError: g.storageError,
@@ -282,6 +318,9 @@ func (s *Studio) recoveryReport(now time.Time) recoveryReport {
 		report.State = "Aguardando o supervisor preparar o motor"
 	case report.Issue != "" && (left == 0 || now.Before(next)):
 		report.State = "Aguardando intervalo entre tentativas"
+		if left == 0 {
+			report.State = "Limite de recuperação atingido · confira o histórico"
+		}
 	}
 	return report
 }

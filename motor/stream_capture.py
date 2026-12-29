@@ -22,6 +22,11 @@ SEM_LIVE = re.compile(
     r"(?:evento|transmiss[aã]o) ao vivo (?:terminou|foi encerrad[oa])",
     re.IGNORECASE,
 )
+FIM_LIVE = re.compile(
+    r"(?:live event|live stream|livestream) has ended|"
+    r"(?:evento|transmiss[aã]o) ao vivo (?:terminou|foi encerrad[oa])",
+    re.IGNORECASE,
+)
 
 
 class ErroCaptura(RuntimeError):
@@ -33,6 +38,10 @@ class TempoConsultaYouTube(ErroCaptura):
 
 
 class SinalDeVideoPerdido(ErroCaptura):
+    pass
+
+
+class TransmissaoEncerrada(ErroCaptura):
     pass
 
 
@@ -149,7 +158,7 @@ def executar_consulta(comando, *, timeout, parada=None, check=False, **opcoes):
             retirar_processo(processo)
 
 
-def resolver(url, *, so_live=True, parada=None):
+def resolver(url, *, so_live=True, parada=None, confirmar_fim=False):
     comando = [
         sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-playlist",
         "--no-warnings", "--skip-download", "--dump-single-json",
@@ -166,6 +175,8 @@ def resolver(url, *, so_live=True, parada=None):
     if proc is None:
         return None
     if proc.returncode:
+        if so_live and confirmar_fim and FIM_LIVE.search(proc.stderr):
+            raise TransmissaoEncerrada("A live foi encerrada na fonte.")
         if so_live and SEM_LIVE.search(proc.stderr):
             return None
         erro_texto = proc.stderr.lower()
@@ -181,6 +192,8 @@ def resolver(url, *, so_live=True, parada=None):
         live_status = info.get("live_status")
         is_live = live_status == "is_live" if live_status else info.get("is_live")
         if so_live and not is_live:
+            if confirmar_fim and (live_status in ("post_live", "was_live") or info.get("was_live") is True):
+                raise TransmissaoEncerrada("A live foi encerrada na fonte.")
             return None
         formatos = info.get("requested_formats") or [info]
         entradas = tuple(
