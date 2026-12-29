@@ -1,7 +1,7 @@
 """Leitura por quadro e posição. Coordenadas relativas a 480 × 270."""
-import config,re,threading
+import config,re,threading,time
 from collections import deque
-from ocr_retry import CropReads, find_tesseract, recognize_digits
+from ocr_retry import CellReader, CropReads, find_tesseract, recognize_digits
 # cabeçalho, coluna número, coluna grupo, centros das sete linhas, meia-altura
 LAYOUTS={
   0: ((96,14,153,27),(44,87),(98,119),[76,99,122,145,167,190,213],9),
@@ -117,6 +117,11 @@ class Board:
             self.reader=self.load(False)
         self.lock=threading.Lock()
         self.tesseract=find_tesseract()
+        self.cells=CellReader(lambda boxes,batch:self.predict(boxes,batch),confidence=config.CONFIANCA_OCR_ALTA)
+
+    def predict_cells(self,boxes,batch_size,numeric):
+        cache=getattr(self,'cells',None)
+        return cache(boxes,batch_size,numeric=numeric) if cache is not None else self.predict(boxes,batch_size)
 
     @staticmethod
     def cropped(frame,crop):
@@ -140,16 +145,30 @@ class Board:
 
     def scan(self,frame,layout,crop=None,dy=0,extra=()):
         boxes=self.boxes(frame,layout,crop,dy,extra)
-        return self.predict(boxes,len(boxes))
+        return self.predict_cells(boxes,len(boxes),range(1,15))
 
     def predict(self,boxes,batch_size):
+        if not boxes:return []
+        # Cabeçalhos largos não devem aumentar o preenchimento de todo o lote
+        # de dígitos. Lotes pequenos também liberam o controle ao OBS entre
+        # chamadas nativas que podem reter o interpretador no Windows.
+        order=sorted(range(len(boxes)),key=lambda i:boxes[i].shape[1]/max(1,boxes[i].shape[0]))
+        size=max(1,min(4,batch_size))
+        def infer():
+            out=[None]*len(boxes)
+            for start in range(0,len(order),size):
+                ids=order[start:start+size]
+                values=list(self.reader.predict([boxes[i] for i in ids],batch_size=len(ids)))
+                for index,value in zip(ids,values):out[index]=value
+                time.sleep(0)
+            return out
         with self.lock:
-            try:out=list(self.reader.predict(boxes,batch_size=batch_size))
+            try:out=infer()
             except (RuntimeError,ValueError,NotImplementedError):
                 if not self.fast:raise
                 self.fast=False
                 self.reader=self.load(False)
-                out=list(self.reader.predict(boxes,batch_size=batch_size))
+                out=infer()
         return [(x['rec_text'].strip(),round(float(x['rec_score']),4)) for x in out]
 
     def sixth_boxes(self,frame,crop,right=False):
@@ -166,7 +185,8 @@ class Board:
         return boxes
 
     def scan_sixth(self,frame,crop,right=False):
-        return self.predict(self.sixth_boxes(frame,crop,right),15)
+        boxes=self.sixth_boxes(frame,crop,right)
+        return self.predict_cells(boxes,15,range(3,len(boxes)))
 
     @staticmethod
     def sixth_title(title):
@@ -221,7 +241,7 @@ class Board:
                     if key not in scanned:
                         raw=self.scan_sixth(frame,area,True) if right else self.scan_sixth(frame,area)
                         images=lambda area=area,right=right:self.sixth_boxes(frame,area,right)
-                        scanned[key]=CropReads(raw,images,self.predict,reserve)
+                        scanned[key]=CropReads(raw,images,self.predict,reserve,numeric=range(3,len(raw)))
                     cells=scanned[key]
                     passes.append(cells)
                     yield self.sixth(cells.raw,slot,live=live)
@@ -276,7 +296,7 @@ class Board:
             key=(head,n,g,tuple(centers),radius,tuple(area) if area is not None else None,extra)
             if key not in scanned:
                 raw=self.scan(frame,layout,area,0,extra) if extra else self.scan(frame,layout,area)
-                scanned[key]=CropReads(raw,lambda:self.boxes(frame,layout,area,0,extra),self.predict,reserve)
+                scanned[key]=CropReads(raw,lambda:self.boxes(frame,layout,area,0,extra),self.predict,reserve,numeric=range(1,15))
             return scanned[key]
 
         def read_slot(slot,*,same_frame=False):
