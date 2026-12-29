@@ -1,4 +1,4 @@
-import {$,brand,state,animals,esc,pad,date,face,key,time,guess,count,html,cycle,picksPage,partner} from './core.js'
+import {$,brand,state,animals,esc,pad,date,face as defaultFace,key,time,guess,count,html,cycle,picksPage,partner} from './core.js'
 const demo=new URLSearchParams(location.search).get('ensaio');
 const path=location.pathname;
 const requested=new URLSearchParams(location.search).get('rodada');
@@ -41,17 +41,38 @@ const player=$('#kiara')
 player.addEventListener('error',()=>{$('#portrait').hidden=true})
 player.addEventListener('playing',()=>{$('#portrait').hidden=false})
 const waitingAudio=$('#wait-music'), obsOutput=!!window.obsstudio&&!demo&&!requested
+let original = {}
+const originalURL = name => '/media/original/' + name + '?v=' + encodeURIComponent(original.Bundle || '')
+function face(group) {
+ const file = 'animal-' + pad(group) + '.png'
+ if (!original.OriginalMedia || !original.Present?.includes(file)) return defaultFace(group)
+ return '<img class="face" src="' + originalURL(file) + '" alt="' + esc(animals[group]) + '">'
+}
+function sourceVideo(video, src) {
+ if (src) {
+  if (video.getAttribute('src') !== src) video.src = src
+  if (video.paused && !video.error) video.play().catch(() => {})
+ } else if (video.getAttribute('src')) {
+  video.pause()
+  video.removeAttribute('src')
+  video.load()
+ }
+}
+const resultsVideo = $('#kiara-resultados')
 let obsActive=true, audioAllowed=false, musicId='', track, startingAudio
 function syncWaitingAudio(){
  if(!obsOutput)return
- if(track?.ID!==musicId){
-  musicId=track?.ID||''
+ const builtin = !track?.ID && original.Ambient && original.OriginalMedia && original.Present?.includes('ambiente.wav')
+ const nextMusic = builtin ? originalURL('ambiente.wav') : track?.ID || ''
+ if(nextMusic!==musicId){
+  musicId=nextMusic
   waitingAudio.pause()
-  if(musicId)waitingAudio.src=`/media/musica?faixa=${encodeURIComponent(musicId)}`
+  if(builtin)waitingAudio.src=musicId
+  else if(musicId)waitingAudio.src=`/media/musica?faixa=${encodeURIComponent(musicId)}`
   else {waitingAudio.removeAttribute('src');waitingAudio.load()}
  }
- if(!audioAllowed||!obsActive||!musicId||!track.Enabled){waitingAudio.pause();return}
- waitingAudio.volume=Math.max(0,Math.min(1,Number(track.Volume)/100||0))
+ if(!audioAllowed||!obsActive||!musicId||(!builtin&&!track.Enabled)){waitingAudio.pause();return}
+ waitingAudio.volume=Math.max(0,Math.min(1,builtin ? .18 : Number(track.Volume)/100||0))
  if(waitingAudio.paused&&!startingAudio){
   startingAudio=waitingAudio.play().catch(()=>{}).finally(()=>{startingAudio=null})
  }
@@ -70,12 +91,10 @@ function waiting(z){
  $('.count').textContent=count(next,z.Now)
  $('#source').textContent=next?(next.Source.startsWith('Estimativa')?'Horário estimado':'Horário de divulgação'):'Aguardando o canal'
  // A árvore do vídeo permanece montada mesmo quando o relógio muda.
- if(z.VideoReady){
-  if(!player.getAttribute('src'))player.src='/media/kiara.webm'
-  if(player.paused&&!player.error)player.play().catch(()=>{})
- }else if(player.getAttribute('src')){
-  player.pause();player.removeAttribute('src');player.load();$('#portrait').hidden=true
- }
+ const source = original.OriginalMedia && original.Present?.includes('espera.mp4')
+  ? originalURL('espera.mp4') : z.VideoReady ? '/media/kiara.webm' : ''
+ sourceVideo(player, source)
+ if (!source) $('#portrait').hidden = true
  const region=Math.floor(z.Now/10000)%2?'LOOK':'Rio'
  const rank=z.Delays?.[region]
  $('#region').textContent=region
@@ -116,7 +135,7 @@ function bingo(z){
  let h=fresh[0]||wins[0]
  $('#win').innerHTML=`<div class="burst"></div>${face(h.Result.Group)}<div><h3>${esc(h.Result.Name)} • ${h.Result.Prize}º prêmio • ${h.Result.Number}</h3><strong>BINGO!</strong><b>${h.Guess.Kind} · ${guess(h.Guess)}</b></div>`
  $('#win').hidden=false;until=Date.now()+6500
- if(z.Settings.Alert&&window.self==window.top)new Audio('/bingo.wav').play().catch(()=>{})
+ if(z.Settings.Alert&&window.self==window.top)new Audio(original.OriginalMedia&&original.Present?.includes('bingo.wav')?originalURL('bingo.wav'):'/bingo.wav').play().catch(()=>{})
  }
  for(let h of wins)seen.add([key(h.Result),h.Result.Prize,h.Result.At,h.Guess.Kind,h.Guess.Value].join('/'))
  if(Date.now()>until)$('#win').hidden=true
@@ -140,17 +159,29 @@ function renderFirstPrizes(z){
  if(prizeTicker.rendered!==markup){html(prizeTicker,markup);fitTicker()}
 }
 function render(z){
- const on=path=='/resultados'||path=='/tv'&&z.Scene=='resultados'
+ original = demo ? {} : z.Visual || {}
+ $('#tv').classList.toggle('animal-motion', !!original.Animate)
+ if (original.Paused || original.HidePrizes) {
+  z = {...z, Results: [], Hits: []}
+  $('#win').hidden = true
+ }
+ const on=path=='/resultados' ||path=='/tv'&&z.Scene=='resultados'
  $('#day').textContent=date(z.Day)
  $('#clock').textContent=new Date(z.Now).toLocaleTimeString('pt-BR',{timeZone:'America/Fortaleza'})
- $('#board').hidden=!on
- $('#waiting').hidden=on
- if(on){
+ $('#board').hidden=!on && !original.Paused
+ $('#waiting').hidden=on || !!original.Paused
+ const clip = on && !original.Paused && original.OriginalMedia && original.Present?.includes('resultados.mp4')
+ resultsVideo.hidden = !clip
+ sourceVideo(resultsVideo, clip ? originalURL('resultados.mp4') : '')
+ if(original.Paused){
+  player.pause()
+  html($('#board'),'<div class="title"><h1>Exibição pausada</h1></div>')
+ }else if(on){
   if(!player.paused)player.pause()
   html($('#board'),result(z))
  }else waiting(z)
  z.Hits=z.Hits.filter(h=>h.Bingo&&h.Result.Prize===1)
- $('#phase').textContent=on?'Resultados':'Em espera'
+ $('#phase').textContent=original.Paused?'Pausada':on?'Resultados':'Em espera'
  renderFirstPrizes(z)
  const picks=on?picksPage(z).values:cycle([...new Set(z.Guesses.filter(g=>g.Kind==='Grupo').map(guess))],4)
  $('#foot').hidden=!picks.length
@@ -161,7 +192,7 @@ function render(z){
  if(!requested&&(path=='/tv'||(on?z.Scene=='resultados':z.Scene=='espera')))bingo(z)
  else $('#win').hidden=true
  track=z.Music
- audioAllowed=!on&&z.Scene==='espera'&&$('#win').hidden
+ audioAllowed=!original.Paused&&!on&&z.Scene==='espera'&&$('#win').hidden
  syncWaitingAudio()
 }
 async function update(){
@@ -177,6 +208,8 @@ async function update(){
    $('#waiting').hidden=true
    html($('#board'),'Aguardando conexão com a central')
    player.pause()
+   sourceVideo(resultsVideo,'')
+   resultsVideo.hidden=true
    audioAllowed=false
    syncWaitingAudio()
    $('#win').hidden=true

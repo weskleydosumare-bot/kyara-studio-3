@@ -1,0 +1,152 @@
+"""Instala o APK e confere duas posições parciais e o pareamento no Android."""
+
+import argparse
+import datetime as dt
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import tempfile
+import time
+from urllib.request import Request, urlopen
+import xml.etree.ElementTree as ET
+
+
+PACKAGE = "br.com.kyara.studio3"
+BRASILIA = dt.timezone(dt.timedelta(hours=-3))
+
+
+def adb(*args):
+    return subprocess.check_output(["adb", *args], timeout=22)
+
+
+def wait_for(check, seconds=25):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        value = check()
+        if value:
+            return value
+        time.sleep(0.25)
+    raise AssertionError("A Kyara não exibiu o estado esperado dentro da espera do teste.")
+
+
+def screen():
+    path = "/data/local/tmp/kyara-screen.xml"
+    if b"dumped to:" not in adb("shell", "uiautomator", "dump", path):
+        return []
+    return ET.fromstring(adb("exec-out", "cat", path)).iter("node")
+
+
+def find_node(label, field="text"):
+    return next((node for node in screen() if node.get(field) == label), None)
+
+
+def tap(label, field="text"):
+    def locate():
+        node = find_node(label, field)
+        return node.attrib if node is not None else None
+
+    x1, y1, x2, y2 = map(int, re.findall(r"\d+", wait_for(locate)["bounds"]))
+    adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+
+
+def visible(text):
+    assert wait_for(lambda: find_node(text) is not None), text
+
+
+def smoke(info, evidence):
+    def call(path, body=None, worker=False):
+        headers = {"Content-Type": "application/json", "Origin": info["url"]}
+        if worker:
+            headers["X-Kyara"] = info["token"]
+        data = None if body is None else json.dumps(body).encode()
+        with urlopen(Request(info["url"] + path, headers=headers, data=data), timeout=5) as response:
+            return json.load(response)
+
+    enabled = call("/api/mobile", {"Op": "enable"})
+    assert enabled["enabled"] and enabled["addresses"], "A central precisa de IPv4 privado."
+    address = enabled["addresses"][0]
+    result = call("/api/mobile", {"Op": "pair", "Address": address})
+    code = result["code"]
+    # O Android Emulator expõe o loopback do PC como 10.0.2.2. A identidade TLS é a mesma.
+    code = code.replace(f"|{address}|", "|10.0.2.2|", 1)
+    adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
+    visible("KYARA STUDIO 3")
+    tap("Conectar ao PC")
+    tap("android.widget.EditText", "class")
+    adb("shell", "input", "text", shlex.quote(code))
+    tap("Conectar")
+    wait_for(lambda: any(node.get("text", "").startswith(("Conectado ao PC", "Conectado à Kyara"))
+                         for node in screen()))
+    device = call("/api/mobile")["devices"][0]
+    assert not call("/api/mobile")["code"], "O código deve ser consumido no pareamento."
+
+    now = dt.datetime.now(BRASILIA)
+    if now.hour == 23 and now.minute == 59:
+        time.sleep(61 - now.second)
+        now = dt.datetime.now(BRASILIA)
+    future = min(now + dt.timedelta(minutes=40), now.replace(hour=23, minute=59))
+    date, slot = now.date().isoformat(), future.strftime("%H:%M")
+    assert now.strftime("%H:%M") < slot
+    rio = {"Name": "PT", "Day": date, "Time": slot, "Source": "Homologação Android"}
+    look = {**rio, "Name": "LOOK 14"}
+    capture = {"CaptureID": info["capture"], "PreviewID": "1234567890abcdef1234567890abcdef"}
+    call("/api/worker", {**capture, "Key": "youtube", "Value": "Ao vivo",
+                         "Reader": info["channel"]}, worker=True)
+    capture["Channel"] = info["channel"]
+    call("/api/worker", {**capture, "LiveRounds": [rio, look]}, worker=True)
+    for round_, number in [(rio, "0784"), (look, "6307")]:
+        prize = {**round_, "Prize": 1, "Number": number, "Origin": "OCR"}
+        state = call("/api/worker", {**capture, "Result": prize}, worker=True)
+        assert sum(r["Number"] == number and r["Origin"] == "OCR" for r in state["results"]) == 1
+        visible(number)
+    (evidence / "android-resultados.png").write_bytes(adb("exec-out", "screencap", "-p"))
+
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
+    visible("0784")
+    tap("Histórico")
+    tap("Consultar últimos 30 dias")
+    wait_for(lambda: any("0784" in node.get("text", "") for node in screen()))
+    call("/api/mobile", {"Op": "revoke", "ID": device["ID"]})
+    visible("Acesso revogado. Gere um novo código no PC.")
+    (evidence / "android-relatorio.json").write_text(
+        json.dumps({"pareou": True, "posicoesOCR": 2, "antesDoHorario": True,
+                    "persistiu": True, "historico": True, "revogacao": True}, indent=2),
+        encoding="utf-8",
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("central", type=Path)
+    parser.add_argument("apk", type=Path)
+    parser.add_argument("evidence", type=Path)
+    args = parser.parse_args()
+    args.evidence.mkdir(parents=True, exist_ok=True)
+    adb("install", str(args.apk.resolve()))
+    with tempfile.TemporaryDirectory(dir=args.evidence) as lab:
+        ready = Path(lab).resolve() / "central.json"
+        with subprocess.Popen(
+            [str(args.central.resolve()), "-test.run", "^TestServidorParaHomologarAndroid$"],
+            stdin=subprocess.PIPE,
+            env={**os.environ, "KYARA_ANDROID_TEST_READY": str(ready)},
+        ) as studio:
+            try:
+                wait_for(ready.is_file)
+                smoke(json.loads(ready.read_bytes()), args.evidence)
+            finally:
+                studio.stdin.close()
+                try:
+                    studio.wait(timeout=8)
+                except subprocess.TimeoutExpired:
+                    studio.kill()
+                    studio.wait()
+            assert studio.returncode == 0
+    print("APK, pareamento, dois primeiros prêmios, histórico e revogação aprovados.", flush=True)
+
+
+if __name__ == "__main__":
+    main()

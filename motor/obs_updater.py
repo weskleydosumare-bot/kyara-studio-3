@@ -144,7 +144,8 @@ class StudioOBS:
             if switching and not external_output:
                 c.set_current_program_scene(target)
             text=info['text']
-            if text!=self.previous and (text or getattr(self,'owned',None)==self.previous):
+            suppressed=info.get('textSuppressed',False) and not config.MODO_PLACAR
+            if text!=self.previous and (text or suppressed or getattr(self,'owned',None)==self.previous):
                 c.set_input_settings(key[1],{'text':text},True)
                 self.owned=self.previous=text
                 if text and config.ALERTA_WAV and os.name=='nt' and (config.MODO_PLACAR or
@@ -154,7 +155,7 @@ class StudioOBS:
                         winsound.PlaySound(config.ALERTA_WAV,winsound.SND_FILENAME|winsound.SND_ASYNC|winsound.SND_NODEFAULT)
             if self.checked<=time.monotonic() or getattr(self,'last_text',None)!=text:
                 actual=c.get_input_settings(key[1]).input_settings.get('text','')
-                if text and actual!=text:raise OBSIndisponivel('Revise a fonte Texto GDI+')
+                if (text or suppressed) and actual!=text:raise OBSIndisponivel('Revise a fonte Texto GDI+')
                 self.receipt='GDI+ verificado' if text else 'GDI+ disponível'
                 self.last_text=text
                 self.checked=time.monotonic()+15
