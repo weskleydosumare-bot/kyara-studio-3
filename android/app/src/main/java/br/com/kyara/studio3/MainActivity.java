@@ -3,6 +3,7 @@ package br.com.kyara.studio3;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.res.ColorStateList;
+import android.content.res.AssetFileDescriptor;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
@@ -24,9 +25,12 @@ import org.json.JSONObject;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -37,6 +41,10 @@ public final class MainActivity extends Activity {
     private static final int MUTED = Color.rgb(174, 196, 220);
     private static final int MINT = Color.rgb(44, 228, 192);
     private static final int GOLD = Color.rgb(255, 200, 86);
+    private static final String WAITING_VIDEO = "kiara/espera.mp4";
+    private static final String RESULTS_VIDEO = "kiara/resultados.mp4";
+    private static final String OPENING_VIDEO = "kiara/vinhetas/abertura.mp4";
+    private static final String CLOSING_VIDEO = "kiara/vinhetas/encerramento.mp4";
     private static final String[] NAMES = {"", "Avestruz", "Águia", "Burro", "Borboleta", "Cachorro", "Cabra",
             "Carneiro", "Camelo", "Cobra", "Coelho", "Cavalo", "Elefante", "Galo", "Gato", "Jacaré", "Leão",
             "Macaco", "Porco", "Pavão", "Peru", "Touro", "Tigre", "Urso", "Veado", "Vaca"};
@@ -47,6 +55,7 @@ public final class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private final Map<Integer, Drawable.ConstantState> icons = new LinkedHashMap<>();
+    private final Set<String> videos = new HashSet<>();
     private StudioClient client;
     private JSONObject state;
     private JSONArray history;
@@ -71,6 +80,11 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        for (String asset : new String[]{WAITING_VIDEO, RESULTS_VIDEO, OPENING_VIDEO, CLOSING_VIDEO}) {
+            try (AssetFileDescriptor file = getAssets().openFd(asset)) {
+                if (file.getLength() > 0) videos.add(asset);
+            } catch (java.io.IOException ignored) { }
+        }
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         LinearLayout root = column();
@@ -282,7 +296,7 @@ public final class MainActivity extends Activity {
     private void setPortrait(String asset) {
         if (asset.equals(portraitAsset)) return;
         detachPortrait();
-        if (asset.isEmpty()) return;
+        if (!videos.contains(asset)) return;
         portrait = new StudioVideo(this, asset, true);
         portraitAsset = asset;
         content.addView(portrait, 0, new LinearLayout.LayoutParams(-1, dp(115)));
@@ -298,7 +312,7 @@ public final class MainActivity extends Activity {
         boolean hidden = online && state != null && (state.optBoolean("Paused") || state.optBoolean("HidePrizes"));
         boolean results = online && state != null && "resultados".equals(state.optString("Scene"));
         boolean paused = online && state != null && state.optBoolean("Paused");
-        setPortrait(active && online && !paused ? (results ? "kiara/resultados.mp4" : "kiara/espera.mp4") : "");
+        setPortrait(active && online && !paused ? (results ? RESULTS_VIDEO : WAITING_VIDEO) : "");
         JSONObject focus = state == null ? null : state.optJSONObject("Focus");
         JSONObject pair = state == null ? null : state.optJSONObject("Pair");
         JSONObject next = state == null ? null : state.optJSONObject("Next");
@@ -364,11 +378,17 @@ public final class MainActivity extends Activity {
         line.addView(text(number, 18, position == 1 ? GOLD : TEXT, true), new LinearLayout.LayoutParams(dp(78), -2));
         int group = value == null ? 0 : value.optInt("Group");
         if (group > 0 && group < ANIMALS.length) {
-            ImageView image = new ImageView(this);
             Drawable.ConstantState icon = animalIcon(group);
-            if (icon != null) image.setImageDrawable(icon.newDrawable());
-            image.setContentDescription(NAMES[group]);
-            line.addView(image, new LinearLayout.LayoutParams(dp(35), dp(30)));
+            if (icon != null) {
+                ImageView image = new ImageView(this);
+                image.setImageDrawable(icon.newDrawable());
+                image.setContentDescription(NAMES[group]);
+                line.addView(image, new LinearLayout.LayoutParams(dp(35), dp(30)));
+            } else {
+                TextView badge = text(String.format(Locale.ROOT, "%02d", group), 13, MINT, true);
+                badge.setGravity(Gravity.CENTER);
+                line.addView(badge, new LinearLayout.LayoutParams(dp(35), dp(30)));
+            }
             line.addView(text(NAMES[group], 13, TEXT, false), new LinearLayout.LayoutParams(0, -2, 1));
         } else line.addView(text("Aguardando", 13, MUTED, false));
         parent.addView(line);
@@ -530,9 +550,13 @@ public final class MainActivity extends Activity {
                 output.addView(action("Pausar exibição", "ativar_emergencia"));
             }
         }
-        LinearLayout preview = card(content, "Vídeos da Kiara");
-        preview.addView(button("Abertura", () -> preview("Abertura", "kiara/vinhetas/abertura.mp4")));
-        preview.addView(button("Encerramento", () -> preview("Encerramento", "kiara/vinhetas/encerramento.mp4")));
+        boolean opening = videos.contains(OPENING_VIDEO);
+        boolean closing = videos.contains(CLOSING_VIDEO);
+        if (opening || closing) {
+            LinearLayout preview = card(content, "Vídeos da Kiara");
+            if (opening) preview.addView(button("Abertura", () -> preview("Abertura", OPENING_VIDEO)));
+            if (closing) preview.addView(button("Encerramento", () -> preview("Encerramento", CLOSING_VIDEO)));
+        }
     }
 
     private Button action(String label, String operationName) {

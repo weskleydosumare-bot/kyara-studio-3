@@ -1,0 +1,71 @@
+name: Homologação da Kyara no Android
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths:
+      - android/**
+      - checks/homologar_android.py
+      - '**.go'
+      - go.*
+      - .github/workflows/homologacao-android.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    env:
+      IMAGE: system-images;android-35;google_apis;x86_64
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Preparar SDK e emulador
+        shell: bash
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.1" platform-tools emulator "$IMAGE"
+          printf 'no\n' | avdmanager create avd --name kyara-ci --package "$IMAGE" --device pixel_6
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+      - name: Compilar APK e central de ensaio
+        shell: bash
+        run: |
+          mkdir -p build/android-evidencias
+          keytool -genkeypair -storetype PKCS12 -keyalg RSA -keysize 3072 -validity 7 \
+            -dname 'CN=Kyara Testes' -alias kyara-studio-3 -storepass teste-apk-ci \
+            -keystore "$RUNNER_TEMP/kyara-teste.p12"
+          KYARA_ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar" \
+          KYARA_ANDROID_TOOLS="$ANDROID_HOME/build-tools/35.0.1" \
+          KYARA_ANDROID_KEYSTORE="$RUNNER_TEMP/kyara-teste.p12" \
+          KYARA_ANDROID_KEY_PASS=teste-apk-ci \
+            bash android/build.sh build/kyara-teste.apk
+          go test -c -o build/central-ensaio .
+      - name: Testar APK nativo com a central
+        shell: bash
+        run: |
+          "$ANDROID_HOME/emulator/emulator" -avd kyara-ci -no-window -no-audio -no-snapshot \
+            -no-boot-anim -gpu swiftshader_indirect -cores 2 -memory 2096 \
+            >build/android-evidencias/emulador.log 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          timeout 240 bash -c 'until [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" == 1 ]]; do sleep 2; done'
+          adb shell wm size 1080x2400
+          adb shell wm density 440
+          adb shell input keyevent 82
+          python3 checks/homologar_android.py build/central-ensaio build/kyara-teste.apk build/android-evidencias
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: kyara-android-evidencias-${{ github.sha }}
+          path: build/android-evidencias/
+          if-no-files-found: warn

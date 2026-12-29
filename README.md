@@ -177,4 +177,6 @@ O Android usa os resultados publicados pela central, inclusive rodadas parciais,
 
 Na mesma aba do PC, selecione um dos APKs da Kiara para importar vídeos, ilustrações e áudio para o perfil. As vinhetas podem ser assistidas em prévia. O vídeo da espera e as ilustrações entram na saída ao ativar as mídias importadas. O áudio original na espera tem uma opção própria e funciona quando não há uma faixa carregada na configuração de música.
 
-O código Android fica em `android/`. Para gerar o APK privado, use o SDK Android 35, os Build Tools 35, Java e um certificado próprio de assinatura. Veja os parâmetros em [android/build.sh](android/build.sh). O build recebe um dos APKs originais para incluir as mídias. APKs, mídias e chaves de assinatura ficam fora do Git.
+O código está em `android/`. O APK público usa a interface nativa da Kyara Studio 3 e roda no Android 8.0 ou mais recente. A conexão requer a versão da central do Windows que inclui a aba **Android e visual**.
+
+Para compilar, use a plataforma Android 35, os Build Tools 35, Java e um certificado próprio de assinatura. Configure as variáveis indicadas em [android/build.sh](android/build.sh) e execute `bash android/build.sh caminho/Kyara-Studio-3.apk`. Para incluir mídias de um APK original em um build de uso privado, informe seu caminho antes do arquivo de saída. Os APKs, as mídias particulares e as chaves de assinatura ficam fora do código-fonte.
