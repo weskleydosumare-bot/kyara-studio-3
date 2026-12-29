@@ -535,12 +535,17 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
             if slot['Day']!=snapshot['day']:break
             rounds=live_targets(slot,snapshot)
             area=snapshot['prefs']['Crop'] if reader==channel else None
-            readings=board.read_all(frame,rounds,area,reader,None if strict else slot,
-                                    require_date=strict,live=True)
             visible={}
             confirmed={}
-            pending=[]
-            for a,(rows,msg) in zip(rounds,readings):
+
+            def activate(current_rounds,message):
+                nonlocal live_rounds
+                if preview_id and current_rounds and current_rounds!=live_rounds:
+                    if notify('ocr',message,LiveRounds=current_rounds) is not None:
+                        live_rounds=current_rounds
+
+            def read_position(a,reading):
+                rows,msg=reading
                 if a['Name'] not in checks:
                     checks[a['Name']]=Verify(a['Name'])
                 check=checks[a['Name']]
@@ -550,17 +555,22 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
                     visible[a['Name']]=msg
                     if any((i,n) in check.sent for i,(n,_) in rows.items()):
                         confirmed.setdefault(a['Name'].startswith('LOOK '),a)
-                if hits:pending.append((a,check,hits))
+                # Publicar os prêmios desta tabela antes de reconhecer outra.
+                # Manter a outra metade da dupla até concluir a varredura atual.
+                current={r['Name'].startswith('LOOK '):r for r in live_rounds}
+                current.update(confirmed)
+                activate(list(current.values()),' • '.join(visible.values()))
+                if hits:
+                    accepted=publish(channel,a,check,hits,capture_id=capture_id,preview_id=preview_id)
+                    audit.add(a,accepted)
+                    proof.read(a,accepted,reader)
+
+            readings=board.read_all(frame,rounds,area,reader,None if strict else slot,
+                                    require_date=strict,live=True,on_read=read_position)
             current_rounds=list(confirmed.values())
             message=' • '.join(visible.values()) or (readings[0][1] if readings else 'Aguardando quadro da rodada')
-            if preview_id and current_rounds and current_rounds!=live_rounds:
-                if notify('ocr',message,LiveRounds=current_rounds) is not None:
-                    live_rounds=current_rounds
-            else:notify('ocr',message)
-            for a,check,hits in pending:
-                accepted=publish(channel,a,check,hits,capture_id=capture_id,preview_id=preview_id)
-                audit.add(a,accepted)
-                proof.read(a,accepted,reader)
+            activate(current_rounds,message)
+            notify('ocr',message)
             summary=audit.summary(state['results'])
             if summary and summary!=audit_text:
                 if notify('ocrCheck',summary) is not None:audit_text=summary

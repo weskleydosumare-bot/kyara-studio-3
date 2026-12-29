@@ -601,6 +601,10 @@ func TestLiveOCRPublishesBeforeTheAgendaAndFollowsTheBoard(t *testing.T) {
 	post(Action{PreviewID: preview, Result: prize}, 409)
 	for i, n := range []string{"4034", "8021"} {
 		post(Action{PreviewID: preview, Result: Result{Slot: rio, Prize: i + 1, Number: n, Origin: "OCR"}}, 200)
+		partial := s.state(rio.start().Add(-time.Hour))
+		if len(partial.Results) != i+1 || partial.Scene != "resultados" || partial.Stage != "Apuração" {
+			t.Fatal("cada colocação deve aparecer antes do horário e sem aguardar o placar completo", partial)
+		}
 	}
 	body := post(Action{PreviewID: preview, Result: prize}, 200)
 	post(Action{PreviewID: preview, Result: prize}, 200)
