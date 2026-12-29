@@ -439,11 +439,12 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 				text = fmt.Sprintf("%s · %dº prêmio • %s", v.Name, v.Prize, v.Number)
 			}
 		}
-		if s.Visual.Paused || s.Visual.HidePrizes {
+		suppressed := s.Visual.Paused || s.Visual.HidePrizes
+		if suppressed {
 			text = ""
 		}
 		json.NewEncoder(&body).Encode(map[string]any{"prefs": s.Settings, "captureID": s.captureID, "password": s.password,
-			"scene": z.Scene, "stage": z.Stage, "mode": z.Mode, "proofEnabled": !s.manual, "focus": z.Focus, "pair": z.Pair, "latest": latest, "text": text, "textSuppressed": s.Visual.Paused || s.Visual.HidePrizes,
+			"scene": z.Scene, "stage": z.Stage, "mode": z.Mode, "proofEnabled": !s.manual && !suppressed, "focus": z.Focus, "pair": z.Pair, "latest": latest, "text": text, "textSuppressed": suppressed,
 			"day": z.Day, "slots": z.Schedule, "results": z.Results, "now": z.Now})
 	} else {
 		json.NewEncoder(&body).Encode(s.state(now))
