@@ -10,6 +10,7 @@ PASTA = Path(__file__).resolve().parent
 # URL do canal, do canal com /live, ou URL da transmissão individual.
 URL_LIVE = "https://www.youtube.com/@BomPalpiteOficial/live"
 INTERVALO_LIVE = 15
+CAPTURA_ISOLADA = True  # No Windows, mantém a captura independente da inferência.
 
 # (X, Y, largura, altura) em pixels do vídeo, a partir do canto superior esquerdo.
 # None exige que selecionar_area.py salve a área. Se definido, tem prioridade.

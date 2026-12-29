@@ -403,7 +403,24 @@ def speak(inp,out,stop,*,notify=None):
         log.warning("Voz %s",type(e).__name__)
         notify('voice','Falha · OCR continua')
 
-def feed(media,video,audio,stop,*,com_audio=True,finished=None,notify=None,preview=None):
+def uses_isolated_capture():
+    return os.name=='nt' and getattr(config,'CAPTURA_ISOLADA',True)
+
+def feed(media,video,audio,stop,*,com_audio=True,finished=None,notify=None,preview=None,preview_file=None):
+    if uses_isolated_capture():
+        try:
+            from capture_worker import feed as independent
+            return independent(media,video,audio,stop,com_audio=com_audio,
+                finished=finished if finished is not None else stop,
+                notify=notify or status,preview_file=preview_file,preview=preview)
+        except Exception as exc:
+            log.warning('Captura %s',type(exc).__name__)
+            (finished if finished is not None else stop).set()
+            (notify or status)('youtube','Falha de captura · nova tentativa')
+            return
+    return feed_local(media,video,audio,stop,com_audio=com_audio,finished=finished,notify=notify,preview=preview)
+
+def feed_local(media,video,audio,stop,*,com_audio=True,finished=None,notify=None,preview=None):
     if notify is None:notify=status
     try:
         import av,numpy as np
@@ -520,9 +537,9 @@ def preview_path(capture_id,preview_id=''):
     suffix='-'+preview_id if preview_id else ''
     return Path('frame-'+capture_id+suffix+'.jpg')
 
-def save_preview(frame,capture_id,preview_id=''):
+def save_preview(frame,capture_id,preview_id='',*,target=None):
     import cv2
-    target=preview_path(capture_id,preview_id)
+    target=target or preview_path(capture_id,preview_id)
     temporary=target.with_suffix('.tmp')
     try:
         ok,image=cv2.imencode('.jpg',frame,[cv2.IMWRITE_JPEG_QUALITY,85])
@@ -541,7 +558,7 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
     stop,finished=threading.Event(),threading.Event()
     def notify(key,value,**data):
         if not stop.is_set():return capture_status(channel,capture_id,key,value,PreviewID=preview_id,**data)
-    preview=Previa(lambda frame:save_preview(frame,capture_id,preview_id))
+    preview_file=preview_path(capture_id,preview_id)
     progress=heartbeat(notify,'readerPulse')
     video,audio,words=queue.Queue(1),queue.Queue(2),queue.Queue()
     generic=config.MODO_PLACAR
@@ -562,12 +579,16 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
     live_rounds=[]
     tasks=[]
     try:
-        tasks=[threading.Thread(target=preview.mostrar,args=(stop,),daemon=True),
-               threading.Thread(target=feed,args=(media,video,audio,stop),
-                                kwargs={'com_audio':enabled,'finished':finished,'notify':notify,
-                                        'preview':preview.receber},daemon=True)]
-        if suporta_previa_hls(media):
-            tasks.append(threading.Thread(target=preview.acompanhar_hls,args=(media,stop),daemon=True))
+        capture_options={'com_audio':enabled,'finished':finished,'notify':notify}
+        if uses_isolated_capture():
+            capture_options['preview_file']=preview_file.resolve()
+        else:
+            preview=Previa(lambda frame:save_preview(frame,capture_id,preview_id))
+            capture_options['preview']=preview.receber
+            tasks.append(threading.Thread(target=preview.mostrar,args=(stop,),daemon=True))
+            if suporta_previa_hls(media):
+                tasks.append(threading.Thread(target=preview.acompanhar_hls,args=(media,stop),daemon=True))
+        tasks.append(threading.Thread(target=feed,args=(media,video,audio,stop),kwargs=capture_options,daemon=True))
         if enabled:tasks.append(threading.Thread(target=speak,args=(audio,words,stop),kwargs={'notify':notify},daemon=True))
         else:notify('voice','Desativada')
         for t in tasks:t.start()
