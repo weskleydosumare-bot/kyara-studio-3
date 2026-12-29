@@ -30,6 +30,16 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Validar o contrato do servidor Render
+        shell: bash
+        run: |
+          json="$RUNNER_TEMP/org-json.jar"
+          curl --fail --location --silent --show-error --retry 3 \
+            https://repo.maven.apache.org/maven2/org/json/json/20251224/json-20251224.jar --output "$json"
+          printf '%s  %s\n' 2a3438fbf9293174ea82bdfa35e83d8b965cfe6bddc034a1ac5d60107174c209 "$json" | sha256sum --check
+          javac -encoding UTF-8 -cp "$json" -d "$RUNNER_TEMP" \
+            android/app/src/main/java/br/com/kyara/studio3/RenderFeed.java android/checks/RenderFeedTest.java
+          java -cp "$RUNNER_TEMP:$json" br.com.kyara.studio3.RenderFeedTest
       - name: Preparar SDK e emulador
         shell: bash
         run: |
@@ -66,7 +76,7 @@ jobs:
             --out build/kyara-teste.apk build/kyara-alinhado.apk
           "$tools/apksigner" verify build/kyara-teste.apk
           go test -c -o build/central-ensaio .
-      - name: Testar APK nativo com a central
+      - name: Testar APK com o Render e a central
         shell: bash
         run: |
           "$ANDROID_HOME/emulator/emulator" -avd kyara-ci -no-window -no-audio -no-snapshot \

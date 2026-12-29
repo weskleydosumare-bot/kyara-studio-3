@@ -20,8 +20,6 @@ if "$sign"; then
   : "${KYARA_ANDROID_KEYSTORE:?Informe o arquivo do certificado de assinatura}"
   : "${KYARA_ANDROID_KEY_PASS:?Defina a senha de assinatura no ambiente}"
 fi
-version="$(sed -n 's/^const version = "\([^"]*\)"$/\1/p' ../studio.go)"
-: "${version:?Versão da Kyara indisponível}"
 mkdir -p build
 build="$(mktemp -d "$PWD/build/apk.XXXXXX")"
 trap 'rm -rf -- "$build"' EXIT
@@ -32,7 +30,7 @@ fi
 "$KYARA_ANDROID_TOOLS/aapt2" compile --dir app/src/main/res -o "$build/resources.zip"
 "$KYARA_ANDROID_TOOLS/aapt2" link -I "$KYARA_ANDROID_JAR" -A "$build/assets" \
   --manifest app/src/main/AndroidManifest.xml --java "$build/generated" -0 mp4 \
-  --min-sdk-version 26 --target-sdk-version 35 --version-code 1 --version-name "$version" \
+  --min-sdk-version 26 --target-sdk-version 35 \
   -o "$build/resources.apk" "$build/resources.zip"
 mapfile -t sources < <(find app/src/main/java "$build/generated" -type f -name '*.java' | sort)
 if command -v javac >/dev/null; then

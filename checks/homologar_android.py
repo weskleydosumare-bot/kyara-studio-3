@@ -1,4 +1,4 @@
-"""Instala o APK e confere duas posições parciais e o pareamento no Android."""
+"""Confere a consulta ao Render, o pareamento e a volta automática ao OBS."""
 
 import argparse
 import datetime as dt
@@ -16,6 +16,7 @@ import xml.etree.ElementTree as ET
 
 PACKAGE = "br.com.kyara.studio3"
 BRASILIA = dt.timezone(dt.timedelta(hours=-3))
+RENDER_STATE = "https://kiara-android-online.onrender.com/v1/state"
 
 
 def adb(*args):
@@ -61,6 +62,11 @@ def visible(text):
     assert wait_for(lambda: find_node(text) is not None), text
 
 
+def render_connected():
+    wait_for(lambda: any(node.get("text", "").startswith("Render  ·  Consulta") for node in screen()),
+             seconds=42)
+
+
 def smoke(info, evidence):
     def call(path, body=None, worker=False):
         headers = {"Content-Type": "application/json", "Origin": info["url"]}
@@ -70,6 +76,29 @@ def smoke(info, evidence):
         with urlopen(Request(info["url"] + path, headers=headers, data=data), timeout=5) as response:
             return json.load(response)
 
+    assert not call("/api/mobile")["enabled"]
+    adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
+    visible("KYARA STUDIO 3")
+    render_connected()
+    visible("Últimos resultados do Render")
+    with urlopen(Request(RENDER_STATE, headers={"Accept": "application/json"}), timeout=22) as response:
+        source = json.load(response)
+    assert source["ready"] and source["service"] == "kiara-online"
+    rounds = source["live"] or source["history"][:1]
+    labels = {draw.get("label") for draw in rounds}
+    numbers = {str(n) for draw in rounds for n in draw.get("prizes", []) if re.fullmatch(r"\d{3,5}", str(n))}
+    if labels and numbers:
+        def render_results_visible():
+            labels_now = {node.get("text") for node in screen()}
+            return bool(labels & labels_now and numbers & labels_now)
+
+        wait_for(render_results_visible)
+    (evidence / "android-render-sem-pc.png").write_bytes(adb("exec-out", "screencap", "-p"))
+    tap("Agenda")
+    visible("Agenda do Render")
+    tap("Histórico")
+    visible("Histórico do Render")
+
     enabled = call("/api/mobile", {"Op": "enable"})
     assert enabled["enabled"] and enabled["addresses"], "A central precisa de IPv4 privado."
     address = enabled["addresses"][0]
@@ -77,8 +106,7 @@ def smoke(info, evidence):
     code = result["code"]
     # O Android Emulator expõe o loopback do PC como 10.0.2.2. A identidade TLS é a mesma.
     code = code.replace(f"|{address}|", "|10.0.2.2|", 1)
-    adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
-    visible("KYARA STUDIO 3")
+    tap("Central")
     tap("Conectar ao PC")
     tap("android.widget.EditText", "class")
     # Injetar todos os eventos de uma vez perde teclas durante a abertura do teclado.
@@ -124,6 +152,7 @@ def smoke(info, evidence):
                          "Reader": info["channel"]}, worker=True)
     capture["Channel"] = info["channel"]
     call("/api/worker", {**capture, "LiveRounds": [rio, look]}, worker=True)
+    call("/api/worker", {"Key": "obs", "Value": "Conectado · OBS de ensaio"}, worker=True)
     for round_, number in [(rio, "0784"), (look, "6307")]:
         prize = {**round_, "Prize": 1, "Number": number, "Origin": "OCR"}
         state = call("/api/worker", {**capture, "Result": prize}, worker=True)
@@ -137,11 +166,34 @@ def smoke(info, evidence):
     tap("Histórico")
     tap("Consultar últimos 30 dias")
     wait_for(lambda: any("0784" in node.get("text", "") for node in screen()))
+    assert not call("/api/mobile", {"Op": "disable"})["enabled"]
+    visible("Histórico do Render")
+    render_connected()
+    tap("Central")
+    visible("Sem conexão com o PC. Tentando novamente…")
+    assert find_node("Pausar exibição") is None
+
+    assert call("/api/mobile", {"Op": "enable"})["enabled"]
+    visible("Kyara Studio 3 conectada")
+    tap("Pausar exibição")
+    tap("android:id/button1", "resource-id")
+    wait_for(lambda: call("/api/state")["Visual"]["Paused"])
+    visible("Retomar exibição")
+    tap("Retomar exibição")
+    tap("android:id/button1", "resource-id")
+    wait_for(lambda: not call("/api/state")["Visual"]["Paused"])
+    visible("Pausar exibição")
+    (evidence / "android-controle-obs.png").write_bytes(adb("exec-out", "screencap", "-p"))
+
     call("/api/mobile", {"Op": "revoke", "ID": device["ID"]})
     visible("Acesso revogado. Gere um novo código no PC.")
+    render_connected()
     (evidence / "android-relatorio.json").write_text(
-        json.dumps({"pareou": True, "posicoesOCR": 2, "antesDoHorario": True,
-                    "persistiu": True, "historico": True, "revogacao": True}, indent=2),
+        json.dumps({"renderSemPareamento": True, "agendaRender": True, "historicoRender": True,
+                    "renderDuranteQueda": True, "reconexaoAutomatica": True, "comandosOBS": True,
+                    "pareou": True, "posicoesOCR": 2, "antesDoHorario": True, "persistiu": True,
+                    "historicoPC": True, "revogacao": True,
+                    "prêmiosNaTelaRender": bool(labels and numbers)}, indent=2),
         encoding="utf-8",
     )
 
@@ -172,7 +224,7 @@ def main():
                     studio.kill()
                     studio.wait()
             assert studio.returncode == 0
-    print("APK, pareamento, dois primeiros prêmios, histórico e revogação aprovados.", flush=True)
+    print("Render sem PC, reconexão, posições de ensaio e comandos da central aprovados.", flush=True)
 
 
 if __name__ == "__main__":
