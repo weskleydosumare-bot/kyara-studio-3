@@ -108,11 +108,15 @@ No Canal Felicidade, o leitor identifica a data no quadro e distingue as tabelas
 
 Em **Kyara Guardian**, confira o motor, OBS, OCR, voz, portais e os seis canais. A Federal mostra os prêmios publicados no dia e quantos vieram de OCR ao vivo ou de gravação. O diário do perfil registra transições de estado. **Auditar arquivos** compara os módulos do motor com o conteúdo incorporado no executável. O arquivo personalizável de configuração fica fora dessa conferência. **Baixar diagnóstico** exporta estado e auditoria em JSON.
 
-Em **KIARA GUARDIAN AI**, consulte os modelos já instalados no Ollama local e escolha um componente. O assessor usa uma observação técnica do Guardian e devolve hipóteses para conferência. A consulta vai apenas ao endereço local do Ollama e exige um modelo local disponível. A supervisão por regras continua em operação quando o Ollama está indisponível.
+Em **KIARA GUARDIAN AI**, o Ollama local é o provedor padrão. Consulte os modelos instalados e escolha um componente. A supervisão por regras continua em operação com a IA indisponível.
+
+Para usar o FreeLLMAPI v0.16.91, abra o aplicativo oficial no Windows, mantenha o servidor em `127.0.0.1` e configure um provedor que você usa. Escolha **FreeLLMAPI** no Guardian, informe a porta local e guarde a chave unificada gerada no aplicativo. O Windows protege a chave no perfil com DPAPI. A consulta lista modelos prontos e o assessor envia a observação técnica somente quando você seleciona **Analisar com FreeLLMAPI**. O FreeLLMAPI pode encaminhá-la ao provedor escolhido. A observação omite números dos prêmios, palpites, URLs da live, caminhos e credenciais. As respostas dos modelos são sugestões para conferência. [Versão oficial](https://github.com/tashfeenahmed/freellmapi/releases/tag/v0.16.91)
 
 O quadro **Recuperação automática** acompanha sinais separados do motor, do leitor e do controle do OBS. Após três minutos sem progresso de uma rotina já preparada, solicita ao supervisor o reinício do leitor. A pausa, a troca de canal, o carregamento de modelos e a instalação têm tratamento próprio. A espera por uma live, com a rotina respondendo, não provoca reinício.
 
-A recuperação vem ativada, pode ser desativada no Guardian e mantém a opção no perfil. Cada tentativa é gravada em `guardian-recuperacoes.json` antes de ser solicitada. São permitidas três tentativas por hora, com intervalo mínimo de dez minutos. Durante cinco minutos, o Guardian verifica se um novo processo ficou pronto e se o leitor e o controle do OBS voltaram a responder. Reiniciar a central conserva os limites. Um histórico ilegível ou sem permissão de gravação suspende novas ações. O reinício revoga o token do leitor anterior, para que ele limpe suas consultas antes de sair. Se a saída não for confirmada, a central aguarda e sinaliza a falha, em vez de abrir leitores simultâneos. O reinício não encerra o aplicativo OBS, não inicia transmissão nem altera resultados, palpites ou credenciais. O retorno das rotinas é distinto da homologação de uma leitura real do OCR.
+A recuperação vem ativada, pode ser desativada no Guardian e mantém a opção no perfil. Cada tentativa é gravada em `guardian-recuperacoes.json` antes de ser solicitada. São permitidas três tentativas por hora, com intervalo mínimo de dez minutos. Durante cinco minutos, o Guardian verifica o novo processo e os sinais do leitor e do OBS. Se havia uma apuração incompleta, também exige um quadro recente do mesmo vídeo. Se o OBS estava conectado ou o controle travou, exige uma nova confirmação da conexão. Reiniciar a central conserva os limites. Um histórico ilegível ou sem permissão de gravação suspende novas ações. O reinício revoga o token do leitor anterior, para que ele limpe suas consultas antes de sair. O supervisor espera a saída confirmada para abrir outro leitor.
+
+Em queda transitória, o leitor pede um novo sinal do mesmo vídeo e preserva os resultados da dupla. Quando a rodada termina ou o YouTube confirma o fim do vídeo, a busca normal é retomada. O controle do OBS reconecta à porta do perfil e usa a opção **Abrir OBS automaticamente** quando precisa abrir o aplicativo. As consultas aos portais seguem os intervalos normais. A recuperação de gravações pode repetir até três vezes um vídeo com falha de acesso, com espera de 30, 60 e 120 segundos. Prêmios recuperados mantêm a origem registrada. As capturas do Programa e os registros de OCR ao vivo continuam disponíveis para homologar uma extração.
 
 ### API local do Guardian
 
@@ -123,8 +127,9 @@ A API usa o mesmo endereço local da central. As operações de escrita exigem `
 | `GET /api/guardian/automacao` | Estado, idade dos sinais, limites e histórico das tentativas |
 | `POST /api/guardian/automacao` | Salvar `{"Automatic":true}` ou `{"Automatic":false}` |
 | `POST /api/guardian/recuperar` | Enviar `{}` para conferir as condições de recuperação agora |
-
-Esta etapa funciona sem chave ou serviço de IA externo. O assessor Ollama continua consultivo; respostas de modelos não executam comandos nem definem prêmios. Uma integração futura com um provedor de IA precisa de configuração e credencial próprias, independentes dos conectores desta conversa.
+| `GET /api/guardian/freellmapi` | Consultar a porta local e se a chave unificada está cadastrada |
+| `PUT /api/guardian/freellmapi` | Guardar porta e chave unificada no perfil do Windows |
+| `DELETE /api/guardian/freellmapi` | Remover a configuração do perfil |
 
 O **Laboratório de OCR** lê uma imagem PNG ou JPEG local com o mesmo PaddleOCR da captura. Informe o canal, a rodada, a data, o horário e, se tiver, o gabarito. O ensaio fica fora dos resultados e do OBS.
 

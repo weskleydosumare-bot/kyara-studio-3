@@ -8,7 +8,7 @@ from urllib.error import HTTPError
 from uuid import uuid4
 import config
 from channel import catalog,merge_catalogs,parse,live_slot,archived_frame,CHANNELS,DATE,ZONE
-from stream_capture import ErroCaptura,SinalDeVideoPerdido,TempoConsultaYouTube,resolver,capturar,encerrar_consultas,url_da_live,url_do_video,suporta_previa_hls
+from stream_capture import ErroCaptura,SinalDeVideoPerdido,TempoConsultaYouTube,TransmissaoEncerrada,resolver,capturar,encerrar_consultas,url_da_live,url_do_video,suporta_previa_hls,Midia
 from preview import Previa
 from obs_updater import StudioOBS, SCENES
 from programa import ProgramProof
@@ -248,16 +248,33 @@ def recover_recording(channel,item,reader,frames,*,capture_id=None,stop=None):
 
 def recover():
     finished=set()
-    last_day=None
+    retries={}
+    pending={}
+    last_capture=None
     while True:
-        channel,capture_id,item=historical.get()
-        if item['Day']!=state['day']:continue
-        if item['Day']!=last_day:
+        snapshot=state
+        capture=(snapshot['day'],snapshot.get('captureID',''))
+        if capture!=last_capture:
             finished.clear()
-            last_day=item['Day']
+            retries.clear()
+            pending.clear()
+            last_capture=capture
+        if pending:
+            key=min(pending,key=lambda item:pending[item][0])
+            due,task=pending[key]
+            remaining=due-time.monotonic()
+            if remaining<=0:
+                del pending[key]
+            else:
+                try:task=historical.get(timeout=min(remaining,3))
+                except queue.Empty:continue
+        else:
+            task=historical.get()
+        channel,capture_id,item=task
+        if item['Day']!=state['day']:continue
         reader=item['Source'].split(' · ')[-1]
         key=item['Video'],item['Name']
-        if reader not in CHANNELS or key in finished or not watching(channel,capture_id) or ocr_complete(item):continue
+        if reader not in CHANNELS or key in pending or key in finished or not watching(channel,capture_id) or ocr_complete(item):continue
         while watching(channel,capture_id) and item['Day']==state['day'] and not ocr_complete(item):
             if live_priority():
                 time.sleep(2)
@@ -270,9 +287,16 @@ def recover():
                 if stop.is_set() and key not in finished:continue
                 label=' • '.join(f'{name} · {n}/7' for name,n in counts.items())
                 capture_status(channel,capture_id,'archive',label or 'Aguardando gravação')
+                retries.pop(key,None)
             except Exception as ex:
                 if stop.is_set():continue
-                capture_status(channel,capture_id,'archive','Gravação indisponível · nova tentativa')
+                attempts=retries.get(key,0)
+                if attempts<3:
+                    pending[key]=(time.monotonic()+(30<<attempts),task)
+                    retries[key]=attempts+1
+                    capture_status(channel,capture_id,'archive','Gravação indisponível · nova tentativa')
+                else:
+                    capture_status(channel,capture_id,'archive','Gravação indisponível · aguardando atualização das fontes')
                 log.warning("Arquivo %s",type(ex).__name__)
             break
 
@@ -553,7 +577,9 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
                     stop.wait(min(.25,remaining))
                     continue
                 route=' · vídeo anunciado' if media.announced else ''
-                registered=notify('youtube','Ao vivo · '+label+' · '+reader+route,Reader=reader) is not None
+                video_id=media.id if media is not None and url_do_video(media.id) and not media.local else ''
+                registered=notify('youtube','Ao vivo · '+label+' · '+reader+route,
+                                  Reader=reader,LiveVideo=video_id) is not None
                 if not registered:
                     register_at=time.monotonic()+1
                     continue
@@ -639,6 +665,7 @@ def live():
     known_live={}
     checked_announcements={}
     previous_capture=None
+    resume=None
     def probe(c,stop,*,exclude='',unfinished=False,reconnect=None):
         def usable(media):
             if not media or media.id==exclude or stop.is_set():return None
@@ -652,9 +679,12 @@ def live():
             if reconnect is not None:
                 media,slot=reconnect
                 address=url_do_video(media.id)
-                refreshed=resolver(address,parada=stop) if address else None
+                refreshed=resolver(address,parada=stop,confirmar_fim=True) if address else None
                 if refreshed and refreshed.id==media.id and not stop.is_set():
-                    return replace(refreshed,announced=media.announced),slot,False
+                    if slot is None and not config.MODO_PLACAR:
+                        slot=identify_live(refreshed,state)
+                    if slot is not None or config.MODO_PLACAR:
+                        return replace(refreshed,announced=media.announced),slot,False
                 return None,None,False
             url=url_da_live(config.URL_LIVE) if config.MODO_PLACAR else 'https://www.youtube.com/'+c+'/live'
             now=time.monotonic()
@@ -694,6 +724,8 @@ def live():
                 if current:return current
             if last_error is not None:raise last_error
             return None,None,False
+        except TransmissaoEncerrada:
+            raise
         except Exception as exc:
             if stop.is_set():return None,None,False
             log.warning('Consulta %s · %s',c,str(exc) if isinstance(exc,ErroCaptura) else type(exc).__name__)
@@ -704,7 +736,11 @@ def live():
             channel=snapshot['prefs']['Channel']
             capture_id=snapshot.get('captureID','')
             def current_capture():return watching(channel,capture_id)
-            if not current_capture():time.sleep(.25);continue
+            if not current_capture():
+                previous_capture=None
+                resume=None
+                time.sleep(.25)
+                continue
             capture_status(channel,capture_id,'readerPulse','')
             capture=(capture_id,snapshot['day'])
             if previous_capture!=capture:
@@ -712,23 +748,46 @@ def live():
                 known_live.clear()
                 checked_announcements.clear()
                 previous_capture=capture
+                saved=snapshot.get('resumeLive') or {}
+                reader,video_id=saved.get('Reader'),saved.get('Video')
+                resume=(reader,Midia(video_id,()),None) if (
+                    saved.get('Day')==snapshot['day'] and reader in CHANNELS and url_do_video(video_id)
+                ) else None
             started=time.monotonic()
             retry_at={key:due for key,due in retry_at.items() if due>started}
             candidates=[channel] if config.MODO_PLACAR else live_order(channel,snapshot)
             try:
+                if resume and resume[2] and live_complete([resume[2]]):
+                    resume=None
                 stop=threading.Event()
-                jobs={c:pool.submit(probe,c,stop) for c in candidates}
+                recovering=resume is not None
+                if recovering:
+                    reader,media,slot=resume
+                    jobs={reader:pool.submit(probe,reader,stop,reconnect=(media,slot))}
+                else:
+                    jobs={c:pool.submit(probe,c,stop) for c in candidates}
                 try:
                     current,errors=select_live(jobs,current_capture)
+                except TransmissaoEncerrada:
+                    retry_at[(reader,media.id)]=time.monotonic()+60
+                    known_live.pop(reader,None)
+                    resume=None
+                    current,errors=None,0
+                    capture_status(channel,capture_id,'youtube','Live encerrada · buscando nova rodada',
+                                   ReleaseLive=True)
                 finally:
                     stop.set()
                     for job in jobs.values():job.cancel()
                 if not current_capture():continue
                 if not current:
-                    label='Consulta ao YouTube instável · nova tentativa' if errors else 'Aguardando live da rodada'
-                    capture_status(channel,capture_id,'youtube',label)
+                    if resume:
+                        reader,media,_=resume
+                        capture_status(channel,capture_id,'youtube','Reconectando ao mesmo vídeo',
+                                       Reader=reader,LiveVideo=media.id)
+                    else:
+                        label='Consulta ao YouTube instável · nova tentativa' if errors else 'Aguardando live da rodada'
+                        capture_status(channel,capture_id,'youtube',label,ReleaseLive=True)
                 playing=bool(current)
-                reconnecting=False
                 while current and current_capture():
                     media,slot,reader=current
                     known_live[reader]=media.id
@@ -745,6 +804,7 @@ def live():
                                  any(a['Day']==today and a['Name']=='FEDERAL' for a in state['slots']) and
                                  not complete(dict(Day=today,Name='FEDERAL')))
                         finished=live_complete(confirmed)
+                        if recovering and not finished:return
                         if not federal and not finished and reader==channel:return
                         if not searches and time.monotonic()>=again:
                             again=time.monotonic()+config.INTERVALO_LIVE
@@ -764,38 +824,37 @@ def live():
                     try:
                         current=monitor(media,channel,slot,reader,
                             find_replacement if slot else None,capture_id=capture_id,preview_id=preview_id)
+                    except Exception as exc:
+                        log.warning('Leitor interrompido · %s',type(exc).__name__)
+                        current=None
                     finally:
                         search_stop.set()
                         for pending in searches.values():pending.cancel()
                     ended=time.monotonic()
                     if current:
-                        reconnecting=False
+                        recovering=False
+                        resume=None
                         continue
-                    if not current_capture() or not slot:
-                        break
-                    if not live_complete([slot]) and (not reconnecting or ended-capture_started>=30):
-                        # Uma queda breve da captura não é motivo para trocar
-                        # de canal. Renove primeiro a URL do mesmo vídeo.
+                    incomplete=config.MODO_PLACAR or (slot and not live_complete([slot]))
+                    if current_capture() and incomplete and not media.local and url_do_video(media.id):
+                        resume=(reader,media,slot)
                         capture_status(channel,capture_id,'youtube','Reconectando ao mesmo vídeo',
-                                       Reader=reader,PreviewID=preview_id)
-                        stop=threading.Event()
-                        job=pool.submit(probe,reader,stop,reconnect=(media,slot))
-                        try:
-                            current,_=select_live({reader:job},current_capture)
-                        finally:
-                            stop.set()
-                            job.cancel()
-                        if current:
-                            reconnecting=True
-                            continue
-                    if ended-capture_started<5 or reconnecting:
-                        retry_at[(reader,media.id)]=time.monotonic()+30
+                                       Reader=reader,PreviewID=preview_id,LiveVideo=media.id)
+                    else:
+                        resume=None
+                        if ended-capture_started<5:
+                            retry_at[(reader,media.id)]=time.monotonic()+30
                     break
-                if playing and current_capture():
-                    capture_status(channel,capture_id,'youtube','Buscando sinal da live novamente')
+                if playing and not resume and current_capture():
+                    capture_status(channel,capture_id,'youtube','Buscando sinal da live novamente',ReleaseLive=True)
             except Exception as ex:
                 log.warning('Live %s',type(ex).__name__)
-                capture_status(channel,capture_id,'youtube','Falha na captura · nova tentativa')
+                if resume:
+                    reader,media,_=resume
+                    capture_status(channel,capture_id,'youtube','Reconectando ao mesmo vídeo',
+                                   Reader=reader,LiveVideo=media.id)
+                else:
+                    capture_status(channel,capture_id,'youtube','Falha na captura · nova tentativa')
             end=max(time.monotonic()+1,started+config.INTERVALO_LIVE)
             while current_capture() and time.monotonic()<end:time.sleep(.25)
 

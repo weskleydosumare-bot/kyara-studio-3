@@ -32,8 +32,8 @@ type Action struct {
 	History                                               []PriorWinner
 	Note                                                  string
 	Op, Scene, Focus, Password, Key, Value, Last, Channel string
-	CaptureID, PreviewID, Reader                          string
-	Reset, Replace, Ack                                   bool
+	CaptureID, PreviewID, Reader, LiveVideo               string
+	Reset, Replace, Ack, ReleaseLive                      bool
 	ID                                                    int64
 	Settings                                              Preferences
 	Guess                                                 Guess
@@ -108,6 +108,11 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 		http.Error(w, "A imagem da transmissão mudou.", 409)
 		return
 	}
+	if a.LiveVideo != "" && (!worker || a.Key != "youtube" || a.CaptureID != s.captureID ||
+		!youtubeVideoID.MatchString(a.LiveVideo) || !slices.Contains(channels, a.Reader)) {
+		http.Error(w, "Identificação da live inválida.", 400)
+		return
+	}
 	persist := false
 	var err error
 	if worker {
@@ -141,6 +146,9 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 		} else if a.Key == "obsPulse" {
 			s.obsPulse = now.UnixMilli()
 		} else if a.Key != "" {
+			if a.Key == "obs" {
+				s.obsStatusAt = now.UnixMilli()
+			}
 			if a.Key == "program" && s.status[a.Key] != a.Value {
 				switch a.Value {
 				case "Kyara 3 | Espera", "Kyara 3 | Resultados", "Cena externa", "Sem confirmação":
@@ -157,10 +165,22 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 			}
 			if a.Key == "youtube" {
 				s.checked = now.UnixMilli()
+				sameLive := a.LiveVideo != "" && s.liveCapture.Video == a.LiveVideo &&
+					s.liveCapture.Reader == a.Reader && s.liveCapture.Day == day(now)
+				switch {
+				case a.ReleaseLive:
+					s.liveCapture = liveCapture{}
+				case newPreview && a.LiveVideo != "" && s.Settings.Running:
+					s.liveCapture = liveCapture{Video: a.LiveVideo, Reader: a.Reader, Day: day(now)}
+				case newPreview:
+					s.liveCapture = liveCapture{}
+				}
 				if (newPreview || a.PreviewID == "") && (a.PreviewID != s.previewID || a.Reader != s.status["reader"]) {
 					old := s.previewPath()
 					s.previewID = a.PreviewID
-					s.liveRounds = nil
+					if !sameLive || a.ReleaseLive {
+						s.liveRounds = nil
+					}
 					_ = os.Remove(old)
 				}
 				s.status["reader"] = a.Reader
@@ -397,6 +417,7 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 		case "power":
 			s.Settings.Running = !s.Settings.Running
 			s.liveRounds = nil
+			s.liveCapture = liveCapture{}
 			if s.workerReady != 0 {
 				s.workerReady = now.UnixMilli()
 			}
@@ -441,7 +462,7 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 		}
 		json.NewEncoder(&body).Encode(map[string]any{"prefs": s.Settings, "captureID": s.captureID, "password": s.password,
 			"scene": z.Scene, "stage": z.Stage, "mode": z.Mode, "proofEnabled": !s.manual, "focus": z.Focus, "pair": z.Pair, "latest": latest, "text": text,
-			"day": z.Day, "slots": z.Schedule, "results": z.Results, "now": z.Now})
+			"day": z.Day, "slots": z.Schedule, "results": z.Results, "now": z.Now, "resumeLive": s.resumableLive(now, z.Schedule)})
 	} else {
 		json.NewEncoder(&body).Encode(s.state(now))
 	}
@@ -471,6 +492,7 @@ func (s *Studio) savePreferences(v Preferences) error {
 	}
 	if !v.Running {
 		s.liveRounds = nil
+		s.liveCapture = liveCapture{}
 	}
 	if s.workerReady != 0 && (channelChanged || v.Running != previous.Running) {
 		s.workerReady = time.Now().UnixMilli()
@@ -480,6 +502,7 @@ func (s *Studio) savePreferences(v Preferences) error {
 		s.captureID = rand.Text()
 		s.previewID = ""
 		s.liveRounds = nil
+		s.liveCapture = liveCapture{}
 		delete(s.status, "reader")
 		s.status["ocr"] = "Aguardando quadro do canal"
 		delete(s.status, "ocrCheck")
@@ -543,6 +566,7 @@ func (s *Studio) routes() http.Handler {
 	mux.HandleFunc("POST /api/guardian/ocr", s.guardianReadImage)
 	mux.HandleFunc("GET /api/guardian/modelos", s.guardianModelList)
 	mux.HandleFunc("POST /api/guardian/assessor", s.guardianAnalyze)
+	mux.HandleFunc("/api/guardian/freellmapi", s.guardianGatewayConfig)
 	mux.HandleFunc("GET /api/guardian/automacao", s.guardianAutomationStatus)
 	mux.HandleFunc("POST /api/guardian/automacao", s.guardianAutomationSettings)
 	mux.HandleFunc("POST /api/guardian/recuperar", s.guardianRecoverNow)

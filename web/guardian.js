@@ -129,7 +129,7 @@ function renderRecovery(report){
  $('#guardian-recovery-limit').textContent='Máximo de '+report.HourlyLimit+' tentativas por hora, com intervalo de '+report.CooldownSeconds/60+' minutos. Retorno conferido por até '+report.VerifySeconds/60+' minutos.'+(report.NextAttempt?' Próxima tentativa permitida a partir de '+timestamp(report.NextAttempt)+'.':'')
  const causes={'motor-sem-resposta':'Motor sem resposta','leitor-sem-progresso':'Leitor sem progresso','controle-obs-sem-progresso':'Controle do OBS sem progresso'}
  html($('#guardian-recovery-events'),(report.Events||[]).slice(-8).reverse().map(event=>
-  `<div class="guardian-row"><div><b>${esc(causes[event.Cause]||'Recuperação')}</b><small>${esc(timestamp(event.At))}${event.Finished?' · conferido em '+esc(timestamp(event.Finished)):''}</small></div><span>${esc(event.State)}</span></div>`
+  `<div class="guardian-row"><div><b>${esc(causes[event.Cause]||'Recuperação')}</b><small>${esc(timestamp(event.At))}${event.Finished?' · conferido em '+esc(timestamp(event.Finished)):''}</small>${event.Action?'<small>'+esc(event.Action)+'</small>':''}${event.Evidence?.length?'<small>'+esc(event.Evidence.join(' · '))+'</small>':''}</div><span>${esc(event.State)}</span></div>`
  ).join('')||placeholder('Nenhuma recuperação foi necessária.'))
 }
 

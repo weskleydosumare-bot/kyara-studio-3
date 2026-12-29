@@ -216,7 +216,47 @@ async function test(){
   await page.locator('#guardian-ai-analyze').click()
   await page.locator('#guardian-ai-suggestions li').getByText('Confira a conexão. <b>Texto do ensaio</b>').waitFor()
   assert.equal(await page.locator('#guardian-ai-suggestions b').count(),0)
-  console.log('KIARA GUARDIAN AI · consulta local, ausência de modelo e saída consultiva OK')
+  let gatewayCalls=0, gatewaySaved=false
+  await page.route('**/api/guardian/freellmapi',route=>{
+   gatewayCalls++
+   switch(route.request().method()){
+    case 'PUT':
+     assert.deepEqual(route.request().postDataJSON(),{porta:31415,chave:'chave-ficticia-do-ensaio'})
+     gatewaySaved=true
+     return route.fulfill({status:204})
+    case 'DELETE':
+     gatewaySaved=false
+     return route.fulfill({status:204})
+    default:
+     return route.fulfill({json:{porta:31415,configurado:gatewaySaved}})
+   }
+  })
+  const provider=page.locator('#guardian-ai-provider')
+  assert.equal(await provider.inputValue(),'ollama')
+  assert.equal(await page.locator('#guardian-gateway').isHidden(),true)
+  assert.equal(gatewayCalls,0)
+  await provider.selectOption('freellmapi')
+  await page.locator('#guardian-gateway-status').getByText(/Informe a chave/).waitFor()
+  await page.locator('#guardian-gateway-key').fill('chave-ficticia-do-ensaio')
+  await page.locator('#guardian-gateway-save').click()
+  await page.locator('#guardian-gateway-status').getByText(/guardada no perfil/).waitFor()
+  assert.equal(await page.locator('#guardian-gateway-key').inputValue(),'')
+  await page.route('**/api/guardian/modelos?provedor=freellmapi',route=>route.fulfill({json:{
+   available:true,models:['modelo-ensaio'],components:{obs:'OBS Studio'}
+  }}))
+  await page.route('**/api/guardian/assessor',route=>{
+   assert.deepEqual(route.request().postDataJSON(),{modelo:'modelo-ensaio',componente:'obs',provedor:'freellmapi'})
+   return route.fulfill({json:{hypotheses:['O retorno do OBS exige confirmação.'],evidenceRefs:['E1'],insufficientEvidence:false}})
+  })
+  await page.locator('#guardian-ai-list').click()
+  await page.locator('#guardian-ai-analyze').click()
+  await page.locator('#guardian-ai-suggestions li').getByText('O retorno do OBS exige confirmação.').waitFor()
+  await page.locator('#guardian-gateway-remove').click()
+  await page.locator('#guardian-gateway-status').getByText(/Informe a chave/).waitFor()
+  await provider.selectOption('ollama')
+  assert.equal(await page.locator('#guardian-gateway').isHidden(),true)
+  assert.equal(await page.locator('#guardian-ai-analyze').isDisabled(),true)
+  console.log('KIARA GUARDIAN AI · Ollama padrão, escolha do FreeLLMAPI, formulário da chave e saída consultiva OK')
   await page.locator('#guardian-audit').click()
   await page.waitForFunction(()=>document.querySelector('#guardian-audit-out').textContent.includes('arquivos conferem'))
   const download=page.waitForEvent('download')
