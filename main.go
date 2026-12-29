@@ -551,6 +551,8 @@ func (s *Studio) routes() http.Handler {
 	mux.HandleFunc("GET /api/guardian/programa/{id}", s.programHistory)
 	mux.HandleFunc("POST /api/guardian/ocr", s.guardianReadImage)
 	mux.HandleFunc("GET /api/guardian/modelos", s.guardianModelList)
+	mux.HandleFunc("GET /api/guardian/freellmapi", s.guardianFreeLLMSettings)
+	mux.HandleFunc("POST /api/guardian/freellmapi", s.guardianFreeLLMSettings)
 	mux.HandleFunc("POST /api/guardian/assessor", s.guardianAnalyze)
 	mux.HandleFunc("GET /api/guardian/automacao", s.guardianAutomationStatus)
 	mux.HandleFunc("POST /api/guardian/automacao", s.guardianAutomationSettings)
@@ -675,6 +677,7 @@ func main() {
 		log.Fatal(e)
 	}
 	s.loadHistory()
+	s.loadGuardianFreeLLM()
 	if *manual {
 		s.status["startup"] = "Ensaio local"
 	} else if e = setStartup(s.Settings.Startup, s.dir); e != nil {
