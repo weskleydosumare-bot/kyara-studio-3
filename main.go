@@ -439,8 +439,11 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 				text = fmt.Sprintf("%s · %dº prêmio • %s", v.Name, v.Prize, v.Number)
 			}
 		}
+		if s.Visual.Paused || s.Visual.HidePrizes {
+			text = ""
+		}
 		json.NewEncoder(&body).Encode(map[string]any{"prefs": s.Settings, "captureID": s.captureID, "password": s.password,
-			"scene": z.Scene, "stage": z.Stage, "mode": z.Mode, "proofEnabled": !s.manual, "focus": z.Focus, "pair": z.Pair, "latest": latest, "text": text,
+			"scene": z.Scene, "stage": z.Stage, "mode": z.Mode, "proofEnabled": !s.manual, "focus": z.Focus, "pair": z.Pair, "latest": latest, "text": text, "textSuppressed": s.Visual.Paused || s.Visual.HidePrizes,
 			"day": z.Day, "slots": z.Schedule, "results": z.Results, "now": z.Now})
 	} else {
 		json.NewEncoder(&body).Encode(s.state(now))
@@ -534,6 +537,11 @@ func (s *Studio) displayStatus() map[string]string {
 
 func (s *Studio) routes() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/mobile", s.mobileLocal)
+	mux.HandleFunc("POST /api/mobile", s.mobileLocal)
+	mux.HandleFunc("POST /api/visual", s.visualAPI)
+	mux.HandleFunc("POST /api/visual/importar", s.visualAPI)
+	mux.HandleFunc("GET /media/original/{file}", s.serveOriginal)
 	mux.HandleFunc("/api/", s.handle)
 	mux.HandleFunc("GET /api/guardian", s.guardianStatus)
 	mux.HandleFunc("GET /api/guardian/auditoria", s.guardianAudit)
@@ -694,6 +702,13 @@ func main() {
 	go s.observeGuardian(ctx)
 	go s.observeRecovery(ctx)
 	go s.observeResults(ctx)
+	if s.MobileEnabled {
+		if err := s.startMobile(); err != nil {
+			s.mobile.problem = err.Error()
+			log.Print("Conexão Android: ", err)
+		}
+	}
+	defer s.stopMobile()
 	srv := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 5 * time.Second}
 	go srv.Serve(ln)
 	if !*manual && runtime.GOOS == "windows" {

@@ -91,3 +91,9 @@ small{font-size:1.55cqw;color:#bad4e6}
 .daily small{align-self:end;font-weight:600}
 #foot{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #phase,#hit{flex:none}
+
+.kiara-results{position:absolute;top:6.8%;right:4%;width:9%;height:9%;object-fit:contain;pointer-events:none}
+@media(prefers-reduced-motion:no-preference){
+ .animal-motion .face{animation:animal-breathe 3s ease-in-out infinite}
+ @keyframes animal-breathe{50%{transform:translateY(-3%) scale(1.045)}}
+}

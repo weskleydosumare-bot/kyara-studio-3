@@ -168,3 +168,13 @@ Para repetir em um Windows com Go, FFmpeg e o ambiente Python do leitor, defina 
 ```powershell
 go test -run '^TestRepriseComToxiproxy$' -count=1 -v -timeout=9m .
 ```
+
+### Android e visual
+
+Na aba **Android e visual**, ative a conexão e gere um código para o endereço do PC no Wi-Fi ou no Tailscale. No Android, use **Central → Conectar ao PC**. O código vence após cinco minutos e só vale para um pareamento. Depois disso, os aparelhos se reconectam enquanto a central estiver disponível. Se o Windows pedir acesso à rede para a Kyara, permita somente na rede privada. O painel do PC permite revogar cada aparelho.
+
+O Android usa os resultados publicados pela central, inclusive rodadas parciais, e a mesma lista de **Meus palpites**. O histórico consulta os resultados salvos no perfil. A edição detecta mudanças feitas no PC desde que o texto foi carregado. O menu **Central** confirma ações na exibição e mostra o estado informado pelo OCR e pelo OBS.
+
+Na mesma aba do PC, selecione um dos APKs da Kiara para importar vídeos, ilustrações e áudio para o perfil. As vinhetas podem ser assistidas em prévia. O vídeo da espera e as ilustrações entram na saída ao ativar as mídias importadas. O áudio original na espera tem uma opção própria e funciona quando não há uma faixa carregada na configuração de música.
+
+O código Android fica em `android/`. Para gerar o APK privado, use o SDK Android 35, os Build Tools 35, Java e um certificado próprio de assinatura. Veja os parâmetros em [android/build.sh](android/build.sh). O build recebe um dos APKs originais para incluir as mídias. APKs, mídias e chaves de assinatura ficam fora do Git.
