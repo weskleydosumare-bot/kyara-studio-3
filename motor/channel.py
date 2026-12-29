@@ -82,12 +82,19 @@ def schedule(entries,today):
                 direct.setdefault((d,name),dict(Name=name,Time=t,Day=str(d),Video='',Source='Estimativa · histórico'))
     return list(direct.values())
 
+def background_flags():
+    # Agenda e gravações não disputam a prioridade normal da captura e do OBS.
+    if os.name != 'nt':
+        return 0
+    return subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS
+
+
 def catalog(channel, *, parada=None):
     from stream_capture import executar_consulta
     result=executar_consulta([sys.executable,'-m','yt_dlp','--ignore-config','--no-warnings','--flat-playlist',
         '--playlist-end','120','--dump-single-json','--socket-timeout','6','--extractor-retries','0','--retries','0',
         '--extractor-args','youtube:lang=pt','--','https://www.youtube.com/'+channel+'/streams'],
-        parada=parada,creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0,timeout=40)
+        parada=parada,creationflags=background_flags(),timeout=40)
     if result is None:return []
     result.check_returncode()
     return [e for e in json.loads(result.stdout)['entries'] if e]
@@ -101,7 +108,7 @@ def archived_frame(video, fractions=(.96,.92,.88), *, parada=None):
     p=executar_consulta([sys.executable,'-m','yt_dlp','--ignore-config','--no-playlist','--no-warnings',
        '--skip-download','-J','--socket-timeout','8','--extractor-retries','0','--js-runtimes','deno',
        '-f','bv[height<=720]/b[height<=720]','--',
-       watch],parada=parada,creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0,timeout=35,check=True)
+       watch],parada=parada,creationflags=background_flags(),timeout=35,check=True)
     if p is None:return
     info=json.loads(p.stdout)
     if info.get('live_status')!='was_live' or not info.get('duration'):return
@@ -112,7 +119,7 @@ def archived_frame(video, fractions=(.96,.92,.88), *, parada=None):
         try:
             frame=executar_consulta([config.FFMPEG,'-v','error','-nostdin','-ss',str(round(info['duration']*part)),
                 *entrada_ffmpeg(entrada),'-map','0:v:0','-an','-frames:v','1','-c:v','png','-f','image2pipe','pipe:1'],
-                parada=parada,creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0,timeout=25)
+                parada=parada,creationflags=background_flags(),timeout=25)
         except subprocess.TimeoutExpired:
             continue
         if frame is None:return

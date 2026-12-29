@@ -201,6 +201,21 @@ def verificar_captura():
         assert meta['Rounds'][1]['Prizes'][-1]['Origin']=='LOOK · Fácil'
         assert 'Reader' not in meta['Rounds'][1]['Prizes'][-2]
         assert 'Reader' not in rows[-1]
+        # Passaram mais de oito segundos desde o preenchimento pelo portal.
+        # Chegou agora a leitura correta da 6ª, sem republicar o resultado.
+        proof.read(look,[(6,'0263','OCR')],'@live')
+        proof.observe(info,True,'privado')
+        assert proof.key!=proof.done and obs.count==1
+        proof.retry_at=0
+        proof.observe(info,True,'privado')
+        proof.job.join(timeout=5)
+        assert proof.done==proof.key and obs.count==2
+        updated=json.loads(report.read_text('utf8'))['Rounds'][1]['Prizes'][-2]
+        assert updated['Reader']=='@live' and updated['Origin']=='LOOK · Fácil' and updated['At']==1006
+        proof.read(look,[(6,'0263','OCR')],'@live')
+        proof.retry_at=0
+        proof.observe(info,True,'privado')
+        assert obs.count==2 and proof.done==proof.key
         keep=Path(tmp,'pessoal.json')
         keep.touch()
         for i in range(32):Path(tmp,f'{i:064x}.json').touch()
