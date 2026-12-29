@@ -37,6 +37,10 @@ function Test-Installation([string]$Folder) {
     if ((Get-FileHash -LiteralPath $target -Algorithm SHA512).Hash -ne $exeHash) {
         throw "O executável instalado difere do executável aprovado."
     }
+    $manifest = (Get-Content -LiteralPath (Join-Path $Folder "SHA512.txt") -Raw).Trim()
+    if ($manifest -cne ('{0}  {1}' -f $exeHash.ToLowerInvariant(), $exeName)) {
+        throw "O SHA512.txt instalado não identifica o executável."
+    }
     foreach ($link in @($desktop, $programs)) {
         if (-not (Test-Path -LiteralPath $link)) { throw "Atalho ausente: $link" }
         $shortcut = $shell.CreateShortcut($link)
@@ -77,7 +81,10 @@ function Uninstall-Kyara {
 }
 
 New-Item -ItemType Directory -Path (Join-Path $prepared "OBS PORTATIL") -Force | Out-Null
-Set-Content -LiteralPath (Join-Path $prepared "perfil-kyara.txt") -Value $appName -Encoding utf8NoBOM
+New-Item -ItemType Directory -Path $standard | Out-Null
+$standardPlaceholder = Join-Path $standard $exeName
+Set-Content -LiteralPath $standardPlaceholder -Value "Cópia inativa sem perfil" -Encoding utf8NoBOM
+$standardHash = (Get-FileHash -LiteralPath $standardPlaceholder).Hash
 $settings = Join-Path $prepared "estudio.json"
 $obsFixture = Join-Path $prepared "OBS PORTATIL\configuracao-ensaio.txt"
 Set-Content -LiteralPath $settings -Value '{"Settings":{"Port":4457,"Channel":"@palpitesdoxerifaojb","Launch":false}}' -Encoding utf8NoBOM
@@ -87,7 +94,10 @@ $obsHash = (Get-FileHash -LiteralPath $obsFixture).Hash
 
 Install-Kyara
 Test-Installation -Folder $prepared
-if (Test-Path -LiteralPath $standard) { throw "O instalador abriu outro perfil." }
+if ((Get-FileHash -LiteralPath $standardPlaceholder).Hash -ne $standardHash -or
+    (Test-Path -LiteralPath (Join-Path $standard "SHA512.txt"))) {
+    throw "O instalador gravou na pasta da cópia inativa."
+}
 
 $shortcut = $shell.CreateShortcut($desktop)
 $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
@@ -147,7 +157,9 @@ if ((Test-Path -LiteralPath $installed) -or
 }
 Write-Host "Perfil preparado reaproveitado. Atualização, desinstalação e preservação dos dados verificadas."
 
-Remove-Item -LiteralPath (Join-Path $prepared "perfil-kyara.txt")
+Move-Item -LiteralPath $settings -Destination (Join-Path $prepared "perfil-preservado-ensaio.json")
+Remove-Item -LiteralPath $standardPlaceholder
+Remove-Item -LiteralPath $standard
 Install-Kyara
 Test-Installation -Folder $standard
 Uninstall-Kyara

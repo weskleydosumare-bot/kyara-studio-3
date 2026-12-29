@@ -16,6 +16,7 @@ AppUpdatesURL={#Repository}/releases
 VersionInfoVersion={#KyaraVersion}
 VersionInfoProductName={#KyaraName}
 DefaultDirName={code:ProfileDirectory}
+UsePreviousAppDir=yes
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
@@ -38,6 +39,7 @@ Name: "ptbr"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 
 [Files]
 Source: "..\{#KyaraExe}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\SHA512.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "Kyara.ico"; DestDir: "{app}"; Flags: ignoreversion
 #ifdef ReserveOCR
 Source: "..\build\tesseract\*"; DestDir: "{app}\motor\tesseract"; Flags: ignoreversion recursesubdirs
@@ -62,11 +64,12 @@ var
   Marker: AnsiString;
 begin
   Result := ExpandConstant('{localappdata}\KyaraStudio3');
-  if DirExists(Result) then
+  if FileExists(Result + '\estudio.json') then
     Exit;
   Prepared := ExpandConstant('{localappdata}\SentinelX\workspace\Kyara-Studio-3');
-  if LoadStringFromFile(Prepared + '\perfil-kyara.txt', Marker) and
-     (Trim(String(Marker)) = '{#KyaraName}') then
+  if FileExists(Prepared + '\estudio.json') or
+     (LoadStringFromFile(Prepared + '\perfil-kyara.txt', Marker) and
+      (Trim(String(Marker)) = '{#KyaraName}')) then
     Result := Prepared;
 end;
 
