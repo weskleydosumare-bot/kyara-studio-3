@@ -8,7 +8,8 @@ from urllib.error import HTTPError
 from uuid import uuid4
 import config
 from channel import catalog,merge_catalogs,parse,live_slot,archived_frame,CHANNELS,DATE,ZONE
-from stream_capture import ErroCaptura,SinalDeVideoPerdido,TempoConsultaYouTube,resolver,capturar,encerrar_consultas,url_da_live,url_do_video
+from stream_capture import ErroCaptura,SinalDeVideoPerdido,TempoConsultaYouTube,resolver,capturar,encerrar_consultas,url_da_live,url_do_video,suporta_previa_hls
+from preview import Previa
 from obs_updater import StudioOBS, SCENES
 from programa import ProgramProof
 from voice_runtime import preparar_voz
@@ -502,8 +503,10 @@ def save_preview(frame,capture_id,preview_id=''):
         if ok:
             image.tofile(temporary)
             os.replace(temporary,target)
+            return True
     except (OSError,cv2.error):
         pass
+    return False
 
 def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,preview_id=''):
     import detector
@@ -512,8 +515,7 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
     stop,finished=threading.Event(),threading.Event()
     def notify(key,value,**data):
         if not stop.is_set():return capture_status(channel,capture_id,key,value,PreviewID=preview_id,**data)
-    def publish_preview(frame):
-        save_preview(frame,capture_id,preview_id)
+    preview=Previa(lambda frame:save_preview(frame,capture_id,preview_id))
     progress=heartbeat(notify,'readerPulse')
     video,audio,words=queue.Queue(1),queue.Queue(2),queue.Queue()
     generic=config.MODO_PLACAR
@@ -534,9 +536,12 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
     live_rounds=[]
     tasks=[]
     try:
-        tasks=[threading.Thread(target=feed,args=(media,video,audio,stop),
+        tasks=[threading.Thread(target=preview.mostrar,args=(stop,),daemon=True),
+               threading.Thread(target=feed,args=(media,video,audio,stop),
                                 kwargs={'com_audio':enabled,'finished':finished,'notify':notify,
-                                        'preview':publish_preview},daemon=True)]
+                                        'preview':preview.receber},daemon=True)]
+        if suporta_previa_hls(media):
+            tasks.append(threading.Thread(target=preview.acompanhar_hls,args=(media,stop),daemon=True))
         if enabled:tasks.append(threading.Thread(target=speak,args=(audio,words,stop),kwargs={'notify':notify},daemon=True))
         else:notify('voice','Desativada')
         for t in tasks:t.start()
@@ -620,7 +625,8 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
     finally:
         stop.set()
         active.clear()
-        for t in tasks:t.join(timeout=2)
+        for t in tasks:
+            if t.ident is not None:t.join(timeout=2)
         preview=preview_path(capture_id,preview_id)
         for path in (preview,preview.with_suffix('.tmp')):
             try:path.unlink(missing_ok=True)

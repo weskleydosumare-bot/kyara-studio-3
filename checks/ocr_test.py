@@ -1,7 +1,9 @@
 """Exercita os recortes, a captura e a publicação do OCR com imagens originais de ensaio."""
 
 import argparse
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import queue
 import subprocess
@@ -563,6 +565,68 @@ class OCRTests(unittest.TestCase):
             self.assertEqual(video.qsize(),1)
             self.assertTrue(audio.empty())
             self.assertEqual(video.get_nowait()[0].shape,(240,320,3))
+
+    def test_hls_preview_starts_at_latest_segment_without_moving_ocr(self):
+        from stream_capture import capturar, comando_ffmpeg
+
+        class QuietHandler(SimpleHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            playlist = Path(tmp) / 'live.m3u8'
+            subprocess.run([config.FFMPEG, '-v', 'error', '-nostdin', '-f', 'lavfi', '-i',
+                            "nullsrc=s=160x90:r=12:d=10,geq=lum='32+20*trunc(T/2)':cb=128:cr=128",
+                            '-c:v', 'libx264', '-preset', 'ultrafast', '-threads', '2', '-g', '24',
+                            '-sc_threshold', '0', '-an', '-f', 'hls', '-hls_time', '2',
+                            '-hls_list_size', '0', '-hls_flags', 'omit_endlist', str(playlist)],
+                           check=True, timeout=20)
+            with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=tmp)) as server:
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                address = f'http://127.0.0.1:{server.server_port}/live.m3u8'
+                media = Midia('fixture', (Entrada(address, protocolo='m3u8_native'),))
+                try:
+                    self.assertNotIn('-live_start_index', comando_ffmpeg(media))
+                    levels = []
+                    for live_preview in (False, True):
+                        with closing(capturar(media, threading.Event(), com_audio=False,
+                                              previa_hls=live_preview)) as frames:
+                            levels.append(float(next(frames).to_ndarray(format='bgr24').mean()))
+                    self.assertGreater(levels[1] - levels[0], 30, levels)
+                finally:
+                    server.shutdown()
+                    thread.join()
+
+    def test_preview_discards_old_frames_and_resumes_same_source(self):
+        import preview
+
+        received = queue.Queue()
+        stopped = threading.Event()
+
+        def save(frame):
+            received.put(frame)
+            return True
+
+        display = preview.Previa(save)
+        display.receber('quadro antigo da captura')
+        display.receber('quadro atual da captura')
+        worker = threading.Thread(target=display.mostrar, args=(stopped,), daemon=True)
+        with patch.object(preview, 'VALIDADE_HLS', .6):
+            worker.start()
+            try:
+                self.assertEqual(received.get(timeout=2), 'quadro atual da captura')
+                display.hls.append((time.monotonic(), 'quadro mais recente da live'))
+                display.novo.set()
+                self.assertEqual(received.get(timeout=2), 'quadro mais recente da live')
+                display.receber('quadro de reserva da mesma live')
+                with self.assertRaises(queue.Empty):
+                    received.get(timeout=.1)
+                self.assertEqual(received.get(timeout=2), 'quadro de reserva da mesma live')
+            finally:
+                stopped.set()
+                display.novo.set()
+                worker.join(timeout=2)
 
     def test_audio_does_not_mask_missing_video(self):
         from fractions import Fraction
