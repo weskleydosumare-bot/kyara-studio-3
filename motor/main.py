@@ -74,7 +74,8 @@ def ordered(preferred):
 
 def live_order(preferred,snapshot):
     """Reserva as primeiras consultas para a preferência e os vídeos da dupla."""
-    channels=ordered(preferred)
+    # O CanalFelicidadeJB ainda depende de escolha explícita para o OCR ao vivo.
+    channels=[c for c in ordered(preferred) if c!='@CanalFelicidadeJB' or c==preferred]
     priority=[preferred]
     for slot in (snapshot.get('focus'),snapshot.get('pair')):
         if not slot or not url_do_video(slot.get('Video')) or slot.get('Day')!=snapshot.get('day'):
@@ -622,7 +623,7 @@ def live():
     known_live={}
     checked_announcements={}
     previous_capture=None
-    def probe(c,stop,*,exclude='',unfinished=False):
+    def probe(c,stop,*,exclude='',unfinished=False,reconnect=None):
         def usable(media):
             if not media or media.id==exclude or stop.is_set():return None
             if config.MODO_PLACAR:return media,None,False
@@ -632,6 +633,13 @@ def live():
                 return media,slot,False
 
         try:
+            if reconnect is not None:
+                media,slot=reconnect
+                address=url_do_video(media.id)
+                refreshed=resolver(address,parada=stop) if address else None
+                if refreshed and refreshed.id==media.id and not stop.is_set():
+                    return replace(refreshed,announced=media.announced),slot,False
+                return None,None,False
             url=url_da_live(config.URL_LIVE) if config.MODO_PLACAR else 'https://www.youtube.com/'+c+'/live'
             now=time.monotonic()
             checked=checked_announcements.setdefault(c,{})
@@ -704,6 +712,7 @@ def live():
                     label='Consulta ao YouTube instável · nova tentativa' if errors else 'Aguardando live da rodada'
                     capture_status(channel,capture_id,'youtube',label)
                 playing=bool(current)
+                reconnecting=False
                 while current and current_capture():
                     media,slot,reader=current
                     known_live[reader]=media.id
@@ -743,8 +752,29 @@ def live():
                         search_stop.set()
                         for pending in searches.values():pending.cancel()
                     ended=time.monotonic()
-                    if not current and slot and ended-capture_started<5:
-                        retry_at[(reader,media.id)]=ended+30
+                    if current:
+                        reconnecting=False
+                        continue
+                    if not current_capture() or not slot:
+                        break
+                    if not live_complete([slot]) and (not reconnecting or ended-capture_started>=30):
+                        # Uma queda breve da captura não é motivo para trocar
+                        # de canal. Renove primeiro a URL do mesmo vídeo.
+                        capture_status(channel,capture_id,'youtube','Reconectando ao mesmo vídeo',
+                                       Reader=reader,PreviewID=preview_id)
+                        stop=threading.Event()
+                        job=pool.submit(probe,reader,stop,reconnect=(media,slot))
+                        try:
+                            current,_=select_live({reader:job},current_capture)
+                        finally:
+                            stop.set()
+                            job.cancel()
+                        if current:
+                            reconnecting=True
+                            continue
+                    if ended-capture_started<5 or reconnecting:
+                        retry_at[(reader,media.id)]=time.monotonic()+30
+                    break
                 if playing and current_capture():
                     capture_status(channel,capture_id,'youtube','Buscando sinal da live novamente')
             except Exception as ex:

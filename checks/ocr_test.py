@@ -103,7 +103,58 @@ def marked_board(labels):
     return reader
 
 
+
+JB_RIGHT=("3105","5402","0784","3988","0206","3485","773")
+
+def jb_novo(*,model=False,wrong_date=False,empty=False):
+    """Quadro sintético dimensionado pelos limites visíveis do sinal 16:9."""
+    image=np.full((720,1280,3),(80,28,46),dtype=np.uint8)
+    labels={}
+    stamp='27/12/2026' if wrong_date else '28/12/2026'
+    def field(rect,label):
+        x,y,r,b=rect
+        cv2.rectangle(image,(x,y),(r,b),(255,255,255),-1)
+        if not label:return
+        if model:
+            font=cv2.FONT_HERSHEY_SIMPLEX
+            thick=2
+            (w,h),base=cv2.getTextSize(label,font,1,thick)
+            scale=min((r-x-40)/w,(b-y-12)/(h+base),1.25)
+            (w,h),_=cv2.getTextSize(label,font,scale,thick)
+            cv2.putText(image,label,((x+r-w)//2,(y+b+h)//2),font,scale,(0,0,0),thick,cv2.LINE_AA)
+        else:
+            i=len(labels)+15
+            labels[i]=label
+            u,v=(x+r)//2,(y+b)//2
+            image[v-4:v+4,u-4:u+4]=i
+    field((23,118,629,172),'CORUJA-RIO 21h30 '+stamp)
+    field((643,118,1247,172),'LOOK-GO 21h20 '+stamp)
+    for i,(top,lower) in enumerate([(186,242),(249,305),(312,368),(375,430),(438,494),(500,556),(563,619)]):
+        for a,b,c,d,nums in [(181,326,332,405,NUMBERS),(810,944,951,1024,JB_RIGHT)]:
+            number=nums[i]
+            field((a,top,b,lower),'' if empty else number)
+            field((c,top,d,lower),'' if empty else str(animal(number)).zfill(2))
+    return image,labels
+
+JB_SLOTS=[dict(Day='2026-12-28',Name=name,Time='21:30') for name in ('COR','LOOK 21')]
+
+
 class OCRTests(unittest.TestCase):
+    def test_jb_dupla_mais_baixa(self):
+        from board import jb_double_table
+        for wrong,empty in ((False,False),(True,False),(False,True)):
+            image,labels=jb_novo(wrong_date=wrong,empty=empty)
+            self.assertTrue(jb_double_table(image))
+            reader=marked_board(labels)
+            both=reader.read_all(image,JB_SLOTS,channel=CHANNELS[4],announced=JB_SLOTS[0],live=True)
+            for index,(rows,msg) in enumerate(both):
+                self.assertEqual([rows[p][0] for p in sorted(rows)],[] if wrong or empty else list((NUMBERS,JB_RIGHT)[index]))
+                if empty:self.assertTrue(msg.endswith('0/7'))
+        old,_,_=table(4,FED)
+        self.assertFalse(jb_double_table(old))
+        self.assertFalse(jb_double_table(None))
+
+
     def test_obs_control_recovers_after_repeated_central_timeouts(self):
         class EndTest(BaseException):
             pass
@@ -598,6 +649,12 @@ def native(model_dir):
             rows,msg=reader.read_all(image,[slot],channel=CHANNELS[2],live=True,require_date=True)[0]
             assert [rows[i][0] for i in sorted(rows)]==list(expected), (msg,rows)
             print(f'CanalFelicidadeJB · quadro largo · {slot["Name"]} · 7/7',flush=True)
+        image,_=jb_novo(model=True)
+        both=reader.read_all(image,JB_SLOTS,channel=CHANNELS[4],announced=JB_SLOTS[0],live=True)
+        for index,(rows,msg) in enumerate(both):
+            found=[rows[i][0] for i in sorted(rows)]
+            assert found==list((NUMBERS,JB_RIGHT)[index]),(index,found,msg)
+        print('JB Palpites · Coruja 21h30 e LOOK 21h20 · 14/14 nos dois recortes',flush=True)
         from PIL import Image
         from palpites_ocr import LocalReader, pdf_text, run as read_guess_file
 

@@ -584,9 +584,13 @@ def testar_prioridade_da_live():
     pair=dict(lk,Source='Canal · '+CHANNELS[5],Video='L0k_1234xyZ')
     snapshot={'day':lk['Day'],'focus':item,'pair':pair,'slots':[item,pair],'results':[],
               'prefs':{'Running':True,'Channel':preferred,'Crop':None},'captureID':'atual','stage':'Preparação'}
-    assert main.live_order(preferred,snapshot)==[preferred,CHANNELS[4],CHANNELS[5],*CHANNELS[1:4]]
-    assert main.live_order(CHANNELS[4],snapshot)==[CHANNELS[4],CHANNELS[5],*CHANNELS[:4]]
-    assert main.live_order(preferred,dict(snapshot,focus=dict(item,Video=''),pair=dict(pair,Day='2000-01-01')))==CHANNELS
+    enabled=[c for c in CHANNELS if c!=CHANNELS[2]]
+    assert main.live_order(preferred,snapshot)==[preferred,CHANNELS[4],CHANNELS[5],CHANNELS[1],CHANNELS[3]]
+    assert main.live_order(CHANNELS[4],snapshot)==[CHANNELS[4],CHANNELS[5],*enabled[:3]]
+    assert main.live_order(preferred,dict(snapshot,focus=dict(item,Video=''),pair=dict(pair,Day='2000-01-01')))==enabled
+    assert main.live_order(CHANNELS[2],snapshot)[0]==CHANNELS[2]
+    other=dict(item,Source='Canal · '+CHANNELS[2])
+    assert CHANNELS[2] not in main.live_order(preferred,dict(snapshot,focus=other))
     with patch.object(catalogos,'os',SimpleNamespace(name='nt')), \
          patch.object(subprocess,'CREATE_NO_WINDOW',0x08000000,create=True), \
          patch.object(subprocess,'BELOW_NORMAL_PRIORITY_CLASS',0x4000,create=True):
@@ -617,6 +621,56 @@ def testar_prioridade_da_live():
             assert current.is_set() and reader.read_all.call_count==1 and not publish.called
 
 
+def testar_retomada_do_mesmo_video():
+    class EndTest(BaseException):
+        pass
+
+    preferred,backup,felicidade,jb=CHANNELS[5],CHANNELS[1],CHANNELS[2],CHANNELS[4]
+    rio=dict(lk,Name='COR',Time='21:30',Video='',Source='Canal · '+jb)
+    look=dict(lk,Time='21:30',Video='')
+    id_jb='JB_0123-xyz'
+    id_backup='PE_0123-xyz'
+    direct='https://www.youtube.com/watch?v='+id_jb
+    title='Corujinha 21h30 26/12/2026'
+
+    for action in ('retomou','encerrou','segunda queda'):
+        queries=[]
+        played=[]
+        snapshot=dict(
+            day=lk['Day'], slots=[rio,look], focus=rio, pair=look,
+            results=[dict(rio,Prize=i) for i in range(1,8)], captureID='sessao',
+            prefs={'Running':True,'Channel':preferred},
+        )
+
+        def resolve(address,*,parada):
+            queries.append(address)
+            if address==direct:
+                return None if action=='encerrou' else Midia(id_jb,(),title=title)
+            if jb in address and not played:
+                return Midia(id_jb,(),title=title)
+            if (backup in address or felicidade in address) and direct in queries:
+                return Midia(id_backup,(),title='LOOK 21:20 26/12/2026')
+
+        def play(media,channel,slot,reader,*args,**kwargs):
+            played.append((media.id,reader))
+            if media.id==id_backup or (len(played)==2 and action=='retomou'):
+                raise EndTest
+
+        with patch.object(main,'state',snapshot),patch.object(main,'resolver',resolve), \
+             patch.object(main,'monitor',play),patch.object(main,'report',return_value=True), \
+             patch.object(main.config,'INTERVALO_LIVE',0):
+            try:
+                main.live()
+            except EndTest:
+                pass
+        assert queries.count(direct)==1,queries
+        assert all(felicidade not in address for address in queries),queries
+        expected=[(id_jb,jb)]
+        if action!='encerrou':expected.append((id_jb,jb))
+        if action!='retomou':expected.append((id_backup,backup))
+        assert played==expected,(action,played)
+
+
 def testar_partida_do_motor():
     events=[]
     snapshot={'prefs':{'Voice':True},'day':lk['Day']}
@@ -640,6 +694,7 @@ def testar_partida_do_motor():
 
 
 testar_prioridade_da_live()
+testar_retomada_do_mesmo_video()
 testar_partida_do_motor()
 print('Programa e portais disponíveis na abertura. Prioridade ao modelo, vídeos da dupla e live em preparação.')
 

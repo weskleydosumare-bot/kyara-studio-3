@@ -16,6 +16,27 @@ PAIRED={
   4: ((266,38,450,53),(307,355),(362,386),[73,98,123,148,173,198,225],10)
 }
 
+# Dupla com sete fileiras brancas, abaixo da faixa do JB Palpites.
+# A altura da primeira fileira é diferente da gravação da Federal de 23/12.
+JB_CENTERS=(80,104,127,151,175,198,222)
+JB_RIO=((13,45,231,64),(69,122),(125,151),JB_CENTERS,10)
+JB_LOOK=((251,45,463,64),(304,355),(358,384),JB_CENTERS,10)
+
+
+def jb_double_table(frame):
+    """Detecta as duas margens brancas e os separadores sem ler prêmios."""
+    if getattr(frame,'ndim',0)!=3 or not frame.size:return False
+    import cv2
+    small=cv2.resize(frame,(480,270),interpolation=cv2.INTER_AREA)
+    bright=small.min(axis=2)>190
+    for left,right in ((14,230),(251,463)):
+        side=bright[:,left:right]
+        if (side[45:48].mean()<.78 or side[61:64].mean()<.78 or
+                side[66:69].mean()>.28 or side[91:93].mean()>.28):
+            return False
+    return True
+
+
 # O quadro largo do CanalFelicidadeJB usa um cabeçalho e linhas mais baixos.
 FELICIDADE_QUADRO_LARGO=((173,18,347,38),(161,217),(221,249),
                        [84,106,128,150,172,191,209],9)
@@ -265,6 +286,7 @@ class Board:
 
         if k==5:
             return self.read_sixth(frame,slots,crops,reserve,live=live)
+        jb=k==4 and jb_double_table(frame)
         scanned={}
         def scan(layout,area,extra):
             head,n,g,centers,radius=layout
@@ -285,7 +307,12 @@ class Board:
             areas=crops[::-1] if k==2 and not federal else crops
             if k==2 and not federal:
                 layouts.insert(0,FELICIDADE_QUADRO_LARGO)
-            options=dict(require_date=require_date,live=live)
+            if jb:
+                # Nesse formato o cabeçalho contém data e hora nas duas colunas.
+                # O recorte antigo perde o início da sigla e a base da data.
+                layouts=[JB_LOOK] if look else [JB_RIO]
+                areas=[None]
+            options=dict(require_date=require_date or jb,live=live)
             def attempts():
                 passes=[]
                 for layout in layouts:
