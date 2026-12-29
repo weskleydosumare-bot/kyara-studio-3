@@ -148,12 +148,13 @@ def refresh():
             delay=15
         due=time.time()+delay
 
-def store(channel,slot,prize,number,origin,capture_id=None,preview_id=''):
+def store(channel,slot,prize,number,origin,capture_id=None,preview_id='',*,live_rounds=None):
     if not watching(channel,capture_id) or slot['Day']!=state['day']:return
-    return send(Channel=channel,CaptureID=capture_id or '',PreviewID=preview_id,
-                Result={**slot,'Prize':prize,'Number':number,'Origin':origin})
+    focus={'LiveRounds':live_rounds} if live_rounds else {}
+    return send(Channel=channel,CaptureID=capture_id or '',PreviewID=preview_id,Ack=True,
+                Result={**slot,'Prize':prize,'Number':number,'Origin':origin},**focus)
 
-def publish(channel,slot,check,hits,archive=False,*,capture_id=None,preview_id=''):
+def publish(channel,slot,check,hits,archive=False,*,capture_id=None,preview_id='',live_rounds=None):
     accepted=[]
     for prize,number,origin in hits:
         if any(r['Day']==slot['Day'] and r['Name']==slot['Name'] and r['Prize']==prize and r['Number']==number
@@ -164,12 +165,13 @@ def publish(channel,slot,check,hits,archive=False,*,capture_id=None,preview_id='
             if delay:time.sleep(delay)
             try:
                 response=store(channel,slot,prize,number,'Arquivo do canal' if archive else origin,
-                               capture_id,preview_id)
+                               capture_id,preview_id,live_rounds=live_rounds)
             except OSError as exc:
                 log.warning('Publicação OCR %s %s',slot['Name'],type(exc).__name__)
                 continue
             if response is not None:
                 accepted.append((prize,number,origin))
+                live_rounds=None
                 break
             # A central recusou a posição ou o leitor mudou de rodada/canal.
             check.sent.discard((prize,number))
@@ -612,12 +614,6 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
             visible={}
             confirmed={}
 
-            def activate(current_rounds,message):
-                nonlocal live_rounds
-                if preview_id and current_rounds and current_rounds!=live_rounds:
-                    if notify('ocr',message,LiveRounds=current_rounds) is not None:
-                        live_rounds=current_rounds
-
             def read_position(a,reading):
                 rows,msg=reading
                 if a['Name'] not in checks:
@@ -627,24 +623,29 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
                 for vals,t in heard:hits.extend(check.speech(vals,t))
                 if rows:
                     visible[a['Name']]=msg
-                    if any((i,n) in check.sent for i,(n,_) in rows.items()):
-                        confirmed.setdefault(a['Name'].startswith('LOOK '),a)
-                # Publicar os prêmios desta tabela antes de reconhecer outra.
-                # Manter a outra metade da dupla até concluir a varredura atual.
-                current={r['Name'].startswith('LOOK '):r for r in live_rounds}
-                current.update(confirmed)
-                activate(list(current.values()),' • '.join(visible.values()))
+                if hits or any((i,n) in check.sent for i,(n,_) in rows.items()):
+                    confirmed.setdefault(a['Name'].startswith('LOOK '),a)
                 if hits:
-                    accepted=publish(channel,a,check,hits,capture_id=capture_id,preview_id=preview_id)
+                    read_at=time.time_ns()//1_000_000
+                    # O primeiro prêmio pode ativar a dupla no mesmo pedido.
+                    # Durante a leitura, preserve a coluna já confirmada.
+                    current={r['Name'].startswith('LOOK '):r for r in live_rounds}
+                    current.update(confirmed)
+                    focus=list(current.values())
+                    accepted=publish(channel,a,check,hits,capture_id=capture_id,preview_id=preview_id,
+                                     live_rounds=focus if preview_id and focus!=live_rounds else None)
                     audit.add(a,accepted)
-                    proof.read(a,accepted,reader)
+                    proof.read(a,accepted,reader,read_at=read_at)
 
             readings=board.read_all(frame,rounds,area,reader,None if strict else slot,
                                     require_date=strict,live=True,on_read=read_position)
             current_rounds=list(confirmed.values())
             message=' • '.join(visible.values()) or (readings[0][1] if readings else 'Aguardando quadro da rodada')
-            activate(current_rounds,message)
-            notify('ocr',message)
+            if preview_id and current_rounds and current_rounds!=live_rounds:
+                if notify('ocr',message,LiveRounds=current_rounds) is not None:
+                    live_rounds=current_rounds
+            else:
+                notify('ocr',message)
             summary=audit.summary(state['results'])
             if summary and summary!=audit_text:
                 if notify('ocrCheck',summary) is not None:audit_text=summary
