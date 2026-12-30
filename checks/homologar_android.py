@@ -62,6 +62,24 @@ def visible(text):
     assert wait_for(lambda: find_node(text) is not None), text
 
 
+def open_app(evidence, label):
+    """Abre o aplicativo no emulador acordado e registra falhas de inicialização."""
+    for attempt in range(2):
+        adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
+        adb("shell", "wm", "dismiss-keyguard")
+        reply = adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
+        try:
+            wait_for(lambda: find_node("KYARA STUDIO 3") is not None)
+            return
+        except AssertionError as error:
+            if attempt == 0:
+                continue
+            (evidence / f"android-{label}-falha.png").write_bytes(adb("exec-out", "screencap", "-p"))
+            crash = adb("logcat", "-b", "crash", "-d", "-t", "60")
+            (evidence / f"android-{label}-inicio.log").write_bytes(reply + b"\n" + crash)
+            raise AssertionError(f"A tela inicial da Kyara não apareceu no ensaio {label}.") from error
+
+
 def render_connected():
     wait_for(lambda: any(node.get("text", "").startswith("Render  ·  Consulta") for node in screen()),
              seconds=42)
@@ -77,8 +95,7 @@ def smoke(info, evidence):
             return json.load(response)
 
     assert not call("/api/mobile")["enabled"]
-    adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
-    visible("KYARA STUDIO 3")
+    open_app(evidence, "pareamento")
     render_connected()
     visible("Últimos resultados do Render")
     with urlopen(Request(RENDER_STATE, headers={"Accept": "application/json"}), timeout=22) as response:
@@ -161,7 +178,7 @@ def smoke(info, evidence):
     (evidence / "android-resultados.png").write_bytes(adb("exec-out", "screencap", "-p"))
 
     adb("shell", "am", "force-stop", PACKAGE)
-    adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
+    open_app(evidence, "retomada")
     visible("0784")
     tap("Histórico")
     tap("Consultar últimos 30 dias")

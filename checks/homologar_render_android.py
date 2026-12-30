@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import shutil
 
-from homologar_android import PACKAGE, adb, render_connected, screen, visible, wait_for
+from homologar_android import adb, open_app, render_connected, screen, visible, wait_for
 
 
 def prepare(fixture, copy):
@@ -25,17 +25,14 @@ def prepare(fixture, copy):
         '"Últimos resultados do Render"', '"Rio e LOOK · ensaio do Render"', 1), encoding="utf-8")
 
 
-def launch():
-    adb("shell", "input", "keyevent", "224")
-    adb("shell", "input", "keyevent", "82")
-    adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
-    visible("KYARA STUDIO 3")
+def launch(evidence, label):
+    open_app(evidence, label)
     render_connected()
 
 
 def capture(fixture, evidence):
     adb("shell", "wm", "density", "370")
-    launch()
+    launch(evidence, "render-ensaio")
     draws = json.loads(fixture.read_text(encoding="utf-8"))["live"]
     labels = {draw["label"] for draw in draws}
     prizes = {number for draw in draws for number in draw["prizes"] if number}
@@ -61,6 +58,6 @@ if __name__ == "__main__":
     elif args.action == "capture":
         capture(args.fixture, args.evidence)
     else:
-        launch()
+        launch(args.evidence, "render-publicado")
         visible("Últimos resultados do Render")
         (args.evidence / "android-303-render-publicado.png").write_bytes(adb("exec-out", "screencap", "-p"))
