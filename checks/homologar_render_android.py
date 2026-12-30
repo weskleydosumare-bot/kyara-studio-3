@@ -5,6 +5,7 @@ from collections import Counter
 import json
 from pathlib import Path
 import shutil
+import time
 from urllib.request import urlopen
 
 from homologar_android import PACKAGE, RENDER_STATE, adb, render_connected, screen, tap, visible, wait_for
@@ -29,8 +30,8 @@ def prepare(fixture, copy):
 
 def launch():
     adb("shell", "input", "keyevent", "224")
-    adb("shell", "input", "keyevent", "82")
-    adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
+    adb("shell", "wm", "dismiss-keyguard")
+    print(adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity").decode(), flush=True)
     visible("KYARA STUDIO 3")
     render_connected()
 
@@ -64,19 +65,30 @@ def capture_published(evidence):
     assert all((row["game"], row["draw_at"]) not in withdrawals for row in draws)
     assert all(len(row["prizes"]) == 7 and all(row["prizes"]) for row in draws)
 
-    adb("shell", "wm", "density", "290" if archived else "350")
-    launch()
     heading = "Histórico do Render" if archived else "Últimos resultados do Render"
+    adb("shell", "svc", "power", "stayon", "true")
+    adb("shell", "wm", "density", "350")
     if archived:
-        tap("Histórico")
-    visible(heading)
-    expected = Counter(row["label"] for row in draws)
-    expected.update(number for row in draws for number in row["prizes"])
-    wait_for(lambda: not (expected - Counter(node.get("text") for node in screen())), seconds=40)
+        adb("shell", "wm", "size", "1080x2840")
+    time.sleep(2)
+    try:
+        launch()
+        if archived:
+            tap("Histórico")
+        visible(heading)
+        expected = Counter(row["label"] for row in draws)
+        expected.update(number for row in draws for number in row["prizes"])
+        wait_for(lambda: not (expected - Counter(node.get("text") for node in screen())), seconds=40)
+    except Exception:
+        (evidence / "android-303-diagnostico.png").write_bytes(adb("exec-out", "screencap", "-p"))
+        texts = [node.get("text") for node in screen() if node.get("text")]
+        print(f"Textos visíveis no APK publicado: {texts}", flush=True)
+        raise
     (evidence / "android-303-render-publicado.png").write_bytes(adb("exec-out", "screencap", "-p"))
     report = {"endpoint": RENDER_STATE, "checked_at": state["checked_at"], "tela": heading, "resultados": draws}
     (evidence / "render-producao-apk-303.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    adb("shell", "wm", "size", "1080x2400")
 
 
 if __name__ == "__main__":
