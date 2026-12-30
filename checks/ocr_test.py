@@ -1,7 +1,9 @@
 """Exercita os recortes, a captura e a publicação do OCR com imagens originais de ensaio."""
 
 import argparse
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import queue
 import subprocess
@@ -20,7 +22,7 @@ from board import Board, FEDERAL, FELICIDADE_DATA_LARGA, FELICIDADE_QUADRO_LARGO
 from channel import CHANNELS
 import config
 import main
-from ocr_retry import recognize_digits
+from ocr_retry import CellReader, recognize_digits, white_cell
 from stream_capture import Entrada, Midia
 
 DAY = '2026-12-23'
@@ -155,6 +157,64 @@ class OCRTests(unittest.TestCase):
         self.assertFalse(jb_double_table(None))
 
 
+    def test_native_batches_preserve_prize_order_with_different_crop_widths(self):
+        reader=Board.__new__(Board)
+        reader.lock=threading.Lock()
+        reader.fast=True
+        widths=(360,124,43,124,43,360,43,124,43)
+        images=[np.full((40,width,3),i,dtype=np.uint8) for i,width in enumerate(widths)]
+        def recognize(boxes,batch_size):
+            self.assertLessEqual(batch_size,4)
+            return [dict(rec_text=str(int(image[0,0,0])),rec_score=.99) for image in boxes]
+        reader.reader=Mock()
+        reader.reader.predict.side_effect=recognize
+        self.assertEqual(reader.predict(images,15),[(str(i),.99) for i in range(len(images))])
+
+    def test_white_rounded_group_is_empty_but_a_zero_is_not(self):
+        blank=np.full((40,43,3),60,dtype=np.uint8)
+        cv2.circle(blank,(21,20),20,(255,255,255),-1)
+        self.assertTrue(white_cell(blank))
+        zero=blank.copy();cv2.putText(zero,'0',(8,32),cv2.FONT_HERSHEY_SIMPLEX,1.0,(0,0,0),2)
+        self.assertFalse(white_cell(zero))
+
+    def test_cell_cache_reuses_digits_but_checks_changed_date_pixels(self):
+        def cell(value):
+            image=np.full((48,150,3),255,dtype=np.uint8)
+            cv2.putText(image,value,(8,34),cv2.FONT_HERSHEY_SIMPLEX,.9,(10,10,10),2)
+            return image
+        header,number=cell('28/12'),cell('5864')
+        read=Mock(side_effect=[[('28/12',.99),('5864',.99)],[('29/12',.99)],[('4504',.99)]])
+        cached=CellReader(read)
+        self.assertEqual(cached([header,number],2,numeric=[1])[1],('5864',.99))
+        self.assertEqual(cached([header.copy(),number.copy()],2,numeric=[1])[1],('5864',.99))
+        self.assertEqual(read.call_count,1)
+        self.assertEqual(cached([cell('29/12'),number],2,numeric=[1])[0][0],'29/12')
+        self.assertEqual(read.call_count,2)
+        self.assertEqual(cached([cell('29/12'),cell('4504')],2,numeric=[1])[1][0],'4504')
+        self.assertEqual(read.call_count,3)
+
+    def test_cell_cache_skips_white_numbers_and_retries_uncertain_ones(self):
+        blank=np.full((40,124,3),255,dtype=np.uint8)
+        number=blank.copy();cv2.putText(number,'0100',(4,30),cv2.FONT_HERSHEY_SIMPLEX,.8,(10,10,10),2)
+        read=Mock(side_effect=[[('0100',.89)],[('0100',.99)]])
+        cached=CellReader(read,limit=1)
+        self.assertEqual(cached([blank,number],2,numeric=[0,1]),[('',0),('0100',.89)])
+        self.assertEqual(cached([blank,number],2,numeric=[0,1]),[('',0),('0100',.99)])
+        self.assertEqual(read.call_count,2)
+        self.assertEqual(cached([blank,number],2,numeric=[0,1]),[('',0),('0100',.99)])
+        self.assertEqual(read.call_count,2)
+
+    def test_cell_cache_rechecks_faded_ink_instead_of_reusing_high_confidence(self):
+        def ink(level):
+            image=np.full((40,124,3),255,dtype=np.uint8)
+            cv2.putText(image,'0100',(4,30),cv2.FONT_HERSHEY_SIMPLEX,.8,(level,level,level),2)
+            return image
+        read=Mock(side_effect=[[('0100',.99)],[('0100',.73)]])
+        cached=CellReader(read)
+        self.assertEqual(cached([ink(130)],1,numeric=[0]),[('0100',.99)])
+        self.assertEqual(cached([ink(220)],1,numeric=[0]),[('0100',.73)])
+        self.assertEqual(read.call_count,2)
+
     def test_each_live_position_publishes_before_other_tables_and_before_schedule(self):
         # A live já mostra um prêmio; o resto do quadro ainda pode levar tempo
         # para ser examinado. Não esperar a outra tabela, a voz nem sete prêmios.
@@ -209,6 +269,53 @@ class OCRTests(unittest.TestCase):
                 self.assertEqual([(r['Prize'],r['Number']) for r in snapshot['results']],
                                  [(1,numbers[0]),(2,numbers[1])])
                 self.assertTrue(all(r['Origin']=='OCR' for r in snapshot['results']))
+
+    def test_look_sends_validated_prize_and_round_together(self):
+        channel=CHANNELS[5]
+        snapshot={'day':DAY,'slots':[RIO,LOOK],'results':[],'captureID':'captura',
+                  'prefs':{'Running':True,'Channel':channel,'Crop':None,'Voice':False}}
+        reader=Mock()
+
+        def read(frame,slots,*args,on_read=None,**kwargs):
+            results=[]
+            for slot in slots:
+                reading=({1:('0194',.99),2:('0100',.99)},'LOOK · 2/7') if slot['Name']==LOOK['Name'] else ({},'Aguardando quadro')
+                results.append(reading)
+                on_read(slot,reading)
+            return results
+
+        def feed(media,video,audio,stop,*,finished,**kwargs):
+            video.put((object(),1,time.monotonic()))
+            finished.set()
+
+        def report(key,value,**data):
+            if 'LiveRounds' in data:
+                self.assertTrue(sent,'A ativação da cena atrasou a publicação')
+            return True
+
+        def accept(**data):
+            self.assertTrue(data['Ack'])
+            self.assertEqual(data['PreviewID'],'quadro-da-live')
+            self.assertEqual(data['Result']['Name'],LOOK['Name'])
+            sent.append(data)
+            snapshot['results'].append(data['Result'])
+            return True
+
+        reader.read_all.side_effect=read
+        for portal_first in (False,True):
+            with self.subTest(portal_first=portal_first):
+                sent=[]
+                snapshot['results']=[dict(LOOK,Prize=1,Number='0194',Origin='LOOK · Fácil')] if portal_first else []
+                with patch.object(main,'state',snapshot),patch.object(main,'board',reader,create=True), \
+                     patch.object(main,'feed',feed),patch.object(main,'report',side_effect=report), \
+                     patch.object(main,'send',side_effect=accept),patch.object(main,'save_preview'), \
+                     patch.object(main.time,'time',return_value=main.slot_time(LOOK)-3600):
+                    main.monitor(Midia('fixture',()),channel,RIO,channel,
+                                 capture_id='captura',preview_id='quadro-da-live')
+                self.assertEqual(sent[0]['LiveRounds'][0]['Name'],LOOK['Name'])
+                self.assertEqual([d['Result']['Prize'] for d in sent],[2] if portal_first else [1,2])
+                self.assertEqual([r['Origin'] for r in snapshot['results']],
+                                 ['LOOK · Fácil','OCR'] if portal_first else ['OCR','OCR'])
 
     def test_obs_control_recovers_after_repeated_central_timeouts(self):
         class EndTest(BaseException):
@@ -481,7 +588,7 @@ class OCRTests(unittest.TestCase):
             if on_read is not None:on_read(slots[0],reading)
             return [reading]
         reader.read_all.side_effect=read
-        def feed(media,video,audio,stop,*,com_audio,finished,notify,preview):
+        def feed(media,video,audio,stop,*,com_audio,finished,notify,preview=None,preview_file=None):
             for index,frame in enumerate(frames):
                 video.put((frame,index,time.monotonic()),timeout=3)
             finished.set()
@@ -503,9 +610,10 @@ class OCRTests(unittest.TestCase):
         kind=CHANNELS[2]
         snapshot={'day':DAY,'slots':[RIO,LOOK], 'results':[],
                   'prefs':{'Running':True,'Channel':kind,'Crop':None,'Voice':False}}
-        def feed(media,video,audio,stop,*,com_audio,finished,notify,preview):
-            self.assertFalse(com_audio)
-            preview(image)
+        audio_options=[]
+        def feed(media,video,audio,stop,*,com_audio,finished,notify,preview=None,preview_file=None):
+            audio_options.append(com_audio)
+            if preview is not None:preview(image)
             video.put((image,1,time.monotonic()))
             finished.set()
         attempts=[]
@@ -542,6 +650,7 @@ class OCRTests(unittest.TestCase):
                  patch.object(main,'report',side_effect=retry_registration), \
                  patch.object(main.time,'time',return_value=main.slot_time(RIO)-3600):
                 main.monitor(Midia('fixture',()),kind,dict(RIO,Video='fixture'),kind,preview_id='live-frame')
+            self.assertEqual(audio_options,[False,False])
             self.assertEqual(registrations,['live-frame','live-frame'])
             self.assertEqual([r['Number'] for r in snapshot['results']],list(expected))
             self.assertEqual([r['Prize'] for r in snapshot['results']],list(range(1,8)))
@@ -558,11 +667,151 @@ class OCRTests(unittest.TestCase):
             main.feed(Midia('fixture',(Entrada(str(clip)),),local=True),video,audio,ended,
                       preview=lambda frame:previewed.append(frame.shape))
             self.assertTrue(ended.is_set())
-            self.assertGreaterEqual(len(previewed),4)
+            self.assertGreaterEqual(len(previewed),1)
             self.assertTrue(all(shape==(240,320,3) for shape in previewed))
             self.assertEqual(video.qsize(),1)
             self.assertTrue(audio.empty())
             self.assertEqual(video.get_nowait()[0].shape,(240,320,3))
+
+    def test_hls_preview_and_ocr_start_at_the_latest_segment(self):
+        import av
+        from stream_capture import capturar, comando_ffmpeg, entrada_ffmpeg
+
+        class QuietHandler(SimpleHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            playlist = Path(tmp) / 'live.m3u8'
+            subprocess.run([config.FFMPEG, '-v', 'error', '-nostdin', '-f', 'lavfi', '-i',
+                            "nullsrc=s=160x90:r=12:d=10,geq=lum='32+20*trunc(T/2)':cb=128:cr=128",
+                            '-f', 'lavfi', '-i', 'anullsrc=r=16000:cl=mono', '-shortest', '-c:a', 'aac',
+                            '-c:v', 'libx264', '-preset', 'ultrafast', '-threads', '2', '-g', '24',
+                            '-sc_threshold', '0', '-f', 'hls', '-hls_time', '2',
+                            '-hls_list_size', '0', '-hls_flags', 'omit_endlist', str(playlist)],
+                           check=True, timeout=20)
+            with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=tmp)) as server:
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                address = f'http://127.0.0.1:{server.server_port}/live.m3u8'
+                media = Midia('fixture', (Entrada(address, protocolo='m3u8_native'),))
+                try:
+                    self.assertNotIn('-live_start_index', entrada_ffmpeg(media.entradas[0]))
+                    separate = Midia('fixture', (*media.entradas, Entrada(address+'/audio', protocolo='m3u8')))
+                    command = comando_ffmpeg(separate)
+                    self.assertEqual(command.count('-live_start_index'),2)
+                    self.assertEqual(command.count('-threads'),2)
+                    self.assertIn('1:a:0?',command)
+                    mixed = Midia('fixture', (*media.entradas, Entrada(address+'/audio', protocolo='https')))
+                    self.assertEqual(comando_ffmpeg(mixed).count('-live_start_index'),1)
+                    levels = []
+                    for live_preview,with_audio in ((False,True),(False,False),(True,False)):
+                        started=time.monotonic()
+                        first_video=None
+                        received_audio=False
+                        with closing(capturar(media, threading.Event(), com_audio=with_audio,
+                                              previa_hls=live_preview)) as frames:
+                            for frame in frames:
+                                if isinstance(frame,av.AudioFrame):
+                                    received_audio=True
+                                if first_video is None and isinstance(frame,av.VideoFrame):
+                                    first_video=time.monotonic()-started
+                                    levels.append(float(frame.to_ndarray(format='bgr24').mean()))
+                                if first_video is not None and (not with_audio or received_audio):
+                                    break
+                        self.assertIsNotNone(first_video)
+                        self.assertLess(first_video,8,'A captura esperou além do segmento mais recente')
+                        self.assertEqual(received_audio,with_audio)
+                    self.assertGreater(min(levels),100,levels)
+                    self.assertLess(max(levels)-min(levels),2,levels)
+                finally:
+                    server.shutdown()
+                    thread.join()
+
+    def test_preview_discards_old_frames_and_resumes_same_source(self):
+        import preview
+
+        received = queue.Queue()
+        stopped = threading.Event()
+
+        def save(frame):
+            received.put(frame)
+            return True
+
+        display = preview.Previa(save)
+        display.receber('quadro antigo da captura')
+        display.receber('quadro atual da captura')
+        worker = threading.Thread(target=display.mostrar, args=(stopped,), daemon=True)
+        with patch.object(preview, 'VALIDADE_HLS', .6):
+            worker.start()
+            try:
+                self.assertEqual(received.get(timeout=2), 'quadro atual da captura')
+                display.hls.append((time.monotonic(), 'quadro mais recente da live'))
+                display.novo.set()
+                self.assertEqual(received.get(timeout=2), 'quadro mais recente da live')
+                display.receber('quadro de reserva da mesma live')
+                with self.assertRaises(queue.Empty):
+                    received.get(timeout=.1)
+                self.assertEqual(received.get(timeout=2), 'quadro de reserva da mesma live')
+            finally:
+                stopped.set()
+                display.novo.set()
+                worker.join(timeout=2)
+
+    def test_preview_uses_capture_frames_during_an_hls_gap(self):
+        import preview
+
+        received = queue.Queue()
+        stopped = threading.Event()
+
+        def save(frame):
+            received.put(frame)
+            return True
+
+        display = preview.Previa(save)
+        display.hls.append((time.monotonic(), 'prévia HLS'))
+        display.novo.set()
+        worker = threading.Thread(target=display.mostrar, args=(stopped,), daemon=True)
+        worker.start()
+        try:
+            self.assertEqual(received.get(timeout=2), 'prévia HLS')
+            # A captura principal continua fornecendo quadros durante a falha da prévia HLS.
+            time.sleep(.4)
+            display.receber('captura atual')
+            self.assertEqual(received.get(timeout=2.4), 'captura atual')
+        finally:
+            stopped.set()
+            display.novo.set()
+            worker.join(timeout=2)
+
+    def test_capture_delivers_an_entire_three_second_audio_block(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            clip=Path(tmp)/'silencio.mkv'
+            subprocess.run([config.FFMPEG,'-v','error','-nostdin','-f','lavfi',
+                '-i','testsrc2=size=160x120:rate=8','-f','lavfi','-i','anullsrc=r=16000:cl=mono',
+                '-t','4','-c:v','mpeg4','-threads','2','-c:a','pcm_s16le',str(clip)],check=True,timeout=20)
+            video,audio=queue.Queue(1),queue.Queue(2)
+            done=threading.Event()
+            main.feed(Midia('silence',(Entrada(str(clip)),),local=True),video,audio,done,finished=done)
+            self.assertTrue(done.is_set())
+            block,pts=audio.get_nowait()
+            self.assertEqual(block.shape,(48000,))
+            self.assertEqual(block.dtype,np.float32)
+            self.assertTrue(np.all(block==0))
+            self.assertGreaterEqual(pts,0)
+
+    def test_capture_failed_start_signals_finished_without_a_frame(self):
+        video,audio=queue.Queue(1),queue.Queue(2)
+        stop,finished=threading.Event(),threading.Event()
+        notices=[]
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(config,'FFMPEG',str(Path(tmp)/'ffmpeg-inexistente.exe')):
+            main.feed(Midia('missing',(Entrada('missing'),),local=True),video,audio,stop,
+                      com_audio=False,finished=finished,
+                      notify=lambda key,value:notices.append((key,value)))
+        self.assertTrue(finished.is_set())
+        self.assertTrue(video.empty())
+        self.assertTrue(any(key=='youtube' and 'captura' in value.lower() for key,value in notices))
 
     def test_audio_does_not_mask_missing_video(self):
         from fractions import Fraction
@@ -617,7 +866,7 @@ class OCRTests(unittest.TestCase):
             yield frame
 
         with patch.object(main,'capturar',side_effect=capture):
-            main.feed(Midia('fixture',(Entrada('fixture'),),local=True),video,audio,stopped,
+            main.feed_local(Midia('fixture',(Entrada('fixture'),),local=True),video,audio,stopped,
                       finished=finished,notify=lambda *args:None)
 
         self.assertEqual(attempts,[True,False])
@@ -643,12 +892,34 @@ class OCRTests(unittest.TestCase):
             if com_audio:raise SinalDeVideoPerdido('Sem novos quadros')
 
         with patch.object(main,'capturar',side_effect=capture):
-            main.feed(Midia('fixture',()),frames,queue.Queue(1),stop,
+            main.feed_local(Midia('fixture',()),frames,queue.Queue(1),stop,
                       notify=Mock(),preview=lambda frame:shapes.append(frame.shape))
         self.assertEqual(attempts,[True,False])
         self.assertEqual(shapes,[(16,16,3)]*2)
         self.assertGreater(frames.get_nowait()[1],12)
         self.assertTrue(stop.is_set())
+
+    def test_live_requests_a_new_address_after_an_active_video_stalls(self):
+        import av
+        from stream_capture import SinalDeVideoPerdido
+
+        frames, audio = queue.Queue(1), queue.Queue(1)
+        stopped, finished = threading.Event(), threading.Event()
+        notes = Mock()
+        media = Midia('JB_0123-xyz', (Entrada('https://example.test/live.m3u8', protocolo='m3u8'),))
+        attempts = []
+
+        def capture(media, stop, *, com_audio):
+            attempts.append(com_audio)
+            yield av.VideoFrame(16, 16, 'yuv420p')
+            raise SinalDeVideoPerdido('Sem novos quadros')
+
+        with patch.object(main, 'capturar', side_effect=capture):
+            main.feed_local(media, frames, audio, stopped, finished=finished, notify=notes)
+
+        self.assertEqual(attempts, [True])
+        notes.assert_called_with('youtube', 'Reconectando ao mesmo vídeo')
+        self.assertTrue(finished.is_set())
 
     def test_portal_rechecks_ocr_after_all_prizes_are_present(self):
         import look

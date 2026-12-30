@@ -32,7 +32,11 @@ jobs:
         run: go test -count=1 -v ./...
       - run: go vet ./...
       - name: Compilar o mesmo aplicativo da central
-        run: go build -trimpath -buildvcs=false -ldflags="-s -w -H windowsgui" -o Kyara-Studio-3.exe .
+        run: |
+          go build -trimpath -buildvcs=false -ldflags="-s -w -H windowsgui" -o Kyara-Studio-3.exe .
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $hash = (Get-FileHash -LiteralPath Kyara-Studio-3.exe -Algorithm SHA512).Hash.ToLowerInvariant()
+          "$hash  Kyara-Studio-3.exe" | Set-Content -LiteralPath SHA512.txt -Encoding utf8NoBOM
       - name: Preparar o Tesseract oficial para o instalador
         run: .\installer\preparar_tesseract.ps1
       - name: Compilar e testar o instalador nativo do Windows
@@ -89,10 +93,6 @@ jobs:
           npx playwright install chromium
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node checks/ui.cjs
-      - name: Calcular SHA-512 do executável aprovado
-        run: |
-          $hash = (Get-FileHash -LiteralPath Kyara-Studio-3.exe -Algorithm SHA512).Hash.ToLowerInvariant()
-          "$hash  Kyara-Studio-3.exe" | Set-Content -LiteralPath SHA512.txt -Encoding utf8NoBOM
       - uses: actions/upload-artifact@v6
         with:
           name: kyara-windows-${{ github.sha }}

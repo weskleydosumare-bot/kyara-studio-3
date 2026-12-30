@@ -108,13 +108,23 @@
   </div>
   <div class="guardian-stack">
    <article id="guardian-ai"><h2>KIARA GUARDIAN AI</h2>
-    <p>Analise o estado de um componente com um modelo instalado no Ollama deste computador. As sugestões são para conferência.</p>
+    <p>Consulte hipóteses para um componente monitorado.</p>
     <form id="guardian-ai-form">
+     <label>Provedor<select id="guardian-ai-provider"><option value="ollama">Ollama local</option><option value="freellmapi">FreeLLMAPI</option></select></label>
      <label>Componente<select id="guardian-ai-component" required><option value="">Aguardando a consulta</option></select></label>
-     <label>Modelo local<select id="guardian-ai-model" required disabled><option value="">Consulte os modelos instalados</option></select></label>
+     <label>Modelo<select id="guardian-ai-model" required disabled><option value="">Consulte os modelos instalados</option></select></label>
      <div class="buttons"><button id="guardian-ai-list" type="button">Consultar Ollama local</button><button id="guardian-ai-analyze" type="submit" class="primary" disabled>Analisar neste computador</button></div>
     </form>
     <p id="guardian-ai-status" role="status"></p><ul id="guardian-ai-suggestions" hidden></ul>
+    <div id="guardian-gateway" hidden>
+     <p>Ao analisar pelo FreeLLMAPI, a observação técnica pode chegar ao provedor de IA configurado nele.</p>
+     <form id="guardian-gateway-form">
+      <label>Porta local<input id="guardian-gateway-port" type="number" min="1" max="65535" value="31415" required></label>
+      <label>Chave unificada do FreeLLMAPI<input id="guardian-gateway-key" type="password" autocomplete="off" minlength="16" maxlength="512" required></label>
+      <div class="buttons"><button id="guardian-gateway-save" type="submit">Guardar chave no Windows</button><button id="guardian-gateway-remove" type="button" disabled>Remover chave</button></div>
+     </form>
+     <p id="guardian-gateway-status" role="status"></p>
+    </div>
    </article>
    <article><h2>Diagnóstico local</h2><p>Confira os arquivos do motor e as mudanças recentes de estado.</p>
     <div class="buttons"><button type="button" class="primary" id="guardian-audit">Auditar arquivos</button><button type="button" id="guardian-export" disabled>Baixar diagnóstico</button></div>

@@ -29,11 +29,15 @@ func (s *Studio) process(ctx context.Context, dir string, setup bool) error {
 		s.token = rand.Text()
 		s.workerGeneration++
 		s.workerReady, s.pulse, s.readerPulse, s.obsPulse = 0, 0, 0, 0
+		s.obsStatusAt = 0
 		cmd.Stdin = strings.NewReader(s.token + "\n")
 		s.Unlock()
 		defer func() {
 			s.Lock()
-			s.liveRounds = nil
+			if s.resumableLive(time.Now(), nil) == nil {
+				s.liveRounds = nil
+				s.liveCapture = liveCapture{}
+			}
 			s.Unlock()
 		}()
 	}

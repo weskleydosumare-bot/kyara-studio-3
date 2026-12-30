@@ -30,7 +30,8 @@ function trial(z){
  z.Results=['1764','0933','2013','0076','5541','4084','698'].map((n,i)=>({...a,Number:n,Group:[16,9,4,19,11,21,25][i],Prize:i+1,At:start}))
  if(z.Pair)z.Results.push(...['7953','0289','5379','9290','2867','5778','298'].map((n,i)=>({...z.Pair,Number:n,Group:[14,23,20,23,17,20,25][i],Prize:i+1,At:start})))
  if(!z.Focus){
-  z.Results=[['PTM','11:20',11],['LOOK 11','11:20',5],['PPT','09:20',4],['LOOK 09','09:20',18]].map(([Name,Time,Group])=>({Day:z.Day,Prize:1,Name,Time,Group}))
+  z.Results=[['PTM','11:20',11,'0044'],['LOOK 11','11:20',5,'1219'],
+   ['PPT','09:20',4,'6716'],['LOOK 09','09:20',18,'9372']].map(([Name,Time,Group,Number])=>({Day:z.Day,Prize:1,Name,Time,Group,Number}))
  }
  z.Delays=Object.fromEntries(['Rio','LOOK'].map((v,i)=>[v,{Total:120,Top:[7,11,17,4,20].map((g,j)=>({Group:g+i,Draws:[63,49,38,32,27][j]+i}))}]))
  z.Hits=demo=='bingo'?[{Result:z.Results[0],Guess:z.Guesses[0],Bingo:true}]:[]
@@ -140,6 +141,23 @@ function bingo(z){
  if(Date.now()>until)$('#win').hidden=true
  first=false
 }
+const prizeTicker=$('#first-prize-ticker')
+function fitTicker(){
+ const track=prizeTicker.querySelector('.ticker-track')
+ const width=track?.firstElementChild.getBoundingClientRect().width||0
+ const rolling=width>prizeTicker.clientWidth+1
+ if(rolling)track.style.setProperty('--ticker-duration',`${Math.max(8,width/Math.max(20,$('#tv').clientWidth*.06))}s`)
+ prizeTicker.classList.toggle('rolling',rolling)
+}
+new ResizeObserver(fitTicker).observe(prizeTicker)
+function renderFirstPrizes(z){
+ const winners=z.Results.filter(r=>r.Day===z.Day&&r.Prize===1&&r.Number)
+ winners.sort((a,b)=>(b.At||0)-(a.At||0)||b.Time.localeCompare(a.Time)||a.Name.localeCompare(b.Name))
+ const items=winners.map(r=>`<li><time>${esc(r.Time)}</time><span>${esc(r.Name.replace(/^LOOK [0-9]{2}$/, 'LOOK'))}</span><b>${esc(r.Number)}</b><span class="ticker-group">${esc(animals[r.Group])}</span></li>`).join('')
+ const markup=items?`<div class="ticker-track"><ul class="ticker-list">${items}</ul><ul class="ticker-list ticker-copy" aria-hidden="true">${items}</ul></div>`:
+  '<span class="ticker-empty">Aguardando o primeiro prêmio de hoje</span>'
+ if(prizeTicker.rendered!==markup){html(prizeTicker,markup);fitTicker()}
+}
 function render(z){
  original = demo ? {} : z.Visual || {}
  $('#tv').classList.toggle('animal-motion', !!original.Animate)
@@ -164,10 +182,13 @@ function render(z){
  }else waiting(z)
  z.Hits=z.Hits.filter(h=>h.Bingo&&h.Result.Prize===1)
  $('#phase').textContent=original.Paused?'Pausada':on?'Resultados':'Em espera'
+ renderFirstPrizes(z)
  const picks=on?picksPage(z).values:cycle([...new Set(z.Guesses.filter(g=>g.Kind==='Grupo').map(guess))],4)
- $('#foot').textContent=picks.length?'Palpites  •  '+picks.join('   /   '):'Horário de Brasília'
+ $('#foot').hidden=!picks.length
+ $('#foot').textContent=picks.length?'Palpites  •  '+picks.join('   /   '):''
  let h=cycle(z.Hits.filter(h=>!on || [z.Focus,z.Pair].some(a=>a&&key(a)==key(h.Result))),1,5000)[0]
- $('#hit').textContent=h?'BINGO • '+guess(h.Guess)+' · '+h.Result.Prize+'º':'KYARA  /  STUDIO'
+ $('#hit').hidden=!h
+ $('#hit').textContent=h?'BINGO • '+guess(h.Guess)+' · '+h.Result.Prize+'º':''
  if(!requested&&(path=='/tv'||(on?z.Scene=='resultados':z.Scene=='espera')))bingo(z)
  else $('#win').hidden=true
  track=z.Music
@@ -175,8 +196,30 @@ function render(z){
  syncWaitingAudio()
 }
 async function update(){
- try{let s=await state();render(demo?trial(s):review(s));previous=Date.now()}
- catch{if(Date.now()-previous>5000){$('#board').hidden=false;$('#waiting').hidden=true;html($('#board'),'Aguardando conexão com a central');player.pause();sourceVideo(resultsVideo,'');resultsVideo.hidden=true;audioAllowed=false;syncWaitingAudio();$('#win').hidden=true;$('#hit').textContent='';$('#clock').textContent=''}}
- setTimeout(update,600)
+ let interval=600
+ try{
+  const s=await state()
+  render(demo?trial(s):review(s))
+  if(!demo&&!requested&&obsActive&&path!=='/espera'&&s.Scene==='resultados'&&s.Stage==='Apuração')interval=300
+  previous=Date.now()
+ }catch{
+  if(Date.now()-previous>5000){
+   $('#board').hidden=false
+   $('#waiting').hidden=true
+   html($('#board'),'Aguardando conexão com a central')
+   player.pause()
+   sourceVideo(resultsVideo,'')
+   resultsVideo.hidden=true
+   audioAllowed=false
+   syncWaitingAudio()
+   $('#win').hidden=true
+   $('#hit').hidden=true
+   $('#foot').hidden=true
+   html(prizeTicker,'')
+   fitTicker()
+   $('#clock').textContent=''
+  }
+ }
+ setTimeout(update,interval)
 }
 update()

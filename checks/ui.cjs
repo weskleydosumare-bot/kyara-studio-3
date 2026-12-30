@@ -127,6 +127,29 @@ async function test(){
   fs.writeFileSync(frameFile,jpeg)
   await page.waitForFunction(previous=>document.querySelector('#video').src!==previous,originalFrame)
 
+  // O servidor respondeu, porém o navegador deixou a decodificação de um JPEG pendente.
+  const beforeDecode=await page.locator('#video').getAttribute('src')
+  await page.evaluate(()=>{
+   window.testDecode=HTMLImageElement.prototype.decode
+   window.testDecodeStalled=false
+   HTMLImageElement.prototype.decode=function(){
+    if(this.src.startsWith('blob:')&&!window.testDecodeStalled){
+     window.testDecodeStalled=true
+     return new Promise(()=>{})
+    }
+    return window.testDecode.call(this)
+   }
+  })
+  try{
+   fs.writeFileSync(frameFile,jpeg)
+   await page.waitForFunction(()=>window.testDecodeStalled)
+   fs.writeFileSync(frameFile,jpeg)
+   await page.waitForFunction(previous=>document.querySelector('#video').getAttribute('src')!==previous,beforeDecode)
+   assert.equal(await page.locator('#video').isVisible(),true)
+  }finally{
+   await page.evaluate(()=>{HTMLImageElement.prototype.decode=window.testDecode})
+  }
+
   // O navegador pode cancelar o recorte sem entregar pointerup.
   const preview=page.locator('#frame')
   const bounds=await preview.boundingBox()
@@ -159,7 +182,7 @@ async function test(){
   fs.unlinkSync(frameFile)
   await page.waitForSelector('#noframe:not([hidden])')
   assert.deepEqual(errors,[])
-  console.log('Leitor da live recupera a imagem após consulta lenta, falha e recorte cancelado')
+  console.log('Leitor da live recupera a imagem após consulta lenta, decodificação travada, falha e recorte cancelado')
   await page.locator('nav [data-go="guardian"]').click()
   await page.locator('#guardian-componentes').getByText('Modo manual').waitFor()
   await page.reload()
@@ -216,7 +239,47 @@ async function test(){
   await page.locator('#guardian-ai-analyze').click()
   await page.locator('#guardian-ai-suggestions li').getByText('Confira a conexão. <b>Texto do ensaio</b>').waitFor()
   assert.equal(await page.locator('#guardian-ai-suggestions b').count(),0)
-  console.log('KIARA GUARDIAN AI · consulta local, ausência de modelo e saída consultiva OK')
+  let gatewayCalls=0, gatewaySaved=false
+  await page.route('**/api/guardian/freellmapi',route=>{
+   gatewayCalls++
+   switch(route.request().method()){
+    case 'PUT':
+     assert.deepEqual(route.request().postDataJSON(),{porta:31415,chave:'chave-ficticia-do-ensaio'})
+     gatewaySaved=true
+     return route.fulfill({status:204})
+    case 'DELETE':
+     gatewaySaved=false
+     return route.fulfill({status:204})
+    default:
+     return route.fulfill({json:{porta:31415,configurado:gatewaySaved}})
+   }
+  })
+  const provider=page.locator('#guardian-ai-provider')
+  assert.equal(await provider.inputValue(),'ollama')
+  assert.equal(await page.locator('#guardian-gateway').isHidden(),true)
+  assert.equal(gatewayCalls,0)
+  await provider.selectOption('freellmapi')
+  await page.locator('#guardian-gateway-status').getByText(/Informe a chave/).waitFor()
+  await page.locator('#guardian-gateway-key').fill('chave-ficticia-do-ensaio')
+  await page.locator('#guardian-gateway-save').click()
+  await page.locator('#guardian-gateway-status').getByText(/guardada no perfil/).waitFor()
+  assert.equal(await page.locator('#guardian-gateway-key').inputValue(),'')
+  await page.route('**/api/guardian/modelos?provedor=freellmapi',route=>route.fulfill({json:{
+   available:true,models:['modelo-ensaio'],components:{obs:'OBS Studio'}
+  }}))
+  await page.route('**/api/guardian/assessor',route=>{
+   assert.deepEqual(route.request().postDataJSON(),{modelo:'modelo-ensaio',componente:'obs',provedor:'freellmapi'})
+   return route.fulfill({json:{hypotheses:['O retorno do OBS exige confirmação.'],evidenceRefs:['E1'],insufficientEvidence:false}})
+  })
+  await page.locator('#guardian-ai-list').click()
+  await page.locator('#guardian-ai-analyze').click()
+  await page.locator('#guardian-ai-suggestions li').getByText('O retorno do OBS exige confirmação.').waitFor()
+  await page.locator('#guardian-gateway-remove').click()
+  await page.locator('#guardian-gateway-status').getByText(/Informe a chave/).waitFor()
+  await provider.selectOption('ollama')
+  assert.equal(await page.locator('#guardian-gateway').isHidden(),true)
+  assert.equal(await page.locator('#guardian-ai-analyze').isDisabled(),true)
+  console.log('KIARA GUARDIAN AI · Ollama padrão, escolha do FreeLLMAPI, formulário da chave e saída consultiva OK')
   await page.locator('#guardian-audit').click()
   await page.waitForFunction(()=>document.querySelector('#guardian-audit-out').textContent.includes('arquivos conferem'))
   const download=page.waitForEvent('download')
@@ -430,7 +493,32 @@ async function test(){
   assert.doesNotMatch(await page.innerText('footer'),/BINGO|ACERTO/i)
   assert.equal(await page.locator('#win').isVisible(),false)
   mock.Guesses=[]
-  await page.locator('#foot').getByText('Horário de Brasília').waitFor()
+  await page.locator('#foot').waitFor({state:'hidden'})
+  const ticker=page.locator('#first-prize-ticker')
+  const tickerNumbers=ticker.locator('.ticker-list:not(.ticker-copy) b')
+  assert.deepEqual(await tickerNumbers.allTextContents(),['5042'])
+  assert.doesNotMatch(await page.innerText('footer'),/Horário de Brasília|KYARA\s*\/\s*STUDIO|7953/)
+  const earlier=['PPT','LOOK 09','LOOK 11','PT','LOOK 14','PTV','LOOK 16'].map((Name,i)=>({
+   ...one,Name,Time:['09:20','09:20','11:20','14:20','14:20','16:20','16:20'][i],
+   Number:String(616+i).padStart(4,'0'),At:initial.Now-100-i,
+  }))
+  const yesterday=new Date(Date.parse(initial.Day+'T12:00:00Z')-86400000).toISOString().slice(0,10)
+  mock.Results=[two,one,...earlier,{...one,Day:yesterday,Number:'9999'}]
+  await page.locator('#first-prize-ticker.rolling').waitFor()
+  assert.deepEqual(await tickerNumbers.allTextContents(),['5042',...earlier.map(r=>r.Number)])
+  assert.equal(await ticker.locator('.ticker-copy').getAttribute('aria-hidden'),'true')
+  await page.evaluate(()=>{window.tickerTrack=document.querySelector('.ticker-track')})
+  await page.waitForFunction(()=>window.tickerTrack===document.querySelector('.ticker-track')&&
+   window.tickerTrack.getAnimations().some(animation=>animation.currentTime>900))
+  await save('faixa-primeiros-premios')
+  mock.Results=[two,{...one,Number:'0042',At:initial.Now+1},...earlier]
+  await page.waitForFunction(()=>document.querySelector('.ticker-list b')?.textContent==='0042')
+  assert.equal(await tickerNumbers.count(),8)
+  mock.Day=new Date(Date.parse(initial.Day+'T12:00:00Z')+86400000).toISOString().slice(0,10)
+  await ticker.getByText('Aguardando o primeiro prêmio de hoje').waitFor()
+  assert.equal(await tickerNumbers.count(),0)
+  mock.Day=initial.Day
+  mock.Results=[two,one]
   mock.Guesses=[guess,numeric]
   await page.goto(base+'/#palpites')
   await page.locator('#pick-inspection summary').click()
@@ -591,6 +679,7 @@ async function test(){
   await page.locator('#music-track').getByText('Nenhuma faixa adicionada').waitFor()
   assert.deepEqual(errors,[])
   console.log('Palpites em lote, filtros, faixa local, volume e pausa na apuração OK')
+  console.log('Faixa do Programa: primeiros prêmios do dia, passagem contínua, correção e virada de data OK')
   console.log('Mesa automática, alternância, 1º prêmio, BINGO, 14 posições e três tamanhos OK')
   if(clip)console.log('WebM privado com reprodução contínua e repetição OK')
  }finally{

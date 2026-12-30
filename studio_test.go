@@ -597,10 +597,15 @@ func TestLiveOCRPublishesBeforeTheAgendaAndFollowsTheBoard(t *testing.T) {
 		t.Fatal("sessão da prévia não foi registrada")
 	}
 	post(Action{Key: "ocr", LiveRounds: []Slot{rio, look}}, 409)
-	post(Action{Key: "ocr", PreviewID: preview, LiveRounds: []Slot{rio, look}, Ack: true}, 204)
 	post(Action{PreviewID: preview, Result: prize}, 409)
 	for i, n := range []string{"4034", "8021"} {
-		post(Action{PreviewID: preview, Result: Result{Slot: rio, Prize: i + 1, Number: n, Origin: "OCR"}}, 200)
+		result := Action{PreviewID: preview, Ack: true, Result: Result{Slot: rio, Prize: i + 1, Number: n, Origin: "OCR"}}
+		if i == 0 {
+			result.LiveRounds = []Slot{rio, look}
+		}
+		if body := post(result, 204); len(body) != 0 {
+			t.Fatal("a confirmação de publicação retornou um estado inteiro")
+		}
 		partial := s.state(rio.start().Add(-time.Hour))
 		if len(partial.Results) != i+1 || partial.Scene != "resultados" || partial.Stage != "Apuração" {
 			t.Fatal("cada colocação deve aparecer antes do horário e sem aguardar o placar completo", partial)

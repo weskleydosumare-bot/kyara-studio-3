@@ -88,12 +88,14 @@ class ProgramProof:
         self.lock = threading.Lock()
         self.notice = ''
 
-    def read(self, slot, hits, reader):
+    def read(self, slot, hits, reader, *, read_at=None):
         # Chamado somente pelo monitor ao vivo. Reprises de arquivo não entram.
+        if read_at is None:
+            read_at = time.time_ns() // 1_000_000
         with self.lock:
             for prize, number, _ in hits:
                 key = (slot['Day'], slot['Name'], prize, number)
-                self.reads.setdefault(key, (reader, time.time_ns() // 1_000_000))
+                self.reads.setdefault(key, (reader, read_at))
             if len(self.reads) > 512:
                 self.reads = dict(list(self.reads.items())[-256:])
 

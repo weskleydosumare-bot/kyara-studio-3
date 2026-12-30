@@ -22,6 +22,11 @@ SEM_LIVE = re.compile(
     r"(?:evento|transmiss[aã]o) ao vivo (?:terminou|foi encerrad[oa])",
     re.IGNORECASE,
 )
+FIM_LIVE = re.compile(
+    r"(?:live event|live stream|livestream) has ended|"
+    r"(?:evento|transmiss[aã]o) ao vivo (?:terminou|foi encerrad[oa])",
+    re.IGNORECASE,
+)
 
 
 class ErroCaptura(RuntimeError):
@@ -33,6 +38,10 @@ class TempoConsultaYouTube(ErroCaptura):
 
 
 class SinalDeVideoPerdido(ErroCaptura):
+    pass
+
+
+class TransmissaoEncerrada(ErroCaptura):
     pass
 
 
@@ -88,6 +97,7 @@ def encerrar_consultas():
 class Entrada:
     url: str
     cabecalhos: dict[str, str] = field(default_factory=dict)
+    protocolo: str = ""
 
 
 @dataclass(frozen=True)
@@ -148,7 +158,7 @@ def executar_consulta(comando, *, timeout, parada=None, check=False, **opcoes):
             retirar_processo(processo)
 
 
-def resolver(url, *, so_live=True, parada=None):
+def resolver(url, *, so_live=True, parada=None, confirmar_fim=False):
     comando = [
         sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-playlist",
         "--no-warnings", "--skip-download", "--dump-single-json",
@@ -165,6 +175,8 @@ def resolver(url, *, so_live=True, parada=None):
     if proc is None:
         return None
     if proc.returncode:
+        if so_live and confirmar_fim and FIM_LIVE.search(proc.stderr):
+            raise TransmissaoEncerrada("A live foi encerrada na fonte.")
         if so_live and SEM_LIVE.search(proc.stderr):
             return None
         erro_texto = proc.stderr.lower()
@@ -180,10 +192,13 @@ def resolver(url, *, so_live=True, parada=None):
         live_status = info.get("live_status")
         is_live = live_status == "is_live" if live_status else info.get("is_live")
         if so_live and not is_live:
+            if confirmar_fim and (live_status in ("post_live", "was_live") or info.get("was_live") is True):
+                raise TransmissaoEncerrada("A live foi encerrada na fonte.")
             return None
         formatos = info.get("requested_formats") or [info]
         entradas = tuple(
-            Entrada(formato["url"], formato.get("http_headers") or info.get("http_headers") or {})
+            Entrada(formato["url"], formato.get("http_headers") or info.get("http_headers") or {},
+                    formato.get("protocol") or "")
             for formato in formatos
         )
         if len(entradas) not in (1, 2) or any(urlsplit(i.url).scheme not in ("http", "https") for i in entradas):
@@ -207,18 +222,36 @@ def entrada_ffmpeg(entrada, local=False):
     return args + ["-i", entrada.url]
 
 
-def comando_ffmpeg(midia, *, apenas_video=False, com_audio=True, tempo_real=False):
+def entrada_hls(entrada):
+    return (entrada.protocolo.startswith("m3u8")
+            or urlsplit(entrada.url).path.lower().endswith(".m3u8"))
+
+
+def suporta_previa_hls(midia):
+    if midia is None or midia.local or not midia.entradas:
+        return False
+    return entrada_hls(midia.entradas[0])
+
+
+def comando_ffmpeg(midia, *, apenas_video=False, com_audio=True, tempo_real=False, previa_hls=False):
     comando = [config.FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin"]
-    entradas = midia.entradas if com_audio and not apenas_video else midia.entradas[:1]
+    if previa_hls and not suporta_previa_hls(midia):
+        raise ErroCaptura("Prévia de baixa latência indisponível para este formato.")
+    entradas = midia.entradas if com_audio and not (apenas_video or previa_hls) else midia.entradas[:1]
     for entrada in entradas:
         if tempo_real and midia.local:
             comando += ["-re"]
+        if not midia.local and entrada_hls(entrada):
+            # Decodificar poucos quadros em paralelo evita esperar além do
+            # segmento disponível para entregar o primeiro quadro ao leitor.
+            comando += ["-live_start_index", "-1", "-threads", "2"]
         comando += entrada_ffmpeg(entrada, midia.local)
-    comando += ["-map", "0:v:0", "-filter:v", f"fps={1 / config.INTERVALO_OCR}",
+    fps = 2 if previa_hls else 1 / config.INTERVALO_OCR
+    comando += ["-map", "0:v:0", "-filter:v", f"fps={fps}",
                 "-c:v", "rawvideo", "-pix_fmt", "bgr24", "-threads:v", "1"]
     if apenas_video:
         comando += ["-an", "-frames:v", "1"]
-    elif com_audio:
+    elif com_audio and not previa_hls:
         indice_audio = len(entradas) - 1
         comando += ["-map", f"{indice_audio}:a:0?", "-c:a", "pcm_s16le",
                     "-ar", str(TAXA_AUDIO), "-ac", "1"]
@@ -233,19 +266,21 @@ class FluxoAoVivo:
         self.pipe = pipe
 
     def read(self, size=-1):
-        return self.pipe.read(size)
+        # Entrega os bytes já disponíveis no pipe sem esperar encher o buffer.
+        return self.pipe.read1(size)
 
     def seekable(self):
         return False
 
 
-def capturar(midia, parada, *, apenas_video=False, com_audio=True, tempo_real=False):
+def capturar(midia, parada, *, apenas_video=False, com_audio=True, tempo_real=False, previa_hls=False):
     """Entrega quadros do PyAV. Fechar o iterador encerra também o FFmpeg."""
     import av
 
     try:
         processo = iniciar_processo(
-            comando_ffmpeg(midia, apenas_video=apenas_video, com_audio=com_audio, tempo_real=tempo_real),
+            comando_ffmpeg(midia, apenas_video=apenas_video, com_audio=com_audio,
+                           tempo_real=tempo_real, previa_hls=previa_hls),
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )

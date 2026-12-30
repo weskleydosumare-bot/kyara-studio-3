@@ -6,7 +6,7 @@ Central local para Windows 10 e 11 de 64 bits. A Kyara acompanha transmissões d
 
 Baixe o artefato `kyara-instalador-windows` de uma execução aprovada do [GitHub Actions](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/workflows/homologacao.yml), extraia o ZIP e abra **Kyara-Studio-3-Setup.exe**. O instalador em português cria o atalho **Kyara Studio 3** na Área de Trabalho e no menu Iniciar para o usuário atual.
 
-O instalador reaproveita o perfil existente da Kyara, inclusive o perfil preparado via SentinelX. Para atualizar pelo instalador, encerre a central após a apuração e execute o novo pacote. Resultados, preferências e arquivos do OBS Portátil ficam no perfil. O Windows oferece a remoção em **Configurações → Aplicativos**, com preservação dos dados do perfil.
+O instalador reaproveita o perfil registrado no Windows ou os dados já configurados na Kyara, inclusive via SentinelX. O arquivo `SHA512.txt` da pasta instalada identifica o executável em uso. Para atualizar pelo instalador, encerre a central após a apuração e execute o novo pacote. Resultados, preferências e arquivos do OBS Portátil ficam no perfil. O Windows oferece a remoção em **Configurações → Aplicativos**, com preservação dos dados do perfil.
 
 ## Compilar
 
@@ -20,7 +20,13 @@ go build -trimpath -buildvcs=false -ldflags="-s -w -H windowsgui" -o Kyara-Studi
 
 A compilação incorpora a interface e o motor. Os arquivos BAT da raiz usam o executável já compilado na mesma pasta. O executável abre a central e prepara o ambiente no perfil do Windows.
 
-Para compilar a mesma entrega do GitHub, execute `installer\preparar_tesseract.ps1` no PowerShell com o 7-Zip instalado. Em seguida, com [Inno Setup 6.4.3](https://github.com/jrsoftware/issrc/releases/tag/is-6_4_3) e o executável já compilado, execute `ISCC.exe /DReserveOCR=1 installer\Kyara-Studio-3.iss`. O instalador é gerado em `dist`.
+Para compilar a mesma entrega do GitHub, execute `installer\preparar_tesseract.ps1` no PowerShell com o 7-Zip instalado. Com o executável já compilado, gere o manifesto e rode o compilador Inno Setup 6.4.3. O instalador é gerado em `dist`. [Inno Setup 6.4.3](https://github.com/jrsoftware/issrc/releases/tag/is-6_4_3)
+
+```powershell
+$hash = (Get-FileHash -LiteralPath Kyara-Studio-3.exe -Algorithm SHA512).Hash.ToLowerInvariant()
+"$hash  Kyara-Studio-3.exe" | Set-Content -LiteralPath SHA512.txt -Encoding utf8NoBOM
+ISCC.exe /DReserveOCR=1 installer\Kyara-Studio-3.iss
+```
 
 ## Primeira execução
 
@@ -41,6 +47,8 @@ Para compilar a mesma entrega do GitHub, execute `installer\preparar_tesseract.p
 
 O OBS recebe a saída gráfica em fontes Navegador. A fonte de texto GDI+ `Texto_Resultado` recebe o prêmio mais recente. Ao criar essa fonte, a Kyara a mantém oculta para evitar sobreposição ao placar. A central não inicia uma transmissão pública.
 
+A faixa inferior do Programa exibe os primeiros prêmios publicados no dia, com horário, rodada, número e bicho. A faixa começa pelos registros mais recentes e passa pelos demais quando a lista excede a largura disponível. Durante a apuração, o Programa consulta os resultados em intervalos mais curtos.
+
 Com **Abrir OBS automaticamente** ativo, um OBS oficial extraído em `OBS PORTATIL` dentro do perfil da Kyara tem abertura própria. A central mantém a porta do WebSocket configurada em **OBS e ajustes** e abre essa cópia também quando outro OBS está em execução. Um caminho diferente indicado em `OBS_EXECUTAVEL` continua tendo preferência.
 
 - Na abertura, o OBS e os portais podem conectar enquanto o OCR carrega. A Kyara inicia a consulta dos catálogos e do histórico depois que o modelo está pronto. No Windows, as consultas da agenda e as gravações usam prioridade de processamento reduzida.
@@ -49,10 +57,12 @@ Com **Abrir OBS automaticamente** ativo, um OBS oficial extraído em `OBS PORTAT
 - A agenda programa a preparação da cena. Quando o leitor valida os prêmios de uma live, a cena automática mostra as rodadas reconhecidas no quadro, inclusive se a divulgação começar antes, atrasar ou aparecer fora da grade.
 - Na live, cada tabela entrega suas posições validadas à central antes de examinar as outras tabelas do quadro. O primeiro prêmio pode ser publicado sozinho; as demais posições entram conforme são reconhecidas, sem aguardar as sete premiações, a outra metade da dupla ou o horário da agenda. O áudio não bloqueia uma leitura visual de alta confiança.
 - O leitor consulta os canais em paralelo. Se houver um vídeo anunciado para a dupla em preparação ou uma conexão recente interrompida, pode tentar primeiro o vídeo específico. A URL `/live` do canal continua disponível quando o anúncio falha. Fora dessa situação, consulta primeiro o canal e usa o anúncio como reserva. A captura só começa quando o YouTube confirma que o vídeo está ao vivo. A Kyara alterna entre anúncios da mesma data e mantém a validação da rodada pelo quadro.
-- A captura atualiza a imagem do Leitor mesmo durante uma leitura demorada. O painel sinaliza quando o último quadro fica atrasado. Numa interrupção da live, a Kyara tenta retomar o mesmo vídeo antes de procurar outro canal. O CanalFelicidadeJB fica disponível para captura quando escolhido como preferencial.
+- A captura atualiza a imagem do Leitor mesmo durante uma leitura demorada. Em HLS, a prévia e o OCR começam no segmento mais recente disponível da mesma transmissão. O painel sinaliza quando o último quadro fica atrasado. Numa interrupção da live, a Kyara tenta retomar o mesmo vídeo antes de procurar outro canal. O CanalFelicidadeJB fica disponível para captura quando escolhido como preferencial.
+- No Windows, a captura e a prévia rodam em um processo próprio. O OCR recebe o quadro mais recente por memória compartilhada, sem acumular imagens antigas. A captura também entrega os blocos de áudio de três segundos. Use `CAPTURA_ISOLADA=False` em `config.py` para diagnosticar a captura no processo principal.
 - Consultas canceladas, vencidas ou encerradas por reinício eliminam também os subprocessos de Python, yt-dlp e Deno no Windows. Isso evita manter consultas de canais antigos consumindo recursos após a troca.
-- Na live, o leitor valida data, rodada, posição e grupo. Uma leitura visual de alta confiança basta. A partir de 90% de confiança, três quadros consistentes confirmam a posição. Leituras abaixo desse patamar precisam da confirmação por voz. Um título genérico exige que a imagem identifique a data e a rodada. As tabelas do Rio e da LOOK no mesmo quadro são verificadas por posição em cada tabela.
+- Na live, o leitor valida data, rodada, posição e grupo. Uma leitura visual de alta confiança basta. A partir de 90% de confiança, três quadros consistentes confirmam a posição. Leituras abaixo desse patamar precisam da confirmação por voz. Um título genérico exige que a imagem identifique a data e a rodada. Cada posição validada segue para a central de imediato. A primeira posição pode ativar a rodada no Programa no mesmo pedido. Se o portal publicar antes, a leitura da live confirma o número e a origem da publicação inicial fica registrada.
 - Quando falta um prêmio ou um campo está pouco legível, a Kyara relê apenas os recortes necessários com ampliação e ajuste de contraste. O instalador oficial acompanha o Tesseract portátil e o modelo inglês. A reserva relê dígitos quando o PaddleOCR ainda não resolveu a célula. Os prêmios recuperados precisam de três quadros consistentes ou da confirmação por voz. Confira a disponibilidade em **OCR de reserva** no Leitor da live.
+- A leitura evita enviar campos numéricos brancos ao modelo e reaproveita células de alta confiança que mantêm o desenho e o contraste. Os cabeçalhos só são reaproveitados quando seus pixels são idênticos. Mudanças de data, número ou contraste e leituras incertas continuam passando pela inferência. O cache é limitado e fica apenas na memória do leitor.
 - No Rio e na LOOK, o leitor só aceita a centena do 7º prêmio quando lê as duas primeiras milhares completas e o 7º no mesmo quadro. Para conferir a centena, multiplica as duas milhares, descarta os três últimos algarismos e compara os três seguintes, preservando zeros à esquerda. A central também exige os dois primeiros prêmios da mesma rodada. A verificação nunca cria um número ausente. A Federal mantém a regra própria.
 - Para Rio e LOOK, a primeira página válida pode preencher cada posição. Se um 6º ou 7º provisório do OCR divergir dos primeiros prêmios, uma nova leitura válida do OCR ou de um portal que confira com a rodada pode corrigi-lo, preservando a hora da primeira publicação. As demais divergências vão para revisão. As páginas são de terceiros, com disponibilidade e precisão variáveis. O leitor dá prioridade a uma Federal pendente quando encontra uma transmissão da Federal no ar.
 - Os palpites são locais. O BINGO exige o primeiro prêmio e um registro feito antes da primeira publicação da rodada. A conferência identifica acertos tardios e considera até cinco prêmios da Federal.
@@ -108,11 +118,15 @@ No Canal Felicidade, o leitor identifica a data no quadro e distingue as tabelas
 
 Em **Kyara Guardian**, confira o motor, OBS, OCR, voz, portais e os seis canais. A Federal mostra os prêmios publicados no dia e quantos vieram de OCR ao vivo ou de gravação. O diário do perfil registra transições de estado. **Auditar arquivos** compara os módulos do motor com o conteúdo incorporado no executável. O arquivo personalizável de configuração fica fora dessa conferência. **Baixar diagnóstico** exporta estado e auditoria em JSON.
 
-Em **KIARA GUARDIAN AI**, consulte os modelos já instalados no Ollama local e escolha um componente. O assessor usa uma observação técnica do Guardian e devolve hipóteses para conferência. A consulta vai apenas ao endereço local do Ollama e exige um modelo local disponível. A supervisão por regras continua em operação quando o Ollama está indisponível.
+Em **KIARA GUARDIAN AI**, o Ollama local é o provedor padrão. Consulte os modelos instalados e escolha um componente. A supervisão por regras continua em operação com a IA indisponível.
+
+Para usar o FreeLLMAPI v0.16.91, abra o aplicativo oficial no Windows, mantenha o servidor em `127.0.0.1` e configure um provedor que você usa. Escolha **FreeLLMAPI** no Guardian, informe a porta local e guarde a chave unificada gerada no aplicativo. O Windows protege a chave no perfil com DPAPI. A consulta lista modelos prontos e o assessor envia a observação técnica somente quando você seleciona **Analisar com FreeLLMAPI**. O FreeLLMAPI pode encaminhá-la ao provedor escolhido. A observação omite números dos prêmios, palpites, URLs da live, caminhos e credenciais. As respostas dos modelos são sugestões para conferência. [Versão oficial](https://github.com/tashfeenahmed/freellmapi/releases/tag/v0.16.91)
 
 O quadro **Recuperação automática** acompanha sinais separados do motor, do leitor e do controle do OBS. Após três minutos sem progresso de uma rotina já preparada, solicita ao supervisor o reinício do leitor. A pausa, a troca de canal, o carregamento de modelos e a instalação têm tratamento próprio. A espera por uma live, com a rotina respondendo, não provoca reinício.
 
-A recuperação vem ativada, pode ser desativada no Guardian e mantém a opção no perfil. Cada tentativa é gravada em `guardian-recuperacoes.json` antes de ser solicitada. São permitidas três tentativas por hora, com intervalo mínimo de dez minutos. Durante cinco minutos, o Guardian verifica se um novo processo ficou pronto e se o leitor e o controle do OBS voltaram a responder. Reiniciar a central conserva os limites. Um histórico ilegível ou sem permissão de gravação suspende novas ações. O reinício revoga o token do leitor anterior, para que ele limpe suas consultas antes de sair. Se a saída não for confirmada, a central aguarda e sinaliza a falha, em vez de abrir leitores simultâneos. O reinício não encerra o aplicativo OBS, não inicia transmissão nem altera resultados, palpites ou credenciais. O retorno das rotinas é distinto da homologação de uma leitura real do OCR.
+A recuperação vem ativada, pode ser desativada no Guardian e mantém a opção no perfil. Cada tentativa é gravada em `guardian-recuperacoes.json` antes de ser solicitada. São permitidas três tentativas por hora, com intervalo mínimo de dez minutos. Durante cinco minutos, o Guardian verifica o novo processo e os sinais do leitor e do OBS. Se havia uma apuração incompleta, também exige um quadro recente do mesmo vídeo. Se o OBS estava conectado ou o controle travou, exige uma nova confirmação da conexão. Reiniciar a central conserva os limites. Um histórico ilegível ou sem permissão de gravação suspende novas ações. O reinício revoga o token do leitor anterior, para que ele limpe suas consultas antes de sair. O supervisor espera a saída confirmada para abrir outro leitor.
+
+Em queda transitória, o leitor pede um novo sinal do mesmo vídeo e preserva os resultados da dupla. Quando a rodada termina ou o YouTube confirma o fim do vídeo, a busca normal é retomada. O controle do OBS reconecta à porta do perfil e usa a opção **Abrir OBS automaticamente** quando precisa abrir o aplicativo. As consultas aos portais seguem os intervalos normais. A recuperação de gravações pode repetir até três vezes um vídeo com falha de acesso, com espera de 30, 60 e 120 segundos. Prêmios recuperados mantêm a origem registrada. As capturas do Programa e os registros de OCR ao vivo continuam disponíveis para homologar uma extração.
 
 ### API local do Guardian
 
@@ -123,8 +137,9 @@ A API usa o mesmo endereço local da central. As operações de escrita exigem `
 | `GET /api/guardian/automacao` | Estado, idade dos sinais, limites e histórico das tentativas |
 | `POST /api/guardian/automacao` | Salvar `{"Automatic":true}` ou `{"Automatic":false}` |
 | `POST /api/guardian/recuperar` | Enviar `{}` para conferir as condições de recuperação agora |
-
-Esta etapa funciona sem chave ou serviço de IA externo. O assessor Ollama continua consultivo; respostas de modelos não executam comandos nem definem prêmios. Uma integração futura com um provedor de IA precisa de configuração e credencial próprias, independentes dos conectores desta conversa.
+| `GET /api/guardian/freellmapi` | Consultar a porta local e se a chave unificada está cadastrada |
+| `PUT /api/guardian/freellmapi` | Guardar porta e chave unificada no perfil do Windows |
+| `DELETE /api/guardian/freellmapi` | Remover a configuração do perfil |
 
 O **Laboratório de OCR** lê uma imagem PNG ou JPEG local com o mesmo PaddleOCR da captura. Informe o canal, a rodada, a data, o horário e, se tiver, o gabarito. O ensaio fica fora dos resultados e do OBS.
 

@@ -94,6 +94,7 @@ type Studio struct {
 	updating     bool
 	autoAt       time.Time
 	liveRounds   []Slot
+	liveCapture  liveCapture
 	archive      []PriorWinner
 	publicRanks  map[string]PublicRanking
 
@@ -109,6 +110,7 @@ type Studio struct {
 	checked, pulse                      int64
 	workerGeneration                    uint64
 	workerReady, readerPulse, obsPulse  int64
+	obsStatusAt                         int64
 	last, conflict                      string
 	retry, quit                         chan struct{}
 }
