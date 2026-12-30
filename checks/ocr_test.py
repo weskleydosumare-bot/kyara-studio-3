@@ -610,9 +610,10 @@ class OCRTests(unittest.TestCase):
         kind=CHANNELS[2]
         snapshot={'day':DAY,'slots':[RIO,LOOK], 'results':[],
                   'prefs':{'Running':True,'Channel':kind,'Crop':None,'Voice':False}}
+        audio_options=[]
         def feed(media,video,audio,stop,*,com_audio,finished,notify,preview=None,preview_file=None):
-            self.assertFalse(com_audio)
-            preview(image)
+            audio_options.append(com_audio)
+            if preview is not None:preview(image)
             video.put((image,1,time.monotonic()))
             finished.set()
         attempts=[]
@@ -649,6 +650,7 @@ class OCRTests(unittest.TestCase):
                  patch.object(main,'report',side_effect=retry_registration), \
                  patch.object(main.time,'time',return_value=main.slot_time(RIO)-3600):
                 main.monitor(Midia('fixture',()),kind,dict(RIO,Video='fixture'),kind,preview_id='live-frame')
+            self.assertEqual(audio_options,[False,False])
             self.assertEqual(registrations,['live-frame','live-frame'])
             self.assertEqual([r['Number'] for r in snapshot['results']],list(expected))
             self.assertEqual([r['Prize'] for r in snapshot['results']],list(range(1,8)))
