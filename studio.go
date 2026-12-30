@@ -77,6 +77,9 @@ type Data struct {
 	Guesses    []Guess
 	GuessEdits []guessEdit `json:",omitempty"`
 	Music      Music
+
+	MobileEnabled bool `json:",omitempty"`
+	Visual        visualOptions
 }
 type Studio struct {
 	recovery     guardianRecovery
@@ -94,6 +97,11 @@ type Studio struct {
 	liveCapture  liveCapture
 	archive      []PriorWinner
 	publicRanks  map[string]PublicRanking
+
+	mobile         mobileService
+	mobileSettings sync.Mutex
+	visualImport   sync.Mutex
+
 	sync.Mutex
 	Data
 	dir, password, token, mode, address string
@@ -257,7 +265,7 @@ func (s *Studio) snapshot(now time.Time, display bool) State {
 		s.autoAt = time.Time{}
 	}
 	z := State{Channels: channels, BootID: s.bootID, CaptureID: s.captureID, PreviewID: s.previewID, Version: version, Now: now.UnixMilli(), Clock: now.Format("15:04:05"), Day: day(now), Mode: s.mode, Scene: "espera", Stage: "Espera", Status: s.status, Last: s.last, Checked: s.checked, Conflict: s.conflict, Hits: []Hit{}, LateHits: []Hit{}}
-	z.Data = Data{Settings: s.Settings, Schedule: s.agenda(now), Results: []Result{}, Guesses: []Guess{}, Pending: []Review{}, Music: s.Music}
+	z.Data = Data{Visual: s.Visual, Settings: s.Settings, Schedule: s.agenda(now), Results: []Result{}, Guesses: []Guess{}, Pending: []Review{}, Music: s.Music}
 	for _, r := range s.Results {
 		if r.Day == z.Day {
 			z.Results = append(z.Results, r)

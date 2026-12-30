@@ -32,6 +32,15 @@ VALIDACAO.md
 *.key
 *.pfx
 *.p12
+*.apk
+*.jks
+*.keystore
+mobile-identidade.json
+mobile-pareamentos.json
+android/local.properties
+android/private/
+android/app/src/main/assets/kiara/
+android/.gradle/
 *.secret
 cookies*.txt
 *.local.*
