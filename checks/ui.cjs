@@ -127,6 +127,29 @@ async function test(){
   fs.writeFileSync(frameFile,jpeg)
   await page.waitForFunction(previous=>document.querySelector('#video').src!==previous,originalFrame)
 
+  // O servidor respondeu, porém o navegador deixou a decodificação de um JPEG pendente.
+  const beforeDecode=await page.locator('#video').getAttribute('src')
+  await page.evaluate(()=>{
+   window.testDecode=HTMLImageElement.prototype.decode
+   window.testDecodeStalled=false
+   HTMLImageElement.prototype.decode=function(){
+    if(this.src.startsWith('blob:')&&!window.testDecodeStalled){
+     window.testDecodeStalled=true
+     return new Promise(()=>{})
+    }
+    return window.testDecode.call(this)
+   }
+  })
+  try{
+   fs.writeFileSync(frameFile,jpeg)
+   await page.waitForFunction(()=>window.testDecodeStalled)
+   fs.writeFileSync(frameFile,jpeg)
+   await page.waitForFunction(previous=>document.querySelector('#video').getAttribute('src')!==previous,beforeDecode)
+   assert.equal(await page.locator('#video').isVisible(),true)
+  }finally{
+   await page.evaluate(()=>{HTMLImageElement.prototype.decode=window.testDecode})
+  }
+
   // O navegador pode cancelar o recorte sem entregar pointerup.
   const preview=page.locator('#frame')
   const bounds=await preview.boundingBox()
@@ -159,7 +182,7 @@ async function test(){
   fs.unlinkSync(frameFile)
   await page.waitForSelector('#noframe:not([hidden])')
   assert.deepEqual(errors,[])
-  console.log('Leitor da live recupera a imagem após consulta lenta, falha e recorte cancelado')
+  console.log('Leitor da live recupera a imagem após consulta lenta, decodificação travada, falha e recorte cancelado')
   await page.locator('nav [data-go="guardian"]').click()
   await page.locator('#guardian-componentes').getByText('Modo manual').waitFor()
   await page.reload()

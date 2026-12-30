@@ -758,6 +758,32 @@ class OCRTests(unittest.TestCase):
                 display.novo.set()
                 worker.join(timeout=2)
 
+    def test_preview_uses_capture_frames_during_an_hls_gap(self):
+        import preview
+
+        received = queue.Queue()
+        stopped = threading.Event()
+
+        def save(frame):
+            received.put(frame)
+            return True
+
+        display = preview.Previa(save)
+        display.hls.append((time.monotonic(), 'prévia HLS'))
+        display.novo.set()
+        worker = threading.Thread(target=display.mostrar, args=(stopped,), daemon=True)
+        worker.start()
+        try:
+            self.assertEqual(received.get(timeout=2), 'prévia HLS')
+            # A captura principal continua fornecendo quadros durante a falha da prévia HLS.
+            time.sleep(.4)
+            display.receber('captura atual')
+            self.assertEqual(received.get(timeout=2.4), 'captura atual')
+        finally:
+            stopped.set()
+            display.novo.set()
+            worker.join(timeout=2)
+
     def test_capture_delivers_an_entire_three_second_audio_block(self):
         with tempfile.TemporaryDirectory() as tmp:
             clip=Path(tmp)/'silencio.mkv'
@@ -872,6 +898,28 @@ class OCRTests(unittest.TestCase):
         self.assertEqual(shapes,[(16,16,3)]*2)
         self.assertGreater(frames.get_nowait()[1],12)
         self.assertTrue(stop.is_set())
+
+    def test_live_requests_a_new_address_after_an_active_video_stalls(self):
+        import av
+        from stream_capture import SinalDeVideoPerdido
+
+        frames, audio = queue.Queue(1), queue.Queue(1)
+        stopped, finished = threading.Event(), threading.Event()
+        notes = Mock()
+        media = Midia('JB_0123-xyz', (Entrada('https://example.test/live.m3u8', protocolo='m3u8'),))
+        attempts = []
+
+        def capture(media, stop, *, com_audio):
+            attempts.append(com_audio)
+            yield av.VideoFrame(16, 16, 'yuv420p')
+            raise SinalDeVideoPerdido('Sem novos quadros')
+
+        with patch.object(main, 'capturar', side_effect=capture):
+            main.feed_local(media, frames, audio, stopped, finished=finished, notify=notes)
+
+        self.assertEqual(attempts, [True])
+        notes.assert_called_with('youtube', 'Reconectando ao mesmo vídeo')
+        self.assertTrue(finished.is_set())
 
     def test_portal_rechecks_ocr_after_all_prizes_are_present(self):
         import look

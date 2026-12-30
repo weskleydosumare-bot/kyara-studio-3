@@ -462,6 +462,12 @@ def feed_local(media,video,audio,stop,*,com_audio=True,finished=None,notify=None
             except Exception as ex:
                 log.warning("Fim da captura %s",str(ex) if isinstance(ex,ErroCaptura) else type(ex).__name__)
                 if stop.is_set():return
+                if (received_video and isinstance(ex,SinalDeVideoPerdido) and not media.local
+                        and len(media.entradas)==1 and url_do_video(media.id)):
+                    # A faixa de áudio usa a mesma entrada que perdeu o vídeo.
+                    # Deixe o supervisor renovar o endereço da transmissão.
+                    notify('youtube','Reconectando ao mesmo vídeo')
+                    return
                 if not use_audio or (received_video and not isinstance(ex,ErroCaptura)):
                     notify('youtube','Falha de captura · nova tentativa')
                     return
@@ -877,7 +883,8 @@ def live():
                                    Reader=reader,LiveVideo=media.id)
                 else:
                     capture_status(channel,capture_id,'youtube','Falha na captura · nova tentativa')
-            end=max(time.monotonic()+1,started+config.INTERVALO_LIVE)
+            interval=min(config.INTERVALO_LIVE,5) if resume else config.INTERVALO_LIVE
+            end=max(time.monotonic()+1,started+interval)
             while current_capture() and time.monotonic()<end:time.sleep(.25)
 
 

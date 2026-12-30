@@ -9,7 +9,7 @@ from threading import Event
 from stream_capture import ErroCaptura, capturar
 
 log = logging.getLogger("kyara")
-VALIDADE_HLS = 8
+VALIDADE_HLS = 2
 VALIDADE_QUADRO = 2
 
 

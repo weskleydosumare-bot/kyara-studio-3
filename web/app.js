@@ -220,17 +220,33 @@ function clearFrame(message){
  box()
  renderSignal()
 }
+async function decodeFrame(src,signal){
+ signal.throwIfAborted()
+ const candidate=new Image()
+ candidate.src=src
+ let abortDecode
+ try{
+  const cancelled=new Promise((_,reject)=>{
+   abortDecode=()=>reject(signal.reason)
+   signal.addEventListener('abort',abortDecode,{once:true})
+  })
+  await Promise.race([candidate.decode(),cancelled])
+ }finally{
+  signal.removeEventListener('abort',abortDecode)
+ }
+}
 async function image(){
  if(tab!='leitor'||!z?.Settings.Running)return
  if(frameURL&&Date.now()>=frameUntil)clearFrame('Imagem atrasada · aguardando novo quadro')
  if(frameRequest||drag)return
  const request=new AbortController()
  frameRequest=request
+ const signal=AbortSignal.any([request.signal,AbortSignal.timeout(4000)])
  let nextURL
  try{
   const query=new URLSearchParams({captura:z.CaptureID,previa:z.PreviewID||''})
   const response=await fetch('/frame.jpg?'+query,{
-   cache:'no-store',signal:AbortSignal.any([request.signal,AbortSignal.timeout(4000)]),
+   cache:'no-store',signal,
    headers:frameTag?{'If-None-Match':frameTag}:{}
   })
   if(frameRequest!==request||drag)return
@@ -238,9 +254,7 @@ async function image(){
   if(!response.ok)return
   const blob=await response.blob()
   nextURL=URL.createObjectURL(blob)
-  const candidate=new Image()
-  candidate.src=nextURL
-  await candidate.decode()
+  await decodeFrame(nextURL,signal)
   if(frameRequest!==request||drag)return
   const modified=Date.parse(response.headers.get('Last-Modified'))
   const now=Date.now()
