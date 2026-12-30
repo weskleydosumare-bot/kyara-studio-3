@@ -633,9 +633,11 @@ def testar_retomada_do_mesmo_video():
     direct='https://www.youtube.com/watch?v='+id_jb
     title='Corujinha 21h30 26/12/2026'
 
-    for action in ('retomou','encerrou','segunda queda','novo motor'):
+    for action in ('retomou','encerrou','segunda queda','novo motor','rodada concluída','fim após conclusão'):
         queries=[]
         played=[]
+        completed=action in ('rodada concluída','fim após conclusão')
+        ended=False
         snapshot=dict(
             day=lk['Day'], slots=[rio,look], focus=rio, pair=look,
             results=[dict(rio,Prize=i) for i in range(1,8)], captureID='sessao',
@@ -643,13 +645,21 @@ def testar_retomada_do_mesmo_video():
         )
         if action=='novo motor':
             snapshot['resumeLive']={'Video':id_jb,'Reader':jb,'Day':lk['Day']}
+        if completed:
+            snapshot['results'].extend(dict(look,Prize=i) for i in range(1,8))
 
         def resolve(address,*,parada,confirmar_fim=False):
+            nonlocal ended
             queries.append(address)
+            if completed and played and not ended and not confirmar_fim:
+                raise EndTest
             if address==direct:
-                from stream_capture import TransmissaoEncerrada
+                from stream_capture import TempoConsultaYouTube,TransmissaoEncerrada
                 assert confirmar_fim
-                if action=='encerrou' or action=='segunda queda' and queries.count(direct)==3:
+                if action=='rodada concluída' and queries.count(direct)==1:
+                    raise TempoConsultaYouTube
+                if action in ('encerrou','fim após conclusão') or action=='segunda queda' and queries.count(direct)==3:
+                    ended=True
                     raise TransmissaoEncerrada
                 if action=='segunda queda' and queries.count(direct)==2:
                     return None
@@ -661,7 +671,7 @@ def testar_retomada_do_mesmo_video():
 
         def play(media,channel,slot,reader,*args,**kwargs):
             played.append((media.id,reader))
-            if media.id==id_backup or action=='novo motor' or (len(played)==2 and action=='retomou'):
+            if media.id==id_backup or action=='novo motor' or (len(played)==2 and action in ('retomou','rodada concluída')):
                 raise EndTest
 
         with patch.object(main,'state',snapshot),patch.object(main,'resolver',resolve), \
@@ -671,13 +681,33 @@ def testar_retomada_do_mesmo_video():
                 main.live()
             except EndTest:
                 pass
-        assert queries.count(direct)==(3 if action=='segunda queda' else 1),queries
+        attempts={'segunda queda':3,'rodada concluída':2}
+        assert queries.count(direct)==attempts.get(action,1),queries
         assert all(felicidade not in address for address in queries),queries
         expected=[(id_jb,jb)]
         if action=='novo motor':assert queries==[direct],queries
-        if action in ('retomou','segunda queda'):expected.append((id_jb,jb))
-        if action in ('encerrou','segunda queda'):expected.append((id_backup,backup))
+        if action in ('retomou','segunda queda','rodada concluída'):expected.append((id_jb,jb))
+        if action in ('encerrou','segunda queda','fim após conclusão'):expected.append((id_backup,backup))
         assert played==expected,(action,played)
+
+
+def testar_repeticao_de_segmento_hls():
+    from types import SimpleNamespace
+    import stream_capture
+    hls=Midia('JB_0123-xyz',(stream_capture.Entrada('https://example.com/live.m3u8',protocolo='m3u8_native'),))
+    direto=Midia(hls.id,(stream_capture.Entrada('https://example.com/live.mp4'),))
+    for ajuda,suportado in [('  -seg_max_retry <int> D',True),('  -live_start_index <int> D',False)]:
+        stream_capture.suporta_repetir_segmento.cache_clear()
+        resposta=SimpleNamespace(returncode=0,stdout=ajuda)
+        with patch.object(stream_capture,'executar_consulta',return_value=resposta) as consulta:
+            for previa in (False,True):
+                cmd=stream_capture.comando_ffmpeg(hls,previa_hls=previa)
+                assert ('-seg_max_retry' in cmd)==suportado
+                if suportado:
+                    assert cmd[cmd.index('-seg_max_retry')+1]=='1'
+            assert '-seg_max_retry' not in stream_capture.comando_ffmpeg(direto)
+            consulta.assert_called_once()
+    stream_capture.suporta_repetir_segmento.cache_clear()
 
 
 def testar_partida_do_motor():
@@ -704,6 +734,7 @@ def testar_partida_do_motor():
 
 testar_prioridade_da_live()
 testar_retomada_do_mesmo_video()
+testar_repeticao_de_segmento_hls()
 testar_partida_do_motor()
 print('Programa e portais disponíveis na abertura. Prioridade ao modelo, vídeos da dupla e live em preparação.')
 

@@ -675,11 +675,18 @@ class OCRTests(unittest.TestCase):
 
     def test_hls_preview_and_ocr_start_at_the_latest_segment(self):
         import av
-        from stream_capture import capturar, comando_ffmpeg, entrada_ffmpeg
+        from stream_capture import capturar, comando_ffmpeg, entrada_ffmpeg, suporta_repetir_segmento
 
         class QuietHandler(SimpleHTTPRequestHandler):
             def log_message(self, *args):
                 pass
+
+            def do_GET(self):
+                if self.server.fail_next_segment and self.path.endswith('.ts'):
+                    self.server.fail_next_segment = False
+                    self.send_error(503)
+                    return
+                super().do_GET()
 
         with tempfile.TemporaryDirectory() as tmp:
             playlist = Path(tmp) / 'live.m3u8'
@@ -691,6 +698,7 @@ class OCRTests(unittest.TestCase):
                             '-hls_list_size', '0', '-hls_flags', 'omit_endlist', str(playlist)],
                            check=True, timeout=20)
             with ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=tmp)) as server:
+                server.fail_next_segment = False
                 thread = threading.Thread(target=server.serve_forever, daemon=True)
                 thread.start()
                 address = f'http://127.0.0.1:{server.server_port}/live.m3u8'
@@ -706,6 +714,7 @@ class OCRTests(unittest.TestCase):
                     self.assertEqual(comando_ffmpeg(mixed).count('-live_start_index'),1)
                     levels = []
                     for live_preview,with_audio in ((False,True),(False,False),(True,False)):
+                        server.fail_next_segment = suporta_repetir_segmento(config.FFMPEG)
                         started=time.monotonic()
                         first_video=None
                         received_audio=False
@@ -720,6 +729,7 @@ class OCRTests(unittest.TestCase):
                                 if first_video is not None and (not with_audio or received_audio):
                                     break
                         self.assertIsNotNone(first_video)
+                        self.assertFalse(server.fail_next_segment)
                         self.assertLess(first_video,8,'A captura esperou além do segmento mais recente')
                         self.assertEqual(received_audio,with_audio)
                     self.assertGreater(min(levels),100,levels)

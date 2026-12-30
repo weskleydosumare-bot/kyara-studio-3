@@ -785,8 +785,6 @@ def live():
             retry_at={key:due for key,due in retry_at.items() if due>started}
             candidates=[channel] if config.MODO_PLACAR else live_order(channel,snapshot)
             try:
-                if resume and resume[2] and live_complete([resume[2]]):
-                    resume=None
                 stop=threading.Event()
                 recovering=resume is not None
                 if recovering:
@@ -863,8 +861,9 @@ def live():
                         recovering=False
                         resume=None
                         continue
-                    incomplete=config.MODO_PLACAR or (slot and not live_complete([slot]))
-                    if current_capture() and incomplete and not media.local and url_do_video(media.id):
+                    # Os prêmios completos encerram a apuração. A transmissão
+                    # pode seguir no ar; uma falha da captura ainda pede o mesmo vídeo.
+                    if current_capture() and not media.local and url_do_video(media.id):
                         resume=(reader,media,slot)
                         capture_status(channel,capture_id,'youtube','Reconectando ao mesmo vídeo',
                                        Reader=reader,PreviewID=preview_id,LiveVideo=media.id)

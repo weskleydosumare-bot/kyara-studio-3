@@ -14,7 +14,16 @@ AUDIO_BYTES=AUDIO_SAMPLES*4
 
 def feed(media,video,audio,stop,*,com_audio,finished,notify,preview_file=None,preview=None):
     import config,numpy as np
-    from stream_capture import iniciar_processo,encerrar_processo,retirar_processo
+    from stream_capture import (
+        encerrar_processo, entrada_hls, iniciar_processo, retirar_processo, suporta_repetir_segmento,
+    )
+    repetir_segmento = (
+        not media.local and any(entrada_hls(entrada) for entrada in media.entradas)
+        and suporta_repetir_segmento(config.FFMPEG)
+    )
+    if stop.is_set():
+        finished.set()
+        return
     process=iniciar_processo([sys.executable,'-I',str(Path(__file__).resolve())],
         stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
         text=True,encoding='utf8',creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
@@ -36,7 +45,8 @@ def feed(media,video,audio,stop,*,com_audio,finished,notify,preview_file=None,pr
     reader=threading.Thread(target=messages,daemon=True)
     try:
         process.stdin.write(json.dumps(dict(media=asdict(media),audio=com_audio,ffmpeg=config.FFMPEG,
-            interval=config.INTERVALO_OCR,preview=str(preview_file) if preview_file else ''))+'\n')
+            interval=config.INTERVALO_OCR,repetir_segmento=repetir_segmento,
+            preview=str(preview_file) if preview_file else ''))+'\n')
         process.stdin.flush();reader.start()
         deadline=time.monotonic()+30
         while not stop.is_set() and not opened.wait(.05) and time.monotonic()<deadline:pass
@@ -95,6 +105,7 @@ def child():
     settings=json.loads(sys.stdin.readline())
     data=settings['media'];data['entradas']=tuple(Entrada(**i) for i in data['entradas'])
     config.FFMPEG=settings['ffmpeg'];config.INTERVALO_OCR=settings['interval']
+    config._REPETIR_SEGMENTO_HLS=settings['repetir_segmento']
     stop=threading.Event();attached=threading.Event();memory=None;frame_bytes=0;vcount=acount=0
     def closed():
         pending=b''
