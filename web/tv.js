@@ -38,7 +38,12 @@ function trial(z){
  return z
 }
 const player=$('#kiara')
-player.addEventListener('error',()=>{$('#portrait').hidden=true})
+const waitingVideoRetryMs = 5000
+let retryWaitingVideoAt = 0
+player.addEventListener('error',()=>{
+ $('#portrait').hidden=true
+ retryWaitingVideoAt=performance.now()+waitingVideoRetryMs
+})
 player.addEventListener('playing',()=>{$('#portrait').hidden=false})
 const waitingAudio=$('#wait-music'), obsOutput=!!window.obsstudio&&!demo&&!requested
 let original = {}
@@ -93,6 +98,10 @@ function waiting(z){
  // A árvore do vídeo permanece montada mesmo quando o relógio muda.
  const source = original.OriginalMedia && original.Present?.includes('espera.mp4')
   ? originalURL('espera.mp4') : z.VideoReady ? '/media/kiara.webm' : ''
+ if (source && obsActive && player.error && player.getAttribute('src') === source && performance.now() >= retryWaitingVideoAt) {
+  retryWaitingVideoAt=performance.now()+waitingVideoRetryMs
+  player.load()
+ }
  sourceVideo(player, source)
  if (!source) $('#portrait').hidden = true
  const region=Math.floor(z.Now/10000)%2?'LOOK':'Rio'

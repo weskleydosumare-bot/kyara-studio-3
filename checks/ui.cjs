@@ -40,6 +40,32 @@ async function test(){
   assert.equal(initial.VideoReady,!!clip)
   browser=await chromium.launch({executablePath:process.env.CHROMIUM_BIN||undefined,args:['--autoplay-policy=no-user-gesture-required']})
   const context=await browser.newContext({viewport:{width:1366,height:768}})
+  const waitingTab=await context.newPage()
+  // Clipe de teste silencioso de 32 × 40, com um segundo de vídeo.
+  const waitingClip=Buffer.from([
+   'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAI0EU2bdLpNu4tTq4QVSalmU6yBoU',
+   '27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEjTbuMU6uEHFO7a1OsggIe7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAA',
+   'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+   'AAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjEuNy4xMDNXQYxMYXZmNjEuNy4xMDNEiYhAj0AAAAAAABZUrmvIrgEA',
+   'AAAAAAA/14EBc8WI9PnG6ijd2GucgQAitZyDdW5kiIEAhoVWX1ZQOYOBASPjg4QO5rKA4JCwgSC6gSiagQJVsIRVuY',
+   'EBElTDZ0B/c3OfY8CAZ8iZRaOHRU5DT0RFUkSHjExhdmY2MS43LjEwM3Nz2mPAi2PFiPT5xuoo3dhrZ8ilRaOHRU5D',
+   'T0RFUkSHmExhdmM2MS4xOS4xMDEgbGlidnB4LXZwOWfIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDEuMDAwMDAwMDAwAB',
+   '9DtnXx54EAo62BAACAgkmDQgAB8AJ2ADgkHBhCAAAwYAAAJp///NTN/////7FMH////46HgACjk4EA+gCGAECSnABJ',
+   'QAADIAAAC3Sjk4EB9ACGAECSnABKwAADIAAAC3Sjk4EC7gCGAECSnABJwAADIAAAC3QcU7trkbuPs4EAt4r3gQHxgg',
+   'Go8IED',
+  ].join(''),'base64')
+  let videoRequests=0
+  await waitingTab.route('**/api/state',route=>route.fulfill({json:{...initial,VideoReady:true}}))
+  await waitingTab.route('**/media/kiara.webm',route=>{
+   videoRequests++
+   return videoRequests===1 ? route.abort('connectionfailed') : route.fulfill({contentType:'video/webm',body:waitingClip})
+  })
+  await waitingTab.goto(base+'/espera')
+  await waitingTab.waitForFunction(()=>document.querySelector('#kiara').error!==null)
+  await waitingTab.waitForFunction(()=>!document.querySelector('#portrait').hidden && document.querySelector('#kiara').currentTime>0,
+    null,{timeout:12000})
+  assert.ok(videoRequests>=2)
+  await waitingTab.close()
   const page=await context.newPage()
   const errors=[]
   page.on('pageerror',e=>errors.push(e.message))
