@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="br.com.kyara.studio3">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="br.com.kyara.studio3"
+    android:versionCode="2" android:versionName="3.0.3">
     <uses-permission android:name="android.permission.INTERNET"/>
     <application android:label="Kyara Studio 3" android:icon="@drawable/kyara"
         android:theme="@android:style/Theme.Material.NoActionBar"

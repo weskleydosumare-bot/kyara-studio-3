@@ -54,11 +54,13 @@ public final class MainActivity extends Activity {
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService network = Executors.newSingleThreadExecutor();
+    private final ExecutorService renderNetwork = Executors.newSingleThreadExecutor();
     private final Map<Integer, Drawable.ConstantState> icons = new LinkedHashMap<>();
     private final Set<String> videos = new HashSet<>();
     private StudioClient client;
     private JSONObject state;
     private JSONArray history;
+    private RenderFeed renderFeed;
     private TextView connection;
     private LinearLayout content;
     private LinearLayout navigation;
@@ -75,8 +77,12 @@ public final class MainActivity extends Activity {
     private boolean pending;
     private boolean online;
     private boolean destroyed;
+    private boolean renderPending;
+    private boolean renderFailed;
+    private String pcProblem = "";
     private int page;
     private final Runnable tick = this::poll;
+    private final Runnable renderTick = this::pollRender;
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -104,7 +110,7 @@ public final class MainActivity extends Activity {
         title.setPadding(dp(8), 0, 0, 0);
         heading.addView(title);
         root.addView(heading);
-        connection = text("Conecte ao computador", 13, MUTED, false);
+        connection = text("Consultando o Render…", 13, MUTED, false);
         connection.setPadding(dp(20), 0, dp(20), dp(8));
         connection.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         root.addView(connection);
@@ -117,16 +123,15 @@ public final class MainActivity extends Activity {
         navigation = row();
         navigation.setPadding(dp(4), dp(4), dp(4), dp(6));
         root.addView(navigation);
-        showPage(4);
+        showPage(0);
         operation(() -> PairingStore.load(this), stored -> {
             if (stored != null) {
                 try {
                     client = new StudioClient(stored.getString("host"), stored.getString("fingerprint"), stored.getString("token"));
                 } catch (Exception error) {
-                    connection.setText("Refaça o pareamento no computador.");
+                    pcProblem = "Refaça o pareamento no computador.";
                 }
             }
-            showPage(client == null ? 4 : 0);
         });
     }
 
@@ -134,12 +139,14 @@ public final class MainActivity extends Activity {
         super.onStart();
         active = true;
         if (!pending) poll();
+        pollRender();
         if (page == 0 && state != null) refreshLive(true);
     }
 
     @Override protected void onStop() {
         active = false;
         ui.removeCallbacks(tick);
+        ui.removeCallbacks(renderTick);
         detachPortrait();
         super.onStop();
     }
@@ -148,6 +155,7 @@ public final class MainActivity extends Activity {
         destroyed = true;
         ui.removeCallbacksAndMessages(null);
         network.shutdownNow();
+        renderNetwork.shutdownNow();
         super.onDestroy();
     }
 
@@ -203,19 +211,59 @@ public final class MainActivity extends Activity {
                 if (destroyed) return;
                 pending = false;
                 if (client == target) {
+                    boolean wasOnline = online;
                     online = reply != null;
+                    pcProblem = online ? "" : message;
                     if (reply != null) {
                         state = reply.optJSONObject("studio");
-                        connection.setText("Conectado ao PC  ·  " + state.optString("Clock") + " BRT");
-                    } else connection.setText(message);
-                    connection.setTextColor(online ? MINT : GOLD);
-                    if (page == 0) refreshLive(false);
-                    else if (page == 1) refreshAgenda(false);
-                    else if (page == 4) refreshControls(false);
+                        stopRender();
+                    } else if (wasOnline) pollRender();
+                    refreshSource();
                 }
                 schedule(online ? 850 : 3000);
             });
         });
+    }
+
+    private void pollRender() {
+        ui.removeCallbacks(renderTick);
+        if (!active || online || renderPending) return;
+        renderPending = true;
+        renderNetwork.execute(() -> {
+            RenderFeed feed = null;
+            try { feed = RenderFeed.fetch(); }
+            catch (Exception ignored) { }
+            RenderFeed reply = feed;
+            ui.post(() -> {
+                renderPending = false;
+                if (destroyed || online) return;
+                renderFeed = reply;
+                renderFailed = reply == null;
+                refreshSource();
+                if (active) ui.postDelayed(renderTick, 15_000);
+            });
+        });
+    }
+
+    private void stopRender() {
+        ui.removeCallbacks(renderTick);
+        renderFeed = null;
+        renderFailed = false;
+    }
+
+    private void refreshSource() {
+        if (online) {
+            connection.setText("Conectado ao PC  ·  " + state.optString("Clock") + " BRT");
+        } else if (renderFeed != null) {
+            connection.setText("Render  ·  Consulta " + renderFeed.checkedAt + " BRT");
+        } else {
+            connection.setText(renderFailed ? "Render indisponível. Tentando novamente…" : "Consultando o Render…");
+        }
+        connection.setTextColor(online || renderFeed != null ? MINT : GOLD);
+        if (page == 0) refreshLive(false);
+        else if (page == 1) refreshAgenda(false);
+        else if (page == 2) refreshHistory(false);
+        else if (page == 4) refreshControls(false);
     }
 
     private int dp(int size) { return Math.round(size * getResources().getDisplayMetrics().density); }
@@ -280,7 +328,7 @@ public final class MainActivity extends Activity {
         scroll.scrollTo(0, 0);
         if (page == 0) refreshLive(true);
         if (page == 1) refreshAgenda(true);
-        if (page == 2) showHistory();
+        if (page == 2) refreshHistory(true);
         if (page == 3) showPicks();
         if (page == 4) refreshControls(true);
     }
@@ -309,6 +357,11 @@ public final class MainActivity extends Activity {
 
     private void refreshLive(boolean force) {
         if (score == null) { score = column(); content.addView(score); }
+        if (!online) {
+            detachPortrait();
+            showRender(score, "Últimos resultados do Render", false, force);
+            return;
+        }
         boolean hidden = online && state != null && (state.optBoolean("Paused") || state.optBoolean("HidePrizes"));
         boolean results = online && state != null && "resultados".equals(state.optString("Scene"));
         boolean paused = online && state != null && state.optBoolean("Paused");
@@ -323,11 +376,7 @@ public final class MainActivity extends Activity {
         if (!force && key.equals(rendered)) return;
         rendered = key;
         score.removeAllViews();
-        if (!online || state == null) {
-            card(score, "Aguardando a central").addView(text("Os resultados aparecem ao conectar a Kyara do PC.", 14, MUTED, false));
-            if (client == null) score.addView(button("Conectar ao PC", () -> showPage(4)));
-            return;
-        }
+        if (state == null) return;
         if (paused) {
             card(score, "Exibição pausada").addView(text("A coleta continua no computador.", 14, MUTED, false));
             return;
@@ -404,13 +453,28 @@ public final class MainActivity extends Activity {
     }
 
     private void refreshAgenda(boolean force) {
+        if (!online) {
+            if (!renderChanged("agenda", force)) return;
+            content.removeAllViews();
+            LinearLayout box = card(content, "Agenda do Render");
+            if (renderFeed == null) {
+                box.addView(text(renderMessage(), 14, MUTED, false));
+            } else if (renderFeed.agenda.isEmpty()) {
+                box.addView(text("Agenda indisponível no Render.", 14, MUTED, false));
+            } else {
+                for (RenderFeed.Draw draw : renderFeed.agenda) {
+                    box.addView(text(draw.date + "  ·  " + draw.label, 15, TEXT, false));
+                }
+            }
+            return;
+        }
         JSONArray schedule = array(state, "Schedule");
         String key = online + "|" + schedule;
         if (!force && key.equals(rendered)) return;
         rendered = key;
         content.removeAllViews();
         LinearLayout box = card(content, "Agenda");
-        if (!online || schedule.length() == 0) box.addView(text("Aguardando agenda da central.", 14, MUTED, false));
+        if (schedule.length() == 0) box.addView(text("Aguardando agenda da central.", 14, MUTED, false));
         else for (int i = 0; i < schedule.length(); i++) {
             JSONObject slot = schedule.optJSONObject(i);
             if (slot == null) continue;
@@ -420,10 +484,18 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void showHistory() {
+    private void refreshHistory(boolean force) {
+        if (!online) {
+            showRender(content, "Histórico do Render", true, force);
+            return;
+        }
+        String key = "pc|histórico|" + history;
+        if (!force && key.equals(rendered)) return;
+        rendered = key;
+        content.removeAllViews();
         LinearLayout box = card(content, "Histórico do PC");
         box.addView(button("Consultar últimos 30 dias", () -> {
-            if (client == null) { showPage(4); return; }
+            if (!online || client == null) return;
             StudioClient target = client;
             operation(() -> target.call("/operacao/historico", null), reply -> {
                 history = reply.optJSONArray("results");
@@ -443,10 +515,51 @@ public final class MainActivity extends Activity {
                 .thenComparing(r -> r.optString("Name")).thenComparingInt(r -> r.optInt("Prize")));
         String prior = "";
         for (JSONObject result : ordered) {
-            String key = result.optString("Day") + "  ·  " + result.optString("Name") + "  ·  " + result.optString("Time");
-            if (!key.equals(prior)) { box.addView(text(key, 15, MINT, true)); prior = key; }
+            String draw = result.optString("Day") + "  ·  " + result.optString("Name") + "  ·  " + result.optString("Time");
+            if (!draw.equals(prior)) { box.addView(text(draw, 15, MINT, true)); prior = draw; }
             box.addView(text(result.optInt("Prize") + "º  " + result.optString("Number") + "  ·  " +
                     result.optString("Origin"), 14, TEXT, false));
+        }
+    }
+
+    private boolean renderChanged(String view, boolean force) {
+        String key = "render|" + view + "|" + (renderFeed == null ? renderFailed : renderFeed.revision);
+        if (!force && key.equals(rendered)) return false;
+        rendered = key;
+        return true;
+    }
+
+    private String renderMessage() {
+        return renderFailed ? "Consulta indisponível. Tentando novamente." : "Buscando dados no Render.";
+    }
+
+    private void showRender(LinearLayout parent, String heading, boolean past, boolean force) {
+        if (!renderChanged(heading, force)) return;
+        parent.removeAllViews();
+        LinearLayout header = card(parent, heading);
+        if (renderFeed == null) {
+            header.addView(text(renderMessage(), 14, MUTED, false));
+            return;
+        }
+        List<RenderFeed.Draw> draws = past ? renderFeed.history : renderFeed.live;
+        if (!past && draws.isEmpty() && !renderFeed.history.isEmpty()) {
+            draws = renderFeed.history.subList(0, 1);
+        }
+        if (draws.isEmpty()) {
+            header.addView(text("Nenhum resultado disponível no Render.", 14, MUTED, false));
+        }
+        for (RenderFeed.Draw draw : draws) {
+            LinearLayout box = card(parent, draw.label);
+            box.addView(text(draw.date, 14, MUTED, false));
+            for (int i = 0; i < draw.prizes.size(); i++) {
+                LinearLayout line = row();
+                line.setMinimumHeight(dp(36));
+                line.addView(text((i + 1) + "º", 13, MUTED, false), new LinearLayout.LayoutParams(dp(35), -2));
+                String number = draw.prizes.get(i);
+                line.addView(text(number.isEmpty() ? "–––" : number, 18, i == 0 ? GOLD : TEXT, true));
+                box.addView(line);
+            }
+            if (!draw.status.isEmpty()) box.addView(text(draw.status, 13, MUTED, false));
         }
     }
 
@@ -514,15 +627,18 @@ public final class MainActivity extends Activity {
 
     private void refreshControls(boolean force) {
         JSONObject systems = state == null ? null : state.optJSONObject("Status");
-        String key = (client != null) + "|" + online + "|" + systems + "|" +
+        String key = (client != null) + "|" + online + "|" + pcProblem + "|" + systems + "|" +
                 (state == null ? "" : state.optBoolean("Paused") + "|" + state.optString("Mode"));
         if (!force && key.equals(rendered)) return;
         rendered = key;
         content.removeAllViews();
         LinearLayout pc = card(content, "Conexão com o computador");
-        if (client == null) pc.addView(button("Conectar ao PC", this::pair));
-        else {
-            pc.addView(text(online ? "Kyara Studio 3 conectada" : "Reconectando ao PC", 15, online ? TEXT : GOLD, false));
+        if (client == null) {
+            if (!pcProblem.isEmpty()) pc.addView(text(pcProblem, 14, GOLD, false));
+            pc.addView(button("Conectar ao PC", this::pair));
+        } else {
+            String status = pcProblem.isEmpty() ? "Reconectando ao PC" : pcProblem;
+            pc.addView(text(online ? "Kyara Studio 3 conectada" : status, 15, online ? TEXT : GOLD, false));
             pc.addView(button("Esquecer aparelho", () -> new AlertDialog.Builder(this)
                     .setTitle("Esquecer pareamento").setMessage("Para cancelar também o acesso, revogue este aparelho no painel do PC.")
                     .setNegativeButton("Cancelar", null).setPositiveButton("Esquecer", (d, which) -> {
@@ -532,7 +648,9 @@ public final class MainActivity extends Activity {
                         history = null;
                         draft = null; draftDay = null; draftRevision = null; draftField = null;
                         online = false;
-                        connection.setText("Conecte ao computador");
+                        pcProblem = "";
+                        if (renderFeed == null) pollRender();
+                        refreshSource();
                         showPage(4);
                     }).show()));
         }
@@ -592,6 +710,8 @@ public final class MainActivity extends Activity {
                         client = (StudioClient) result[0];
                         state = ((JSONObject) result[1]).optJSONObject("studio");
                         online = true;
+                        pcProblem = "";
+                        stopRender();
                         connection.setText("Conectado à Kyara Studio 3");
                         showPage(0);
                     });
