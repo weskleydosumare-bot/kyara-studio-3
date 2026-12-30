@@ -588,7 +588,7 @@ class OCRTests(unittest.TestCase):
             if on_read is not None:on_read(slots[0],reading)
             return [reading]
         reader.read_all.side_effect=read
-        def feed(media,video,audio,stop,*,com_audio,finished,notify,preview,preview_file=None):
+        def feed(media,video,audio,stop,*,com_audio,finished,notify,preview=None,preview_file=None):
             for index,frame in enumerate(frames):
                 video.put((frame,index,time.monotonic()),timeout=3)
             finished.set()
@@ -610,7 +610,7 @@ class OCRTests(unittest.TestCase):
         kind=CHANNELS[2]
         snapshot={'day':DAY,'slots':[RIO,LOOK], 'results':[],
                   'prefs':{'Running':True,'Channel':kind,'Crop':None,'Voice':False}}
-        def feed(media,video,audio,stop,*,com_audio,finished,notify,preview,preview_file=None):
+        def feed(media,video,audio,stop,*,com_audio,finished,notify,preview=None,preview_file=None):
             self.assertFalse(com_audio)
             preview(image)
             video.put((image,1,time.monotonic()))

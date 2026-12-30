@@ -190,8 +190,10 @@ Na aba **Android e visual**, ative a conexão e gere um código para o endereço
 
 O Android usa os resultados publicados pela central, inclusive rodadas parciais, e a mesma lista de **Meus palpites**. O histórico consulta os resultados salvos no perfil. A edição detecta mudanças feitas no PC desde que o texto foi carregado. O menu **Central** confirma ações na exibição e mostra o estado informado pelo OCR e pelo OBS.
 
+Quando o PC estiver desligado, fora da rede ou ainda sem pareamento, o Android consulta o mesmo servidor público no Render usado pelos APKs anteriores. As abas **Ao vivo**, **Agenda** e **Histórico** mostram os dados que o servidor disponibiliza, com a origem e a data de cada rodada. O app volta automaticamente aos dados da central quando reencontra o PC pareado. Os comandos do OBS e a edição de palpites usam a conexão privada com o PC.
+
 Na mesma aba do PC, selecione um dos APKs da Kiara para importar vídeos, ilustrações e áudio para o perfil. As vinhetas podem ser assistidas em prévia. O vídeo da espera e as ilustrações entram na saída ao ativar as mídias importadas. O áudio original na espera tem uma opção própria e funciona quando não há uma faixa carregada na configuração de música.
 
-O código está em `android/`. O APK público usa a interface nativa da Kyara Studio 3 e roda no Android 8.0 ou mais recente. A conexão requer a versão da central do Windows que inclui a aba **Android e visual**.
+O código está em `android/`. O APK público usa a interface nativa da Kyara Studio 3 e roda no Android 8.0 ou mais recente. O pareamento requer a versão da central do Windows que inclui a aba **Android e visual**.
 
 Para compilar, use a plataforma Android 35, os Build Tools 35, Java e um certificado próprio de assinatura. Configure as variáveis indicadas em [android/build.sh](android/build.sh) e execute `bash android/build.sh caminho/Kyara-Studio-3.apk`. Para incluir mídias de um APK original em um build de uso privado, informe seu caminho antes do arquivo de saída. Os APKs, as mídias particulares e as chaves de assinatura ficam fora do código-fonte.
