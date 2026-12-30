@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
+from functools import lru_cache
 from threading import Event, Thread, Lock
 from urllib.parse import urlsplit, urlunsplit
 
@@ -233,6 +234,19 @@ def suporta_previa_hls(midia):
     return entrada_hls(midia.entradas[0])
 
 
+@lru_cache(maxsize=4)
+def suporta_repetir_segmento(ffmpeg):
+    try:
+        ajuda = executar_consulta(
+            [ffmpeg, "-hide_banner", "-h", "demuxer=hls"], timeout=3,
+            text=True, encoding="utf-8", errors="replace",
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+    except (OSError, subprocess.TimeoutExpired, ErroCaptura):
+        return False
+    return ajuda.returncode == 0 and bool(re.search(r"(?m)^\s*-seg_max_retry\s", ajuda.stdout))
+
+
 def comando_ffmpeg(midia, *, apenas_video=False, com_audio=True, tempo_real=False, previa_hls=False):
     comando = [config.FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin"]
     if previa_hls and not suporta_previa_hls(midia):
@@ -245,6 +259,11 @@ def comando_ffmpeg(midia, *, apenas_video=False, com_audio=True, tempo_real=Fals
             # Decodificar poucos quadros em paralelo evita esperar além do
             # segmento disponível para entregar o primeiro quadro ao leitor.
             comando += ["-live_start_index", "-1", "-threads", "2"]
+            repetir = getattr(config, "_REPETIR_SEGMENTO_HLS", None)
+            if repetir is None:
+                repetir = suporta_repetir_segmento(config.FFMPEG)
+            if repetir:
+                comando += ["-seg_max_retry", "1"]
         comando += entrada_ffmpeg(entrada, midia.local)
     fps = 2 if previa_hls else 1 / config.INTERVALO_OCR
     comando += ["-map", "0:v:0", "-filter:v", f"fps={fps}",
