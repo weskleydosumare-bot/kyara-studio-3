@@ -6,6 +6,11 @@ on:
     paths:
       - android/**
       - checks/homologar_android.py
+      - checks/render_daily_test.py
+      - checks/homologar_render_android.py
+      - motor/render_daily.py
+      - motor/rio.py
+      - motor/look.py
       - '**.go'
       - go.*
       - .github/workflows/homologacao-android.yml
@@ -40,6 +45,17 @@ jobs:
           javac -encoding UTF-8 -cp "$json" -d "$RUNNER_TEMP" \
             android/app/src/main/java/br/com/kyara/studio3/RenderFeed.java android/checks/RenderFeedTest.java
           java -cp "$RUNNER_TEMP:$json" br.com.kyara.studio3.RenderFeedTest
+      - name: Validar coleta diária no servidor
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/render-tests"
+          python="$RUNNER_TEMP/render-tests/bin/python"
+          "$python" -m pip install 'lxml>=5,<7'
+          "$python" checks/render_daily_test.py
+          mkdir -p build/android-evidencias
+          "$python" checks/render_daily_test.py --android-fixture build/android-evidencias/render-rio-look-ensaio.json
+          "$python" checks/homologar_render_android.py prepare \
+            build/android-evidencias/render-rio-look-ensaio.json "$RUNNER_TEMP/android-render-ensaio"
       - name: Preparar SDK e emulador
         shell: bash
         run: |
@@ -75,6 +91,19 @@ jobs:
             --ks-pass pass:teste-apk-ci --v4-signing-enabled false \
             --out build/kyara-teste.apk build/kyara-alinhado.apk
           "$tools/apksigner" verify build/kyara-teste.apk
+          KYARA_ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar" \
+          KYARA_ANDROID_TOOLS="$tools" \
+            bash "$RUNNER_TEMP/android-render-ensaio/build.sh" --sem-assinar build/kyara-render-ensaio-base.apk
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/kyara-teste.p12" \
+            --ks-pass pass:teste-apk-ci --v4-signing-enabled false \
+            --out build/kyara-render-ensaio.apk build/kyara-render-ensaio-base.apk
+          curl --fail --location --silent --show-error --retry 3 \
+            https://github.com/weskleydosumare-bot/kyara-studio-3/releases/download/android-v3.0.3/Kyara-Studio-3-Android.apk \
+            --output build/kyara-303-publicado.apk
+          printf '%s  %s\n' 55f00c89a2ba53cc736ee9ed637cef16bbd30df33ce654ff2cd423f060e28d73 \
+            build/kyara-303-publicado.apk | sha256sum --check
+          "$tools/apksigner" verify --print-certs build/kyara-303-publicado.apk \
+            | grep -F 'SHA-256 digest: 19808fa9004cde714b4bbdf1eef88ba0210d61c68976ba02ddd2defda3960b75'
           go test -c -o build/central-ensaio .
       - name: Testar APK com o Render e a central
         shell: bash
@@ -89,6 +118,13 @@ jobs:
           adb shell wm density 440
           adb shell input keyevent 82
           python3 checks/homologar_android.py build/central-ensaio build/kyara-teste.apk build/android-evidencias
+          adb uninstall br.com.kyara.studio3
+          adb install build/kyara-303-publicado.apk
+          python3 checks/homologar_render_android.py published build/android-evidencias
+          adb uninstall br.com.kyara.studio3
+          adb install build/kyara-render-ensaio.apk
+          python3 checks/homologar_render_android.py capture \
+            build/android-evidencias/render-rio-look-ensaio.json build/android-evidencias
       - uses: actions/upload-artifact@v6
         if: always()
         with:
