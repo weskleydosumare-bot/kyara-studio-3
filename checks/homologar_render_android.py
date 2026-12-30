@@ -7,7 +7,7 @@ from pathlib import Path
 import shutil
 from urllib.request import urlopen
 
-from homologar_android import PACKAGE, RENDER_STATE, adb, render_connected, screen, visible, wait_for
+from homologar_android import PACKAGE, RENDER_STATE, adb, render_connected, screen, tap, visible, wait_for
 
 
 def prepare(fixture, copy):
@@ -47,19 +47,34 @@ def capture(fixture, evidence):
 
 
 def capture_published(evidence):
-    adb("shell", "wm", "density", "350")
-    launch()
-    visible("Últimos resultados do Render")
     with urlopen(RENDER_STATE, timeout=20) as response:
         state = json.load(response)
-    draws = [row for row in state["live"] if row["game"] in {"rio", "look"}]
-    assert {row["game"] for row in draws} == {"rio", "look"}, "Rio e LOOK ausentes na produção"
+    assert state["ready"] and state["service"] == "kiara-online"
+    games = {"rio", "look"}
+    draws = [row for row in state["live"] if row["game"] in games]
+    archived = {row["game"] for row in draws} != games
+    if archived:
+        latest = {}
+        for row in state["history"]:
+            if row["game"] in games:
+                latest.setdefault(row["game"], row)
+        draws = list(latest.values())
+    withdrawals = {tuple(draw) for draw in state.get("withdrawals", [])}
+    assert {row["game"] for row in draws} == games, "Rio e LOOK ausentes na produção"
+    assert all((row["game"], row["draw_at"]) not in withdrawals for row in draws)
     assert all(len(row["prizes"]) == 7 and all(row["prizes"]) for row in draws)
+
+    adb("shell", "wm", "density", "290" if archived else "350")
+    launch()
+    heading = "Histórico do Render" if archived else "Últimos resultados do Render"
+    if archived:
+        tap("Histórico")
+    visible(heading)
     expected = Counter(row["label"] for row in draws)
     expected.update(number for row in draws for number in row["prizes"])
     wait_for(lambda: not (expected - Counter(node.get("text") for node in screen())), seconds=40)
     (evidence / "android-303-render-publicado.png").write_bytes(adb("exec-out", "screencap", "-p"))
-    report = {"endpoint": RENDER_STATE, "checked_at": state["checked_at"], "resultados": draws}
+    report = {"endpoint": RENDER_STATE, "checked_at": state["checked_at"], "tela": heading, "resultados": draws}
     (evidence / "render-producao-apk-303.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
 
