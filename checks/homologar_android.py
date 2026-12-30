@@ -77,8 +77,18 @@ def smoke(info, evidence):
             return json.load(response)
 
     assert not call("/api/mobile")["enabled"]
-    adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
-    visible("KYARA STUDIO 3")
+    adb("shell", "input", "keyevent", "WAKEUP")
+    adb("shell", "wm", "dismiss-keyguard")
+    adb("shell", "input", "keyevent", "HOME")
+    time.sleep(3)
+    started = adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
+    print(started.decode("utf-8", "replace"), flush=True)
+    try:
+        wait_for(lambda: find_node("KYARA STUDIO 3") is not None, seconds=55)
+    except AssertionError:
+        (evidence / "android-inicializacao.png").write_bytes(adb("exec-out", "screencap", "-p"))
+        (evidence / "android-inicializacao.log").write_bytes(adb("logcat", "-d", "-t", "160"))
+        raise
     render_connected()
     visible("Últimos resultados do Render")
     with urlopen(Request(RENDER_STATE, headers={"Accept": "application/json"}), timeout=22) as response:
