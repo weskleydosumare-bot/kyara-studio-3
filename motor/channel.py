@@ -91,8 +91,9 @@ def background_flags():
 
 def catalog(channel, *, parada=None):
     from stream_capture import executar_consulta
+    # A agenda consulta só os vídeos recentes para não disputar tempo com o leitor ao vivo.
     result=executar_consulta([sys.executable,'-m','yt_dlp','--ignore-config','--no-warnings','--flat-playlist',
-        '--playlist-end','120','--dump-single-json','--socket-timeout','6','--extractor-retries','0','--retries','0',
+        '--playlist-end','45','--dump-single-json','--socket-timeout','6','--extractor-retries','0','--retries','0',
         '--extractor-args','youtube:lang=pt','--','https://www.youtube.com/'+channel+'/streams'],
         parada=parada,creationflags=background_flags(),timeout=40)
     if result is None:return []
