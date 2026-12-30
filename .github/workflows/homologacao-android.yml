@@ -116,15 +116,17 @@ jobs:
           timeout 240 bash -c 'until [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" == 1 ]]; do sleep 2; done'
           adb shell wm size 1080x2400
           adb shell wm density 440
+          adb shell input keyevent 224
           adb shell input keyevent 82
-          python3 checks/homologar_android.py build/central-ensaio build/kyara-teste.apk build/android-evidencias
-          adb uninstall br.com.kyara.studio3
           adb install build/kyara-303-publicado.apk
           python3 checks/homologar_render_android.py published build/android-evidencias
           adb uninstall br.com.kyara.studio3
           adb install build/kyara-render-ensaio.apk
           python3 checks/homologar_render_android.py capture \
             build/android-evidencias/render-rio-look-ensaio.json build/android-evidencias
+          adb uninstall br.com.kyara.studio3
+          adb shell wm density 440
+          python3 checks/homologar_android.py build/central-ensaio build/kyara-teste.apk build/android-evidencias
       - uses: actions/upload-artifact@v6
         if: always()
         with:

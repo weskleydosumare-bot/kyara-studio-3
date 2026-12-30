@@ -124,7 +124,7 @@ def smoke(info, evidence):
     except AssertionError as error:
         entered = entered_code()
         raise AssertionError(f"O emulador digitou {len(entered)} dos {len(code)} caracteres do pareamento.") from error
-    if b"mInputShown=true" in adb("shell", "dumpsys", "input_method"):
+    if find_node("android:id/button1", "resource-id") is None:
         adb("shell", "input", "keyevent", "BACK")
     tap("android:id/button1", "resource-id")
     try:
