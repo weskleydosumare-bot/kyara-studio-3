@@ -1,4 +1,4 @@
-import {$, animals, date, esc, face, html, key, pad} from './core.js'
+import {$, animals, date, downloadText, esc, face, html, key, pad} from './core.js'
 
 const filter = $('#result-filter')
 const download = $('#result-export')
@@ -88,11 +88,7 @@ function exportText() {
   lines.push('', rows[0].Name + ' · ' + rows[0].Time)
   for (const r of rows) lines.push(`${r.Prize}º · ${r.Number} · ${pad(r.Group)} ${animals[r.Group]} · ${r.Origin}`)
  }
- const link = document.createElement('a')
- link.href = URL.createObjectURL(new Blob([lines.join('\r\n') + '\r\n'], {type:'text/plain;charset=utf-8'}))
- link.download = 'kyara-resultados-' + day + '.txt'
- link.click()
- setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+ downloadText('kyara-resultados-' + day + '.txt', lines.join('\r\n') + '\r\n')
 }
 
 function options(select, label, slots) {

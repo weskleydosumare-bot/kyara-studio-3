@@ -12,7 +12,8 @@ func TestMusicLifecycle(t *testing.T) {
 	s := &Studio{Data: defaults(), dir: t.TempDir(), address: "127.0.0.1:18863", status: map[string]string{}}
 	routes := s.routes()
 	origin := "http://" + s.address
-	wav := "RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x80\x3e\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00"
+	// Silêncio PCM mono, 8 kHz, 16 bits, 100 ms.
+	wav := "RIFF\x64\x06\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x80\x3e\x00\x00\x02\x00\x10\x00data\x40\x06\x00\x00" + strings.Repeat("\x00", 1600)
 	post := func(route, source, contentType, body string) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest("POST", origin+route, strings.NewReader(body))

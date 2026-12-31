@@ -42,3 +42,11 @@ export function picksPage(data,preview=false){
  const index=Math.floor(data.Now/12000)%pages
  return {values:values.slice(index*4,index*4+4),index:index+1,pages}
 }
+
+export function downloadText(filename, text) {
+ const link = document.createElement('a')
+ link.href = URL.createObjectURL(new Blob([text], {type:'text/plain;charset=utf-8'}))
+ link.download = filename
+ link.click()
+ setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}

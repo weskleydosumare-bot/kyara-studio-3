@@ -279,20 +279,25 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 			err = s.undoGuessSheet(a.GuessDate, a.GuessRevision, now)
 		case "guess-restore":
 			err = s.restoreGuessSheet(a.GuessDate, a.GuessRevision, a.GuessTarget, now)
-		case "music":
+		case "music", "remove-music":
 			v := s.Music
+			if a.Music.ID != "" && a.Music.ID != v.ID {
+				http.Error(w, musicChanged, http.StatusConflict)
+				return
+			}
+			if a.Op == "remove-music" {
+				err = s.saveMusic(Music{Volume: v.Volume})
+				if err == nil && v.ID != "" {
+					_ = os.Remove(s.musicPath(v.ID))
+				}
+				break
+			}
 			if a.Music.Volume < 0 || a.Music.Volume > 100 || a.Music.Enabled && v.ID == "" {
 				err = errors.New("Confira a faixa e o volume da música.")
 				break
 			}
 			v.Volume, v.Enabled = a.Music.Volume, a.Music.Enabled
 			err = s.saveMusic(v)
-		case "remove-music":
-			v := s.Music
-			err = s.saveMusic(Music{Volume: v.Volume})
-			if err == nil && v.ID != "" {
-				_ = os.Remove(s.musicPath(v.ID))
-			}
 		case "remove":
 			for i, g := range s.Guesses {
 				if g.ID == a.ID {

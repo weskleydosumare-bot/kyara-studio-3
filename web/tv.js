@@ -14,7 +14,7 @@ function review(z){
  return z
 }
 const start=Date.now();
-let seen=new Set(),until=0,first=true,previous=0;
+let seen=new Set(),until=0,first=true,previous=0,seenDay,activeWin;
 $('#logo').innerHTML=brand
 $('#sample').hidden=!demo
 function trial(z){
@@ -38,11 +38,11 @@ function trial(z){
  return z
 }
 const player=$('#kiara')
-const waitingVideoRetryMs = 5000
+const waitingMediaRetryMs = 5000
 let retryWaitingVideoAt = 0
 player.addEventListener('error',()=>{
  $('#portrait').hidden=true
- retryWaitingVideoAt=performance.now()+waitingVideoRetryMs
+ retryWaitingVideoAt=performance.now()+waitingMediaRetryMs
 })
 player.addEventListener('playing',()=>{$('#portrait').hidden=false})
 const waitingAudio=$('#wait-music'), obsOutput=!!window.obsstudio&&!demo&&!requested
@@ -65,12 +65,17 @@ function sourceVideo(video, src) {
 }
 const resultsVideo = $('#kiara-resultados')
 let obsActive=true, audioAllowed=false, musicId='', track, startingAudio
+let retryWaitingAudioAt=0
+waitingAudio.addEventListener('error',()=>{
+ retryWaitingAudioAt=performance.now()+waitingMediaRetryMs
+})
 function syncWaitingAudio(){
  if(!obsOutput)return
  const builtin = !track?.ID && original.Ambient && original.OriginalMedia && original.Present?.includes('ambiente.wav')
  const nextMusic = builtin ? originalURL('ambiente.wav') : track?.ID || ''
  if(nextMusic!==musicId){
   musicId=nextMusic
+  retryWaitingAudioAt=0
   waitingAudio.pause()
   if(builtin)waitingAudio.src=musicId
   else if(musicId)waitingAudio.src=`/media/musica?faixa=${encodeURIComponent(musicId)}`
@@ -78,6 +83,11 @@ function syncWaitingAudio(){
  }
  if(!audioAllowed||!obsActive||!musicId||(!builtin&&!track.Enabled)){waitingAudio.pause();return}
  waitingAudio.volume=Math.max(0,Math.min(1,builtin ? .18 : Number(track.Volume)/100||0))
+ if(waitingAudio.error){
+  if(performance.now()<retryWaitingAudioAt)return
+  retryWaitingAudioAt=performance.now()+waitingMediaRetryMs
+  waitingAudio.load()
+ }
  if(waitingAudio.paused&&!startingAudio){
   startingAudio=waitingAudio.play().catch(()=>{}).finally(()=>{startingAudio=null})
  }
@@ -99,7 +109,7 @@ function waiting(z){
  const source = original.OriginalMedia && original.Present?.includes('espera.mp4')
   ? originalURL('espera.mp4') : z.VideoReady ? '/media/kiara.webm' : ''
  if (source && obsActive && player.error && player.getAttribute('src') === source && performance.now() >= retryWaitingVideoAt) {
-  retryWaitingVideoAt=performance.now()+waitingVideoRetryMs
+  retryWaitingVideoAt=performance.now()+waitingMediaRetryMs
   player.load()
  }
  sourceVideo(player, source)
@@ -138,16 +148,28 @@ function result(z){
  <article class="table">${Array.from({length:6},(_,k)=>{let p=get(k+2);return `<div class="entry"><small>${k+2}º</small><b>${p?p.Number:'––––'}</b>${p?face(p.Group):'<i></i>'}<span>${p?pad(p.Group)+' · '+animals[p.Group]:'Aguardando'}</span></div>`}).join('')}</article></div>`
 }
 function bingo(z){
- let wins=z.Hits.filter(h=>h.Bingo&&(!z.Focus||key(h.Result)==key(z.Focus)||z.Pair&&key(h.Result)==key(z.Pair)))
- const fresh=wins.filter(h=>!seen.has([key(h.Result),h.Result.Prize,h.Result.At,h.Guess.Kind,h.Guess.Value].join('/'))&&z.Now-h.Result.At<10000&&h.Result.Origin!='Arquivo do canal')
- if((!first&&fresh.length)||(first&&demo=='bingo')){
- let h=fresh[0]||wins[0]
- $('#win').innerHTML=`<div class="burst"></div>${face(h.Result.Group)}<div><h3>${esc(h.Result.Name)} • ${h.Result.Prize}º prêmio • ${h.Result.Number}</h3><strong>BINGO!</strong><b>${h.Guess.Kind} · ${guess(h.Guess)}</b></div>`
- $('#win').hidden=false;until=Date.now()+6500
- if(z.Settings.Alert&&window.self==window.top)new Audio(original.OriginalMedia&&original.Present?.includes('bingo.wav')?originalURL('bingo.wav'):'/bingo.wav').play().catch(()=>{})
+ if(seenDay!==z.Day){seen.clear();seenDay=z.Day}
+ const wins=z.Hits.filter(h=>h.Bingo&&(!z.Focus||key(h.Result)===key(z.Focus)||z.Pair&&key(h.Result)===key(z.Pair)))
+ const id=h=>[key(h.Result),h.Result.Prize,h.Result.At,h.Guess.Kind,h.Guess.Value].join('/')
+ // A combinação só existe quando a última posição necessária é publicada.
+ const fresh=wins.find(h=>{
+  if(seen.has(id(h)))return false
+  const parts=h.Prizes ? z.Results.filter(r=>key(r)===key(h.Result)&&h.Prizes.includes(r.Prize)) : [h.Result]
+  if(h.Prizes&&parts.length!==h.Prizes.length)return false
+  if(parts.some(r=>r.Origin==='Arquivo do canal'||r.Origin?.endsWith(' · arquivo')))return false
+  return z.Now-Math.max(...parts.map(r=>r.At))<10000
+ })
+ if((!first&&fresh)||(first&&demo==='bingo')){
+  const h=fresh||wins[0]
+  activeWin=id(h)
+  const prizes=h.Prizes ? h.Prizes.map(n=>n+'º').join(' + ')+' prêmios' : h.Result.Prize+'º prêmio • '+h.Result.Number
+  $('#win').innerHTML=`<div class="burst"></div>${face(h.Result.Group)}<div><h3>${esc(h.Result.Name)} • ${esc(prizes)}</h3><strong>BINGO!</strong><b>${esc(h.Guess.Kind)} · ${esc(guess(h.Guess))}</b></div>`
+  $('#win').hidden=false
+  until=Date.now()+6500
+  if(z.Settings.Alert&&window.self===window.top)new Audio(original.OriginalMedia&&original.Present?.includes('bingo.wav')?originalURL('bingo.wav'):'/bingo.wav').play().catch(()=>{})
  }
- for(let h of wins)seen.add([key(h.Result),h.Result.Prize,h.Result.At,h.Guess.Kind,h.Guess.Value].join('/'))
- if(Date.now()>until)$('#win').hidden=true
+ for(const hit of wins)seen.add(id(hit))
+ if(Date.now()>until||!wins.some(hit=>id(hit)===activeWin))$('#win').hidden=true
  first=false
 }
 const prizeTicker=$('#first-prize-ticker')

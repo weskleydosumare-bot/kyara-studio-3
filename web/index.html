@@ -28,7 +28,7 @@
 <section id="palpites" hidden><div class="layout picks-workbench"><article class="picks-editor">
 <h2>Adicionar palpites</h2><div class="picks-auto"><i></i><b>Automático</b><span>Salva, exibe e confere sozinho</span></div>
 <label for="guess-sheet">Digite ou cole sua lista</label>
-<textarea id="guess-sheet" rows="9" maxlength="50000" aria-describedby="guess-guide" spellcheck="false" autocomplete="off" placeholder="0784&#10;087&#10;Grupo 22&#10;02 + 22&#10;LOOK 09:20 6307"></textarea>
+<textarea disabled id="guess-sheet" rows="9" maxlength="50000" aria-describedby="guess-guide" spellcheck="false" autocomplete="off" placeholder="0784&#10;087&#10;Grupo 22&#10;02 + 22&#10;LOOK 09:20 6307"></textarea>
 <p id="guess-guide">Cole sua lista ou roteiro. Somente os palpites reconhecidos entram na saída. Sem destino indicado, valem para as extrações de hoje. Escreva modalidade, animal, rodada ou horário para restringir os itens.</p>
 <label id="pick-drop" class="pick-drop">
 <b>Solte uma foto, PDF ou TXT aqui</b>
@@ -37,8 +37,14 @@
 </label>
 <p id="pick-save-status" role="status" data-state="normal">Carregando a lista de hoje…</p>
 <div class="buttons"><button id="pick-undo" type="button" disabled>Desfazer última alteração</button>
+<button id="pick-download" type="button" class="line" disabled>Baixar texto</button>
 <button id="pick-reload" type="button" hidden>Usar lista salva</button>
 <a class="pick-open" href="/tv" target="_blank" rel="noopener">Abrir transmissão</a></div>
+<details class="pick-details" id="other-drafts" hidden>
+ <summary>Outros rascunhos de hoje</summary>
+ <p>Baixe uma cópia local para revisar o texto de outra janela. A lista publicada permanece igual.</p>
+ <div id="draft-files"></div>
+</details>
 <details class="pick-details"><summary>Formatos reconhecidos</summary>
 <p>Um valor por linha ou vários separados por espaços e vírgulas. Um cabeçalho define a seção seguinte; uma linha em branco encerra a seção.</p>
 <dl class="pick-formats"><dt>Milhar, centena e dezena</dt><dd><code>0784, 087, 22</code></dd><dt>Grupo ou animal</dt><dd><code>G22</code> ou <code>Tigre</code></dd><dt>Dupla ou terno de dezenas</dt><dd><code>05 + 22</code> ou <code>02 + 04 + 25</code></dd><dt>Dupla de passe</dt><dd><code>Dupla de passe 02-22</code></dd><dt>Terno de grupos</dt><dd><code>TG 02-07-25</code></dd><dt>Milhar e centena</dt><dd><code>Milhar e centena 0784</code></dd><dt>Destino</dt><dd><code>RIO</code>, <code>LOOK 09:20</code>, <code>FEDERAL</code> ou <code>PT</code></dd></dl>
@@ -52,7 +58,7 @@
 <div class="picks-side">
 <article><div class="row"><h2>Na tela de resultados</h2><small id="pick-page"></small></div>
 <div id="pick-preview"></div><p>Até quatro palpites por página, com troca a cada 12 segundos.</p></article>
-<article><h2>Conferência automática</h2><div id="pick-confirmed"></div>
+<article><div class="row"><h2>Conferência automática</h2><button class="link" data-go="acertos">Ver acertos</button></div><div id="pick-confirmed"></div>
 <p>Considera as posições publicadas: Rio e LOOK, sete; Federal, cinco. BINGO inclui o 1º prêmio e exige registro anterior à primeira publicação. Palpites tardios são identificados.</p>
 <details id="pick-inspection" class="pick-details"><summary>Conferir e filtrar palpites</summary>
 <div class="pick-summary" aria-label="Resumo de hoje">
@@ -118,7 +124,32 @@
   </form>
  </article>
 </div></section>
-<section id="acertos" hidden><article><h2>BINGO de hoje</h2><div id="hits"></div></article></section>
+<section id="acertos" hidden>
+ <div class="hit-totals" role="group" aria-label="Filtrar por classificação">
+  <button data-hit="all" aria-pressed="true">Todos<strong>0</strong></button>
+  <button data-hit="bingo" aria-pressed="false">BINGO<strong>0</strong></button>
+  <button data-hit="hit" aria-pressed="false">Outros acertos<strong>0</strong></button>
+  <button data-hit="late" aria-pressed="false">Tardios<strong>0</strong></button>
+ </div>
+ <article>
+  <div class="row"><h2>Conferência de hoje</h2>
+   <button id="hit-export" disabled>Baixar TXT</button>
+  </div>
+  <div class="hit-tools">
+   <label>Rodada<select id="hit-round"><option value="">Todas as rodadas</option></select></label>
+   <label>Buscar<input type="search" id="hit-search" autocomplete="off" placeholder="Palpite, bicho ou número"></label>
+   <button id="hit-clear" class="line" disabled>Limpar filtros</button>
+  </div>
+  <div class="row hit-caption"><small id="hit-count" role="status"></small>
+   <button class="link" data-go="palpites">Meus palpites</button>
+  </div>
+  <div id="hits"></div>
+  <div class="buttons" id="hit-pages" hidden>
+   <button id="hit-prev" class="line">Anterior</button><span id="hit-page"></span><button id="hit-next" class="line">Próxima</button>
+  </div>
+ </article>
+ <p class="hit-guide">Cada linha corresponde a um acerto. Um BINGO inclui o 1º prêmio e exige cadastro anterior à primeira publicação da rodada. Os registros tardios aparecem separados. Horários de Brasília.</p>
+</section>
 <section id="leitor" hidden><div class="layout"><article><h2>Imagem da transmissão</h2><p>O leitor usa o quadro da transmissão. O recorte automático usa o vídeo inteiro. Ajuste apenas se houver bordas extras. A coleta do Rio e da LOOK aceita uma fonte válida por prêmio.</p>
 <div id="frame"><img id="video" hidden alt="Quadro da live"><div id="box" hidden></div><span id="noframe">Aguardando imagem da transmissão</span></div>
 <div class="buttons"><button id="crop" class="primary" disabled>Aplicar recorte</button><button id="resetcrop">Restaurar padrão</button></div>

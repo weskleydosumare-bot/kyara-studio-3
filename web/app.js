@@ -1,5 +1,6 @@
-import {$,esc,brand,guess,key,state,face,html,time,partner} from './core.js'
+import {$,esc,brand,key,state,html,time,partner} from './core.js'
 import {enterMaintenance,renderMaintenance} from './guardian.js'
+import {showHits} from './acertos.js'
 import {attachPicks,renderPicks} from './palpites.js'
 import {attachMusic,renderMusic,pauseLocalMusic} from './music.js'
 import {attachMobile,renderMobile,enterMobile} from './mobile.js'
@@ -12,7 +13,7 @@ const tabs = {
  agenda:['Agenda','M4 5h16v16H4zM4 10h16M8 3v4M16 3v4M8 14h2M14 14h2M8 17h2'],
  palpites:['Meus palpites','M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z'],
  resultados:['Resultados','M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1'],
- acertos:['BINGO','M6 3h12v6a6 6 0 1 1-12 0zM6 5H2v2q0 5 5 5M18 5h4v2q0 5-5 5M12 15v5M8 21h8'],
+ acertos:['BINGO e acertos','M6 3h12v6a6 6 0 1 1-12 0zM6 5H2v2q0 5 5 5M18 5h4v2q0 5-5 5M12 15v5M8 21h8'],
  leitor:['Leitor da live','M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6M3 12h18'],
  midias:['Analisar mídias','M3 4h18v16H3z M8 4v16M16 4v16M3 9h5M16 9h5M3 15h5M16 15h5'],
  ajustes:['OBS e ajustes','M3 6h6m4 0h8M3 17h10m4 0h4M9 3h4v6H9zM13 14h4v6h-4z'],
@@ -65,6 +66,7 @@ function go(page){
  if(z&&entering&&page=='ajustes'&&!prefsDirty)settings()
  if(z){renderSignal();renderAlert()}
  if(page=='leitor')image()
+ if(page==='acertos')showHits()
  enterMaintenance(page)
  enterMobile(page==='mobile')
 }
@@ -187,7 +189,6 @@ function render(data){
  html($('#channels'),z.Channels.map((c,i)=>`<div class="listitem"><a target="_blank" rel="noreferrer" href="https://www.youtube.com/${encodeURI(c)}/streams">${esc(c)}</a><small>${esc(z.Status['channel'+i]||'Aguardando')}</small></div>`).join(''))
  renderAgenda(z)
  renderResults(z)
- html($('#hits'),z.Hits.filter(h=>h.Bingo&&h.Result.Prize===1).map(({Guess:g,Result:r})=>`<div class="listitem">${face(r.Group)}<strong>★ BINGO</strong> ${g.Kind} · ${guess(g)}<small>${esc(r.Name)} · ${r.Prize}º · ${r.Number}</small></div>`).join('')||empty('Nenhum BINGO no 1º prêmio hoje.'))
  renderSignal()
  $('#obsstatus').textContent=z.Status.obs
  $('#media-status').textContent=z.VideoReady?'Vídeo da Kiara disponível neste PC.':'Para usar o vídeo na espera, salve media/kiara.webm no perfil da Kyara.'

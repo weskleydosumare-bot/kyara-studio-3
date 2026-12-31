@@ -885,6 +885,7 @@ async function test(){
   await page.goto(base+'/#ajustes')
   await page.locator('#music-remove').click()
   await page.locator('#music-track').getByText('Nenhuma faixa adicionada').waitFor()
+  await require('./music.cjs')(browser,base,silentWav)
   assert.deepEqual(errors,[])
   console.log('Palpites em lote, filtros, faixa local, volume e pausa na apuração OK')
   console.log('Faixa do Programa: primeiros prêmios do dia, passagem contínua, correção e virada de data OK')

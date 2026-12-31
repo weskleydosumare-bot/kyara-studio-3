@@ -225,21 +225,16 @@ func (s *Studio) fillCombinationHits(z *State, firstPublished map[string]int64) 
 				continue
 			}
 			var chosen Result
+			prizes := make([]int, 0, len(parts))
 			for _, part := range parts {
 				r := found[part]
+				prizes = append(prizes, r.Prize)
 				if chosen.Prize == 0 || r.Prize < chosen.Prize {
 					chosen = r
 				}
 			}
-			placed := g.PlacedAt
-			if placed == 0 {
-				placed = g.ID
-			}
-			if placed >= firstPublished[name] {
-				z.LateHits = append(z.LateHits, Hit{g, chosen, false})
-			} else {
-				z.Hits = append(z.Hits, Hit{g, chosen, chosen.Prize == 1})
-			}
+			slices.Sort(prizes)
+			z.addHit(Hit{Guess: g, Result: chosen, Bingo: chosen.Prize == 1, Prizes: prizes}, firstPublished[name])
 		}
 	}
 }

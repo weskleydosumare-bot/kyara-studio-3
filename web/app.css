@@ -200,6 +200,11 @@ input[type=checkbox]{flex-shrink:0;width:17px;height:17px;margin:0;accent-color:
 #pick-save-status[data-state=error]{color:#ffaf9f}
 .pick-open{padding:8px 11px}
 .picks-side{display:grid;gap:12px;min-width:0}
+#pick-confirmed{max-height:340px;overflow:auto;scrollbar-width:thin}
+#pick-confirmed .listitem small{display:block}
+#pick-confirmed .listitem strong{margin-left:auto}
+#pick-confirmed .pick-hit{color:var(--mint)}
+#pick-confirmed .pick-late{color:#c2cce5}
 .picks-side .pick-summary{gap:6px;margin:10px 0 0}
 .picks-side .pick-summary>div{padding:7px 9px;background:#0d1828}
 .picks-side .pick-summary strong{font-size:1.22rem}
@@ -459,4 +464,59 @@ a.slot small.full:after,.preview a:after,.result-group a:after,#channel:after,.p
 @media(max-width:365px){
  .result-line{grid-template-columns:18px 53px minmax(0,1fr) auto}
  .result-line .face{display:none}
+}
+
+/* Conferência de acertos */
+.hit-totals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
+.hit-totals button{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--panel);padding:15px 18px;font-size:13px;color:#c4d3e7;border-radius:12px}
+.hit-totals button[aria-pressed=true]{background:#133536;border-color:var(--mint);color:white}
+.hit-totals button[data-hit=bingo][aria-pressed=true]{border-color:var(--gold);background:#362e20}
+.hit-totals strong{font-size:24px;font-variant-numeric:tabular-nums;color:white}
+[data-hit=bingo] strong,.hit-kind.bingo{color:var(--gold)}
+[data-hit=hit] strong,.hit-kind.hit{color:var(--mint)}
+[data-hit=late] strong,.hit-kind.late{color:#c2cce5}
+#acertos .row,.picks-side .row{flex-wrap:wrap}
+.hit-tools{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) auto;align-items:end;gap:12px;margin-block:16px}
+.hit-tools input,.hit-tools select,.hit-tools button{height:44px}
+.hit-caption{border-bottom:1px solid var(--line);padding-bottom:8px}
+#hits{scroll-margin-top:30px}
+.hit-item{border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+.hit-item summary{display:grid;align-items:center;grid-template-columns:92px minmax(80px,1fr) minmax(120px,1.25fr) minmax(142px,1.8fr) 18px;padding:14px 8px;gap:14px;cursor:pointer;list-style:none}
+.hit-item summary::-webkit-details-marker{display:none}
+.hit-item summary:hover,.hit-item[open] summary{background:#1b2b41}
+.hit-item summary:after{content:'';width:7px;height:7px;border:solid var(--dim);border-width:0 2px 2px 0;transform:rotate(45deg);margin:0 0 4px 4px}
+.hit-item[open] summary:after{transform:rotate(225deg);margin-bottom:0}
+.hit-item b,.hit-item small{display:block;overflow-wrap:anywhere}
+.hit-kind{justify-self:start;min-width:72px;font-size:12px;font-weight:650;padding:5px 8px;text-align:center;border-radius:6px;background:#283650}
+.hit-kind.bingo{background:#433727}
+.hit-kind.hit{background:#133c38}
+.hit-numbers{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px 12px}
+.hit-numbers span{font-weight:650;letter-spacing:.04em}
+.hit-numbers small{display:inline;font-weight:400;margin-right:3px}
+.hit-pick b{color:#effaff;letter-spacing:.025em}
+.hit-detail{padding:16px 20px;background:#0e1828;font-size:13px}
+.hit-detail .row{color:#c7d7ec}
+.hit-detail .listitem:last-child{padding-bottom:0;border:none}
+.hit-detail p{color:#ffd7a2}
+#hit-pages{margin-top:16px;justify-content:center}
+#hit-page{font-size:13px;min-width:66px;text-align:center}
+.hit-guide{max-width:88ch;margin:14px 4px}
+@media(max-width:1000px){
+ .hit-totals button{padding:12px}
+ .hit-item summary{gap:9px}
+}
+@media(max-width:700px){
+ .hit-totals{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:10px}
+ .hit-totals strong{font-size:20px}
+ .hit-tools{grid-template-columns:minmax(0,1fr) auto;gap:8px}
+ .hit-tools label:nth-child(2){grid-column:1/-1;grid-row:2}
+ .hit-item summary{grid-template-columns:74px minmax(0,1fr) minmax(0,1.2fr) 14px;gap:8px;padding-inline:0}
+ .hit-numbers{grid-row:2;grid-column:2/-1;justify-content:flex-start;font-size:13px}
+ .hit-item summary:after{grid-column:4;grid-row:1;margin-left:0}
+ .hit-detail{padding:12px}
+}
+@media(max-width:400px){
+ .hit-totals button{padding:8px;font-size:12px;gap:3px}
+ .hit-item summary{font-size:12px;gap:7px;grid-template-columns:62px minmax(0,1fr) minmax(0,1.25fr) 10px}
+ .hit-kind{min-width:60px;font-size:11px}
 }

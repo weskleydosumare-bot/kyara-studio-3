@@ -2,11 +2,14 @@
 
 Usa o ambiente Cloud por padrão. Para usar outras instalações, defina KYARA_GO,
 KYARA_PYTHON, CHROMIUM_BIN e NODE_PATH. O ensaio de interface requer a porta
-18876 livre. Cada execução cria um relatório e seus logs em build/.
+18876 livre. Cada execução cria relatórios em texto e HTML, capturas e logs
+em build/. KYARA_SHOTS pode redirecionar as capturas para outro diretório.
 """
 
+from base64 import b64encode
 from datetime import datetime
 import hashlib
+from html import escape
 from http.client import HTTPConnection, HTTPException
 import json
 import os
@@ -95,7 +98,7 @@ def check_media(root, log, record):
             errors.append(f"{manifest} · {error}")
     if errors:
         raise RuntimeError(", ".join(errors))
-    record("Mídias · 25 ilustrações PNG, alerta WAV, recorte e gabarito da reprise")
+    record(f"Mídias · {len(images)} ilustrações PNG, alerta WAV, recorte e gabarito da reprise")
 
 
 def check_http(binary, profile, log):
@@ -138,6 +141,88 @@ def check_http(binary, profile, log):
                 server.terminate()
 
 
+REPORT_CSS = """
+* {box-sizing:border-box}
+body {margin:0 auto; max-width:1080px; padding:clamp(12px,3vw,36px); background:#f2f5f8;
+      color:#152740; font:16px/1.5 system-ui,sans-serif; overflow-wrap:anywhere}
+header {background:#102036; color:white; border-radius:16px; padding:clamp(18px,4vw,40px)}
+header strong {color:#66e5cd}
+h1 {margin:.5rem 0; font-size:clamp(1.6rem,4vw,2.5rem); line-height:1.18; letter-spacing:-.03em}
+header p, figcaption {margin:6px 0 0}
+h2 {font-size:1.25rem; margin:1.6rem 0 .6rem}
+section, details {background:white; border-radius:10px; margin:8px 0; padding:12px 16px}
+ul {padding-left:1.25em; margin:0}
+li + li {margin-top:6px}
+.error {border-left:4px solid #bb362f; background:#fff2ef; color:#842720}
+.skipped {border-left:4px solid #c68519; background:#fff7e1; color:#694615}
+summary {cursor:pointer; font-weight:600}
+summary:focus-visible {outline:3px solid #007669}
+summary span {float:right; font-size:.85rem; color:#006c59}
+.error summary span {color:inherit}
+pre {font:13px/1.5 ui-monospace,monospace; white-space:pre-wrap; margin:10px 0 0}
+.gallery {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,395px),1fr)); gap:18px}
+figure {margin:0; color:#466078; font-size:.9rem}
+img {width:100%; max-height:410px; object-fit:contain; display:block; border-radius:9px}
+@media print {body {background:white} figure {break-inside:avoid}}
+"""
+
+
+def write_html(results):
+    """Monta uma cópia autônoma usando os registros e as capturas desta execução."""
+    report = results / "relatorio.txt"
+    lines = report.read_text(encoding="utf-8").splitlines()
+    logs = {path.stem: path.read_text(encoding="utf-8", errors="replace")
+            for path in sorted(results.glob("*.log")) if path.is_file() and not path.is_symlink()}
+    version = re.search(r"^Kyara Studio [\d.]+", logs.get("http", ""), re.MULTILINE)
+    title = version[0] if version else "Kyara Studio"
+    timestamp = datetime.fromtimestamp(report.stat().st_mtime).astimezone().strftime("%d/%m/%Y · %H:%M %Z")
+    passed = [line.removeprefix("OK · ") for line in lines if line.startswith("OK · ")]
+    failed = [line for line in lines if line.startswith(("FALHA · ", "--- FAIL:"))]
+    skipped = [line for line in lines if line.startswith(("--- SKIP:", "Não executados"))]
+    summary = [line for line in lines if not line.startswith(("OK · ", "FALHA · ", "--- ", "Não executados"))]
+    approved = "1 etapa aprovada" if len(passed) == 1 else f"{len(passed)} etapas aprovadas"
+    parts = [f"""<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
+<title>{escape(title)} · Homologação local</title><style>{REPORT_CSS}</style></head>
+<body><header><strong>{escape(title)}</strong><h1>Homologação local</h1>
+<p>{escape(timestamp)} · {approved}</p></header><main>"""]
+
+    for heading, style, items in [("Falhas", "error", failed), ("Resultados", "", summary),
+                                  ("Testes ignorados e etapas não executadas", "skipped", skipped)]:
+        if items:
+            parts.append(f'<h2>{heading}</h2><section class="{style}"><ul>')
+            parts.extend(f"<li>{escape(item)}</li>" for item in items)
+            parts.append("</ul></section>")
+
+    shots = [path for path in sorted(results.glob("*.png")) if path.is_file() and not path.is_symlink()]
+    if shots:
+        parts.append('<h2>Capturas do ensaio</h2><div class="gallery">')
+        for path in shots:
+            caption = escape(path.stem.replace("-", " ").replace("_", " "))
+            image = b64encode(path.read_bytes()).decode("ascii")
+            parts.append(f'<figure><img alt="{caption}" loading="lazy" src="data:image/png;base64,{image}">'
+                         f'<figcaption>{caption}</figcaption></figure>')
+        parts.append("</div>")
+
+    if logs:
+        parts.append("<h2>Registros por etapa</h2>")
+    for name, text in logs.items():
+        error = any(line.startswith(f"FALHA · {name} · ") for line in failed)
+        status = "OK" if name in passed else ""
+        attributes = ""
+        if error:
+            status = "Falha"
+            attributes = ' class="error" open'
+        parts.append(f'<details{attributes}><summary><span>{status}</span>{escape(name)}</summary>'
+                     f'<pre>{escape(text.strip()) or "Sem mensagens."}</pre></details>')
+    parts.append("</main></body></html>")
+    destination = results / "homologacao.html"
+    destination.write_text("\n".join(parts), encoding="utf-8")
+    return destination
+
+
 def main():
     build = ROOT / "build"
     build.mkdir(exist_ok=True)
@@ -159,6 +244,7 @@ def main():
     env.setdefault("GOCACHE", str(GO_HOME / "cache"))
     env.setdefault("NODE_PATH", str(CLOUD / "ui/node_modules"))
     env.setdefault("CHROMIUM_BIN", shutil.which("chromium") or "chromium")
+    env.setdefault("KYARA_SHOTS", str(results))
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     # Os testes Python usam assert e os ensaios integrados têm perfis próprios.
     for key in ("PYTHONOPTIMIZE", "KYARA_ANDROID_TEST_READY", "KYARA_REPLAY_OBS_ZIP"):
@@ -206,6 +292,7 @@ def main():
 
     record("Escopo · perfil manual, OCR sintético e OBS simulado")
     record("Falhas · " + (", ".join(failed) if failed else "nenhuma"))
+    print(f"Relatório HTML em {write_html(results)}", flush=True)
     return int(bool(failed))
 
 
