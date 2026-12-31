@@ -1344,17 +1344,24 @@ def testar_chrome_apos_verificacao():
         raise EndTest
 
     clock.sleep = finish
-    for case, expected in (('anúncio', True), ('catálogo', True), ('catálogo recente',True), ('normal', False),
-                           ('sem autorização', None), ('outro canal', None), ('outra recusa', None),
-                           ('vídeo desconhecido', None)):
+    for case, expected in (('anúncio', True), ('catálogo', True), ('catálogo recente', True),
+                           ('fora da agenda', True), ('normal', False), ('sem autorização', None),
+                           ('outro canal', None), ('outra recusa', None), ('vídeo desconhecido', None),
+                           ('vídeo privado', None), ('duas lives', None)):
         reader = reserve if case=='outro canal' else preferred
-        announced = case not in ('catálogo','catálogo recente','vídeo desconhecido')
+        announced = case in ('anúncio','normal','sem autorização','outro canal','outra recusa')
         snapshot = dict(day=day, captureID='cap', slots=[slot] if announced else [],
-                        focus=slot if announced else None, pair=None, results=[],
+                        focus=slot if announced else None, pair=None, results=[], stage='Espera',
                         prefs=dict(Channel=preferred, Running=True, BrowserPlayback=case!='sem autorização'))
         if case=='catálogo recente':
             snapshot['stage']='Preparação'
         catalog = ((preferred,day,'cap'),100,{reader:(video,)}) if case in ('catálogo','outro canal') else None
+        entries = [dict(id='PTN0123-abc',live_status='is_upcoming')]
+        if case in ('catálogo recente','fora da agenda','vídeo privado','duas lives'):
+            entries.append(dict(id=video,live_status='is_live',
+                                availability='private' if case=='vídeo privado' else 'public'))
+        if case=='duas lives':
+            entries.append(dict(id='PTN0123-def',live_status='is_live',availability='public'))
         calls, played = [], []
 
         def resolve(address, **_):
@@ -1372,7 +1379,7 @@ def testar_chrome_apos_verificacao():
 
         with patch.object(main,'state',snapshot), patch.object(main,'time',clock), \
              patch.object(main,'live_catalog',catalog), patch.object(main,'resolver',resolve), \
-             patch.object(main,'catalog',return_value=[dict(id=video,live_status='is_live')]), \
+             patch.object(main,'catalog',return_value=entries), \
              patch.object(main,'capture_status',return_value=True), patch.object(main,'monitor',monitor), \
              patch.object(main,'live_order',return_value=[reader]), patch.object(main.log,'warning'), \
              patch.object(main,'os',SimpleNamespace(name='nt')), patch.object(main.config,'MODO_PLACAR',False):
@@ -1380,12 +1387,12 @@ def testar_chrome_apos_verificacao():
             except EndTest:pass
         assert played==([] if expected is None else [expected]),(case,played,calls)
         if expected is not None:
-            address = 'https://www.youtube.com/'+preferred+'/live' if case=='catálogo recente' else watch
+            address = 'https://www.youtube.com/'+preferred+'/live' if not announced and catalog is None else watch
             assert calls==[address],(case,calls)
 
 
 testar_chrome_apos_verificacao()
-print('O Chrome depende de verificação do YouTube, autorização local e vídeo associado ao canal preferencial.')
+print('Após verificação do YouTube, o Chrome aceita uma live pública do canal preferencial mesmo fora da agenda.')
 
 
 def testar_url_do_mesmo_video_sem_quadro():
