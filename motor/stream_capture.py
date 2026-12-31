@@ -29,8 +29,8 @@ FIM_LIVE = re.compile(
     re.IGNORECASE,
 )
 ACESSO_RESTRITO = re.compile(
-    r"\b(?:http(?:\s+(?:error|status(?:\s+code)?))?[\s:]+(?:403|429)|"
-    r"too many requests|sign in|not a bot|fa[çc]a login)\b",
+    r"\b(?:http(?:\s+(?:error|status(?:\s+code)?))?[\s:]+(?P<http>403|429)|"
+    r"(?P<limite>too many requests)|sign in|not a bot|fa[çc]a login)\b",
     re.IGNORECASE,
 )
 
@@ -186,8 +186,13 @@ def resolver(url, *, so_live=True, parada=None, confirmar_fim=False):
         return None
     if proc.returncode:
         erro_texto = proc.stderr.lower()
-        if ACESSO_RESTRITO.search(erro_texto):
-            raise ConsultaYouTubeRestrita("O YouTube restringiu esta consulta. Confira se a live é pública e abre normalmente.")
+        if recusa := ACESSO_RESTRITO.search(erro_texto):
+            motivo = 'verificação de acesso'
+            if recusa['http']:
+                motivo = 'HTTP '+recusa['http']
+            elif recusa['limite']:
+                motivo = 'limite de consultas'
+            raise ConsultaYouTubeRestrita(f"O YouTube restringiu esta consulta ({motivo}).")
         if so_live and confirmar_fim and FIM_LIVE.search(proc.stderr):
             raise TransmissaoEncerrada("A live foi encerrada na fonte.")
         if so_live and SEM_LIVE.search(proc.stderr):

@@ -1070,6 +1070,74 @@ testar_restricao_na_busca_inicial()
 print('Busca inicial distingue 403 e 429, espaça as consultas recusadas e mantém outro canal disponível.')
 
 
+def testar_entrada_ao_vivo_do_catalogo():
+    from copy import deepcopy
+    from types import SimpleNamespace
+    from stream_capture import ConsultaYouTubeRestrita, url_do_video
+
+    class EndTest(BaseException):
+        pass
+
+    preferred = CHANNELS[1]
+    video, upcoming, private = 'PTV0123-xyz', 'ABC0123-xyz', 'DEF0123-xyz'
+    public_watch = url_do_video(video)
+    channel_live = 'https://www.youtube.com/'+preferred+'/live'
+    slot = dict(Day=day,Name='PTV',Time='16:20',Source='Estimativa · histórico',Video='')
+    for case in ('ao vivo','programada','vencida','outro leitor','recusada'):
+        snapshot = dict(day=day,captureID='cap-atual',slots=[slot],focus=slot,pair=None,results=[],
+                        prefs=dict(Channel=preferred,Running=True))
+        original = deepcopy(snapshot)
+        entries = [dict(id=upcoming,live_status='is_upcoming'),
+                   dict(id=private,live_status='is_live',availability='private')]
+        if case!='programada':
+            entries.append(dict(id=video,live_status='is_live',title='Ao vivo'))
+        calls, playing, reports = [], [], []
+        clock = SimpleNamespace(now=0,time=time.time)
+        clock.monotonic = lambda: clock.now
+
+        def end_wait(_seconds):
+            raise EndTest
+
+        clock.sleep = end_wait
+
+        def listing(reader,*,parada,max_entries):
+            return entries if reader==preferred else []
+
+        def status(channel,capture_id,key,label,**data):
+            if key=='youtube':reports.append(label)
+            return dict(slots=[])
+
+        def resolve(address,*,parada):
+            calls.append(address)
+            if case=='recusada' or address==channel_live and case=='ao vivo':
+                raise ConsultaYouTubeRestrita('Acesso recusado no ensaio.')
+            return Midia(video,(),title='PTV 16:20 23/12/2026')
+
+        def monitor(media,channel,item,reader,*_args,**_kwargs):
+            playing.append((media.id,channel,reader,item['Time']))
+            raise EndTest
+
+        with patch.object(main,'state',snapshot), patch.object(main,'time',clock), \
+             patch.object(main,'catalog',side_effect=listing), patch.object(main,'resolver',resolve), \
+             patch.object(main,'capture_status',side_effect=status), patch.object(main,'monitor',monitor), \
+             patch.object(main,'live_order',return_value=[preferred]), patch.object(main.log,'warning'), \
+             patch.object(main,'live_catalog',None,create=True), patch.object(main.config,'MODO_PLACAR',False):
+            main.refresh_catalogs(preferred,day,snapshot['captureID'])
+            if case=='vencida':clock.now=400
+            if case=='outro leitor':snapshot['captureID']='cap-novo'
+            try:main.live()
+            except EndTest:pass
+        expected = public_watch if case in ('ao vivo','recusada') else channel_live
+        assert calls==[expected],(case,calls)
+        assert playing==([] if case=='recusada' else [(video,preferred,preferred,slot['Time'])]),(case,playing)
+        if case=='recusada':assert reports[-1].startswith('Consulta ao YouTube restrita'),reports
+        assert snapshot['slots']==original['slots'] and snapshot['prefs']==original['prefs']
+
+
+testar_entrada_ao_vivo_do_catalogo()
+print('O leitor reutiliza o vídeo público ao vivo do próprio canal. Agendas expiradas, vídeos privados e recusas são respeitados.')
+
+
 def testar_url_do_mesmo_video_sem_quadro():
     from copy import deepcopy
     from types import SimpleNamespace

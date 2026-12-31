@@ -100,6 +100,19 @@ def catalog(channel, *, parada=None, max_entries=45):
     result.check_returncode()
     return [e for e in json.loads(result.stdout)['entries'] if e]
 
+
+def catalog_live_ids(entries):
+    from stream_capture import url_do_video
+    visible=[]
+    for entry in entries:
+        status=entry.get('live_status')
+        is_live=status=='is_live' or status is None and entry.get('is_live') is True
+        video=entry.get('id')
+        if is_live and entry.get('availability') in (None,'public') and url_do_video(video):
+            visible.append(video)
+    return tuple(dict.fromkeys(visible))
+
+
 def archived_frame(video, fractions=(.96,.92,.88), *, parada=None):
     import cv2, numpy as np, config
     from stream_capture import Entrada, entrada_ffmpeg, executar_consulta, url_do_video
