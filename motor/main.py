@@ -8,7 +8,11 @@ from urllib.error import HTTPError
 from uuid import uuid4
 import config
 from channel import catalog,merge_catalogs,parse,live_slot,archived_frame,CHANNELS,DATE,ZONE
-from stream_capture import ErroCaptura,SinalDeVideoPerdido,TempoConsultaYouTube,TransmissaoEncerrada,resolver,capturar,encerrar_consultas,url_da_live,url_do_video,suporta_previa_hls,Midia
+from stream_capture import (
+    ConsultaYouTubeRestrita, ErroCaptura, Midia, SinalDeVideoPerdido, TempoConsultaYouTube,
+    TransmissaoEncerrada, capturar, encerrar_consultas, resolver, suporta_previa_hls,
+    url_da_live, url_do_video,
+)
 from preview import Previa
 from obs_updater import StudioOBS, SCENES
 from programa import ProgramProof
@@ -27,6 +31,7 @@ whisper=None
 active=threading.Event()
 historical=queue.Queue(maxsize=12)
 proof=ProgramProof(config.PASTA.parent/'guardian-programa')
+INTERVALOS_CONSULTA_RESTRITA = (15, 30, 60)
 
 def send(**data):
     req=Request(url+'/api/worker',json.dumps(data,ensure_ascii=False).encode(),
@@ -729,7 +734,7 @@ def live():
     checked_announcements={}
     previous_capture=None
     resume=None
-    def probe(c,stop,*,exclude='',unfinished=False,reconnect=None):
+    def probe(c,stop,*,exclude='',unfinished=False,reconnect=None,restricted=None):
         def usable(media):
             if not media or media.id==exclude or stop.is_set():return None
             if config.MODO_PLACAR:return media,None,False
@@ -800,6 +805,8 @@ def live():
             return None,None,False
         except Exception as exc:
             if stop.is_set():return None,None,False
+            if restricted is not None and isinstance(exc, ConsultaYouTubeRestrita):
+                restricted.set()
             log.warning('Consulta %s · %s',c,str(exc) if isinstance(exc,ErroCaptura) else type(exc).__name__)
             return None,None,True
     with ThreadPoolExecutor(max_workers=3) as pool:
@@ -822,15 +829,18 @@ def live():
                 checked_announcements.clear()
                 previous_capture=capture
                 attempts=0
+                restricted_attempts=0
                 saved=snapshot.get('resumeLive') or (not config.MODO_PLACAR and snapshot.get('completedLive')) or {}
                 reader,video_id=saved.get('Reader'),saved.get('Video')
                 resume=(reader,Midia(video_id,()),None) if (
                     saved.get('Day')==day and reader in CHANNELS and url_do_video(video_id)
                 ) else None
             started=time.monotonic()
+            retry_after=None
             retry_at={key:due for key,due in retry_at.items() if due>started}
             try:
                 stop=threading.Event()
+                restricted=threading.Event()
                 recovering=resume is not None
                 if recovering:
                     reader,media,slot=resume
@@ -850,7 +860,8 @@ def live():
                             checked[target]=started
                     attempts+=1
                     def lookup(video):
-                        return pool.submit(probe,reader,stop,reconnect=(media,slot,video),unfinished=can_advance)
+                        return pool.submit(probe,reader,stop,reconnect=(media,slot,video),
+                                           unfinished=can_advance,restricted=restricted)
                     jobs={target:lookup(target)}
                 else:
                     candidates=[channel] if config.MODO_PLACAR else live_order(channel,snapshot)
@@ -886,10 +897,18 @@ def live():
                         current=None
                     else:
                         current=source,item,reader
+                if current or not resume or not restricted.is_set():
+                    restricted_attempts=0
                 if not current:
                     if resume:
                         reader,media,_=resume
-                        capture_status(channel,capture_id,'youtube','Reconectando ao mesmo vídeo',
+                        label='Reconectando ao mesmo vídeo'
+                        if restricted.is_set():
+                            delay=INTERVALOS_CONSULTA_RESTRITA[restricted_attempts]
+                            restricted_attempts=min(restricted_attempts+1,len(INTERVALOS_CONSULTA_RESTRITA)-1)
+                            retry_after=time.monotonic()+delay
+                            label=f'Consulta ao YouTube restrita · próxima tentativa em {delay} s'
+                        capture_status(channel,capture_id,'youtube',label,
                                        Reader=reader,LiveVideo=media.id)
                     else:
                         label='Consulta ao YouTube instável · nova tentativa' if errors else 'Aguardando live da rodada'
@@ -995,7 +1014,7 @@ def live():
                 else:
                     capture_status(channel,capture_id,'youtube','Falha na captura · nova tentativa')
             interval=min(config.INTERVALO_LIVE,5) if resume else config.INTERVALO_LIVE
-            end=max(time.monotonic()+1,started+interval)
+            end=retry_after if retry_after is not None else max(time.monotonic()+1,started+interval)
             while current_capture() and time.monotonic()<end:time.sleep(.25)
 
 

@@ -879,6 +879,77 @@ testar_recuperacao_no_canal_da_captura()
 print('A queda preserva o vídeo da dupla incompleta e a preferência. A dupla concluída libera a próxima live do mesmo canal.')
 
 
+def testar_cadencia_consulta_restrita():
+    from copy import deepcopy
+    from types import SimpleNamespace
+    from stream_capture import url_do_video
+
+    class EndTest(BaseException):
+        pass
+
+    preferred, reader = CHANNELS[5], CHANNELS[4]
+    video_id = 'JB_0123-xyz'
+    slot = dict(Day=day, Name='PTN', Time='18:20', Video=video_id, Source='Canal · '+reader)
+    live = dict(Day=day, Reader=reader, Video=video_id)
+    payload = json.dumps(dict(live_status='is_live', id=video_id,
+                              title='PTN 18:20 23/12/2026', url='http://127.0.0.1/test.ts'))
+    for restricted, times in ((True,[0,15,45,105,165]), (False,[0,5,10,15,20])):
+        snapshot = dict(day=day, slots=[slot], captureID='cap', focus=slot, pair=None, results=[],
+                        prefs=dict(Running=True, Channel=preferred), resumeLive=live)
+        original = deepcopy(snapshot)
+        queries, reports, played = [], [], []
+        clock = SimpleNamespace(now=0, time=time.time)
+        clock.monotonic = lambda: clock.now
+
+        def advance(seconds):
+            clock.now += seconds
+            if clock.now > 170:
+                raise EndTest
+
+        clock.sleep = advance
+
+        def query(command, **_):
+            queries.append((clock.now, command[-1]))
+            if len(queries) > 4:
+                return subprocess.CompletedProcess(command, 0, payload, '')
+            if restricted:
+                return subprocess.CompletedProcess(command, 1, '', 'ERROR: HTTP Error 403: Forbidden')
+            raise subprocess.TimeoutExpired(command, 22)
+
+        def report(key, label, **data):
+            if key == 'youtube':
+                reports.append((label,data))
+            return True
+
+        def play(media, channel, item, actual, *_args, **_kwargs):
+            played.append((media.id, channel, actual, item['Time']))
+            raise EndTest
+
+        with patch.object(main,'state',snapshot), patch.object(main,'report',report), \
+             patch.object(main,'monitor',play), patch.object(main,'time',clock), \
+             patch.object(main.config,'INTERVALO_LIVE',15), patch.object(main.config,'MODO_PLACAR',False), \
+             patch('stream_capture.executar_consulta',query), patch.object(main.log,'warning'):
+            try:
+                main.live()
+            except EndTest:
+                pass
+        assert [t for t,_ in queries]==times,(restricted,queries)
+        assert {address for _,address in queries}=={url_do_video(video_id),'https://www.youtube.com/'+reader+'/live'}
+        expected = (
+            [f'Consulta ao YouTube restrita · próxima tentativa em {delay} s' for delay in (15,30,60,60)]
+            if restricted else ['Reconectando ao mesmo vídeo']*4
+        )
+        assert [label for label,_ in reports]==expected,reports
+        assert all((a['Channel'],a['Reader'],a['LiveVideo'])==(preferred,reader,video_id)
+                   and not a.get('ReleaseLive') for _,a in reports)
+        assert played==[(video_id,preferred,reader,slot['Time'])]
+        assert snapshot==original
+
+
+testar_cadencia_consulta_restrita()
+print('Restrição do YouTube tem aviso e pausa progressiva. Timeout comum preserva a retomada rápida.')
+
+
 def testar_url_do_mesmo_video_sem_quadro():
     from copy import deepcopy
     from types import SimpleNamespace

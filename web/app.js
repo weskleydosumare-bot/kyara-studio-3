@@ -70,7 +70,7 @@ function channelLabel(){
 function status(key,name,page){
  let t=key==='youtube'?channelLabel():z.Status[key]||'Em espera'
  if(!z.Settings.Running&&key!='engine')t='Pausado'
- let style=/^Pronto|^Conectado|^Ao vivo|^Ouvindo|^\d/.test(t)?'ok':/Falha|Verifique|Prévia indisponível|Central desconectada/.test(t)?'fail':''
+ let style=/^Pronto|^Conectado|^Ao vivo|^Ouvindo|^\d/.test(t)?'ok':/Falha|Verifique|Prévia indisponível|Central desconectada|Consulta ao YouTube restrita/.test(t)?'fail':''
  return `<button data-go="${page}" class="st ${style}"><span><i></i>${name}</span><b>${esc(t)}</b></button>`
 }
 function render(data){
