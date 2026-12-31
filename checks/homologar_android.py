@@ -85,6 +85,20 @@ def render_connected():
              seconds=42)
 
 
+def render_prize_visible(prizes):
+    # Cada cartão de showRender contém o título, a data e as duplas posição/número.
+    # Exija que rótulo, posição e valor pertençam à mesma rodada da resposta.
+    texts = [node.get("text") for node in screen() if node.get("text")]
+    for offset, label in enumerate(texts):
+        if label not in prizes:
+            continue
+        for position, number in prizes[label]:
+            index = offset + 2 * position
+            if texts[index:index + 2] == [f"{position}º", number]:
+                return True
+    return False
+
+
 def smoke(info, evidence):
     def call(path, body=None, worker=False):
         headers = {"Content-Type": "application/json", "Origin": info["url"]}
@@ -102,14 +116,14 @@ def smoke(info, evidence):
         source = json.load(response)
     assert source["ready"] and source["service"] == "kiara-online"
     rounds = source["live"] or source["history"][:1]
-    labels = {draw.get("label") for draw in rounds}
-    numbers = {str(n) for draw in rounds for n in draw.get("prizes", []) if re.fullmatch(r"\d{3,5}", str(n))}
-    if labels and numbers:
-        def render_results_visible():
-            labels_now = {node.get("text") for node in screen()}
-            return bool(labels & labels_now and numbers & labels_now)
-
-        wait_for(render_results_visible)
+    prizes = {}
+    for draw in rounds:
+        label = (draw.get("label") or "").strip()
+        for position, number in enumerate(draw.get("prizes") or [], 1):
+            if label and re.fullmatch(r"[0-9]{3,5}", str(number)):
+                prizes.setdefault(label, []).append((position, str(number)))
+    if prizes:
+        wait_for(lambda: render_prize_visible(prizes))
     (evidence / "android-render-sem-pc.png").write_bytes(adb("exec-out", "screencap", "-p"))
     tap("Agenda")
     visible("Agenda do Render")
@@ -210,7 +224,7 @@ def smoke(info, evidence):
                     "renderDuranteQueda": True, "reconexaoAutomatica": True, "comandosOBS": True,
                     "pareou": True, "posicoesOCR": 2, "antesDoHorario": True, "persistiu": True,
                     "historicoPC": True, "revogacao": True,
-                    "prêmiosNaTelaRender": bool(labels and numbers)}, indent=2),
+                    "prêmiosNaTelaRender": bool(prizes)}, indent=2),
         encoding="utf-8",
     )
 

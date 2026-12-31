@@ -11,6 +11,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -60,6 +61,9 @@ final class RenderFeed {
                 withdrawn.add(identity(identity.getString(0), OffsetDateTime.parse(identity.getString(1))));
             }
         }
+        // Uma retirada pode estar só no histórico, com uma cópia antiga em "live", ou vice-versa.
+        collectWithdrawals(historyRows, withdrawn);
+        collectWithdrawals(liveRows, withdrawn);
         live = draws(liveRows, withdrawn, true);
         history = draws(historyRows, withdrawn, true);
         agenda = draws(schedule, withdrawn, false);
@@ -102,6 +106,23 @@ final class RenderFeed {
         }
     }
 
+    private static OffsetDateTime drawTime(JSONObject row) {
+        try {
+            return OffsetDateTime.parse(row.optString("draw_at"));
+        } catch (DateTimeParseException error) {
+            return null;
+        }
+    }
+
+    private static void collectWithdrawals(JSONArray rows, Set<String> withdrawn) {
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row == null || !excluded(row)) continue;
+            OffsetDateTime at = drawTime(row);
+            if (at != null) withdrawn.add(identity(row.optString("game"), at));
+        }
+    }
+
     private static List<Draw> draws(JSONArray rows, Set<String> withdrawn, boolean results) {
         List<Draw> draws = new ArrayList<>();
         for (int i = 0; i < rows.length(); i++) {
@@ -111,13 +132,8 @@ final class RenderFeed {
             if (!"rio".equals(game) && !"look".equals(game) && !"federal".equals(game)) continue;
             String label = row.optString("label").trim();
             if (label.isEmpty()) continue;
-            OffsetDateTime at;
-            try {
-                at = OffsetDateTime.parse(row.optString("draw_at"));
-            } catch (DateTimeParseException error) {
-                continue;
-            }
-            if (results && withdrawn.contains(identity(game, at))) continue;
+            OffsetDateTime at = drawTime(row);
+            if (at == null || results && withdrawn.contains(identity(game, at))) continue;
 
             List<String> numbers = new ArrayList<>();
             if (results) {
@@ -143,14 +159,18 @@ final class RenderFeed {
         return row.optBoolean("withdrawn") || row.optBoolean("canceled") ||
                 (!row.isNull("canceled_at") && !row.optString("canceled_at").isEmpty()) ||
                 "conflict".equals(row.optString("position_state")) ||
-                status.contains("conflito") || status.contains("cancelada") ||
-                status.contains("retirado") || status.contains("retirada") ||
+                status.contains("conflito") || status.contains("cancelad") || status.contains("retirad") ||
                 "withdraw".equals(action) || "retirado".equals(action) ||
                 (verification != null && "conflito".equals(verification.optString("status")));
     }
 
     private static String identity(String game, OffsetDateTime time) {
-        return game + "|" + time.toEpochSecond();
+        // Mesma regra do coletor do Render. A Coruja pode aparecer às 21:20 ou 21:30.
+        if ("rio".equals(game) || "look".equals(game)) {
+            ZonedDateTime local = time.atZoneSameInstant(BRASILIA);
+            return game + "|" + local.toLocalDate() + "|" + local.getHour();
+        }
+        return game + "|" + time.toInstant();
     }
 
     private static String date(OffsetDateTime time) {
