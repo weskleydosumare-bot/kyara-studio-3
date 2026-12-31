@@ -78,7 +78,7 @@ jobs:
       - name: Validar a DLL de voz e a inferência Whisper com silêncio
         working-directory: motor
         run: python ../checks/validar_windows.py voz
-      - name: Validar PaddleOCR nos seis canais e captura sem áudio
+      - name: Validar mídias, PaddleOCR nos seis canais e captura sem áudio
         env:
           PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK: "True"
           OMP_NUM_THREADS: "1"
@@ -89,6 +89,8 @@ jobs:
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             $env:PATH = "C:\ProgramData\chocolatey\bin;" + $env:PATH
           }
+          python checks/media_test.py -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python checks/ocr_test.py --real --tesseract-dir build/tesseract
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python checks/ocr_reserva_test.py --tesseract-dir build/tesseract

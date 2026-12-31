@@ -218,13 +218,19 @@ func (s *Studio) agenda(now time.Time) []Slot {
 	}
 	for _, a := range s.Schedule {
 		if a.Day >= day(now) && a.Day <= day(now.AddDate(0, 0, 1)) {
-			slots[a.key()] = a
+			if key := a.key(); slots[key].Source != "Manual" {
+				slots[key] = a
+			}
 		}
 	}
 	for _, r := range s.Results {
 		if r.Day == day(now) {
 			if _, ok := slots[r.key()]; !ok {
-				slots[r.key()] = r.Slot
+				a := r.Slot
+				if a.Source == "Manual" {
+					a.Source = "Resultado publicado"
+				}
+				slots[r.key()] = a
 			}
 		}
 	}
@@ -574,6 +580,8 @@ func (s *Studio) recordPrize(r Result, now time.Time, replace, live bool) (bool,
 			if r.FirstAt == 0 {
 				r.FirstAt = v.At
 			}
+			// Só a substituição precisa preservar uma cópia para reverter a gravação.
+			s.Results = slices.Clone(s.Results)
 			s.Results[i] = r
 			s.conflict = ""
 			return true, nil
@@ -586,14 +594,17 @@ func (s *Studio) slot(a Slot) bool {
 	if !a.valid() {
 		return false
 	}
+	// Guarde o anúncio mais recente mesmo durante o ajuste manual.
+	// A remoção do ajuste revela o horário e o vídeo sem consultar o canal.
 	for i, v := range s.Schedule {
-		if v.key() == a.key() {
-			if v == a || v.Source == "Manual" && a.Source != "Manual" || strings.HasPrefix(v.Source, "Canal") && strings.HasPrefix(a.Source, "Estimativa") {
-				return false
-			}
-			s.Schedule[i] = a
-			return true
+		if v.key() != a.key() || (v.Source == "Manual") != (a.Source == "Manual") {
+			continue
 		}
+		if v == a || strings.HasPrefix(v.Source, "Canal") && strings.HasPrefix(a.Source, "Estimativa") {
+			return false
+		}
+		s.Schedule[i] = a
+		return true
 	}
 	s.Schedule = append(s.Schedule, a)
 	return true

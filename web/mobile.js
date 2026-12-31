@@ -1,9 +1,10 @@
-import {$, esc, html} from './core.js'
+import {$, esc, html, originalURL} from './core.js'
 
 let active = false
 let pending
 let current
 let visualDirty = false
+let visual = {}
 const fields = ['Paused', 'HidePrizes', 'Animate', 'OriginalMedia', 'Ambient']
 const option = value => '<option value="' + esc(value) + '">' + esc(value) + '</option>'
 
@@ -113,26 +114,22 @@ export function attachMobile(render) {
    status.textContent = 'Visual salvo.'
   } catch (error) { status.textContent = error.message }
  }
- $('#original-clip').onchange = syncPreview
+ $('#original-clip').onchange = previewClip
 }
 
-let previewBundle = ''
-function syncPreview() {
+function previewClip() {
  const video = $('#original-preview')
  const file = $('#original-clip').value
- const src = file ? '/media/original/' + file + '?v=' + encodeURIComponent(previewBundle) : ''
+ const src = file ? originalURL(visual,file) : ''
  if ((video.getAttribute('src') || '') === src) return
  video.pause()
  video.hidden = !src
  if (src) video.src = src
- else {
-  video.removeAttribute('src')
-  video.load()
- }
+ else { video.removeAttribute('src'); video.load() }
 }
 
 export function renderMobile(state) {
- const visual = state.Visual || {}
+ visual = state.Visual || {}
  if (!visualDirty) for (const field of fields) $('#visual-' + field).checked = !!visual[field]
  const present = visual.Present || []
  const labels = {'espera.mp4': 'Kiara na espera', 'resultados.mp4': 'Kiara nos resultados',
@@ -143,8 +140,7 @@ export function renderMobile(state) {
   .filter(([file]) => present.includes(file)).map(([file, title]) =>
    '<option value="' + file + '">' + title + '</option>').join(''))
  if (present.includes(previous)) select.value = previous
- previewBundle = visual.Bundle || ''
- syncPreview()
+ previewClip()
  $('#original-ready').textContent = present.length ? present.length + ' mídias disponíveis neste perfil.' : 'Nenhuma mídia importada.'
 }
 
