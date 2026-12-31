@@ -124,6 +124,12 @@ async function checkDrafts(context,base) {
  await b.click('#pick-undo')
  assert.equal(await count(),1)
  assert.equal(await a.inputValue('#guess-sheet'),'0421')
+ // Encerre com os dois formulários limpos. O envio keepalive ao fechar a
+ // última aba pode chegar à central depois que a rota simulada for removida.
+ await a.click('#pick-undo')
+ assert.equal(await count(),0)
+ const saved=await (await a.request.get(base+'/api/state')).json()
+ assert.deepEqual(saved.Guesses,[])
  console.log('Rascunhos · troca de destino, duas janelas sem rede, cópias locais e recarga independente OK')
 }
 
