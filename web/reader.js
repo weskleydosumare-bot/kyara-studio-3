@@ -3,8 +3,9 @@ import {$,esc,html} from './core.js'
 const frame=$('#frame'), video=$('#video'), box=$('#box'), noFrame=$('#noframe')
 const fields=$('.crop-fields'), inputs=[...fields.querySelectorAll('input')]
 const apply=$('#crop'), reset=$('#resetcrop'), cancel=$('#crop-cancel'), retry=$('#retry')
+const chromePlayback=$('#reader-chrome')
 const full=[0,0,0,0], frameMaxAge=10000
-let current,active=false,offline=false,busy=false,restarting=false
+let current,active=false,offline=false,busy=false,restarting=false,savingChrome=false
 let frameRequest,frameURL,frameTag,frameUntil=0,dimensions,refreshSignal
 let draft,expected,drag,warning=''
 
@@ -52,6 +53,8 @@ function updateControls(){
  cancel.disabled=busy||!!drag||offline
  cancel.textContent=changed?'Carregar recorte atual':'Descartar edição'
  const manual=current.Status.startup==='Ensaio local'
+ chromePlayback.disabled=offline||manual||savingChrome
+ if(!savingChrome)chromePlayback.checked=!!current.Settings.BrowserPlayback
  retry.disabled=offline||manual||restarting||current.Status.engine.startsWith('Instalando')
  retry.textContent=manual?'Motor desativado no ensaio local':restarting?'Aguarde…':current.Status.engine.startsWith('Falha')?'Reparar motor':'Reiniciar leitor'
  if(!draft||drag)editable(area).forEach((v,i)=>{inputs[i].value=percent(v)})
@@ -299,6 +302,13 @@ export function attachReader(send,signal){
   updateControls()
   try{await send('retry',{},'Reinício solicitado')}
   finally{restarting=false;updateControls()}
+ }
+ chromePlayback.onchange=async()=>{
+  if(!current||chromePlayback.disabled)return
+  savingChrome=true
+  updateControls()
+  try{await send('browser-playback',{BrowserPlayback:chromePlayback.checked},'Preferência do Chrome salva')}
+  finally{savingChrome=false;updateControls()}
  }
  setInterval(image,750)
 }

@@ -1327,6 +1327,67 @@ testar_entrada_ao_vivo_do_catalogo()
 print('O leitor reutiliza o vídeo público ao vivo do próprio canal. Agendas expiradas, vídeos privados e recusas são respeitados.')
 
 
+def testar_chrome_apos_verificacao():
+    from types import SimpleNamespace
+    from stream_capture import ConsultaYouTubeRestrita, VerificacaoYouTubeNecessaria, url_do_video
+
+    class EndTest(BaseException):
+        pass
+
+    preferred, reserve = CHANNELS[:2]
+    video = 'JB_0123-xyz'
+    watch = url_do_video(video)
+    slot = dict(Day=day, Name='PTN', Time='18:20', Source='Canal · '+preferred, Video=video)
+    clock = SimpleNamespace(time=lambda:main.slot_time(slot), monotonic=lambda:10)
+
+    def finish(*_):
+        raise EndTest
+
+    clock.sleep = finish
+    for case, expected in (('anúncio', True), ('catálogo', True), ('catálogo recente',True), ('normal', False),
+                           ('sem autorização', None), ('outro canal', None), ('outra recusa', None),
+                           ('vídeo desconhecido', None)):
+        reader = reserve if case=='outro canal' else preferred
+        announced = case not in ('catálogo','catálogo recente','vídeo desconhecido')
+        snapshot = dict(day=day, captureID='cap', slots=[slot] if announced else [],
+                        focus=slot if announced else None, pair=None, results=[],
+                        prefs=dict(Channel=preferred, Running=True, BrowserPlayback=case!='sem autorização'))
+        if case=='catálogo recente':
+            snapshot['stage']='Preparação'
+        catalog = ((preferred,day,'cap'),100,{reader:(video,)}) if case in ('catálogo','outro canal') else None
+        calls, played = [], []
+
+        def resolve(address, **_):
+            calls.append(address)
+            if case=='normal':
+                return Midia(video,(),title='PTN 18:20 '+day[8:10]+'/'+day[5:7]+'/'+day[:4])
+            if case=='outra recusa':
+                raise ConsultaYouTubeRestrita('HTTP 429')
+            raise VerificacaoYouTubeNecessaria('O YouTube pede verificação.')
+
+        def monitor(media,channel,item,actual,*_,**_kwargs):
+            assert media.id==video and channel==actual==preferred
+            played.append(media.browser)
+            finish()
+
+        with patch.object(main,'state',snapshot), patch.object(main,'time',clock), \
+             patch.object(main,'live_catalog',catalog), patch.object(main,'resolver',resolve), \
+             patch.object(main,'catalog',return_value=[dict(id=video,live_status='is_live')]), \
+             patch.object(main,'capture_status',return_value=True), patch.object(main,'monitor',monitor), \
+             patch.object(main,'live_order',return_value=[reader]), patch.object(main.log,'warning'), \
+             patch.object(main,'os',SimpleNamespace(name='nt')), patch.object(main.config,'MODO_PLACAR',False):
+            try:main.live()
+            except EndTest:pass
+        assert played==([] if expected is None else [expected]),(case,played,calls)
+        if expected is not None:
+            address = 'https://www.youtube.com/'+preferred+'/live' if case=='catálogo recente' else watch
+            assert calls==[address],(case,calls)
+
+
+testar_chrome_apos_verificacao()
+print('O Chrome depende de verificação do YouTube, autorização local e vídeo associado ao canal preferencial.')
+
+
 def testar_url_do_mesmo_video_sem_quadro():
     from copy import deepcopy
     from types import SimpleNamespace

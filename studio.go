@@ -16,7 +16,7 @@ import (
 	_ "time/tzdata"
 )
 
-const version = "3.0.13"
+const version = "3.0.14"
 const handle = "@BomPalpiteOficial"
 
 const (
@@ -63,6 +63,7 @@ type Preferences struct {
 	Source                                string
 	Switch, Alert, Voice, Launch, Running bool
 	Crop                                  [4]float64
+	BrowserPlayback                       bool `json:",omitempty"`
 }
 type Review struct {
 	Result Result

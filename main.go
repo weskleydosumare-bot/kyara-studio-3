@@ -24,7 +24,7 @@ import (
 	"time"
 )
 
-//go:embed web motor/*.py motor/requirements.txt motor/*.bat
+//go:embed web motor/*.py motor/*.ps1 motor/requirements.txt motor/*.bat
 var resources embed.FS
 
 type Action struct {
@@ -36,6 +36,7 @@ type Action struct {
 
 	Reset, Replace, Ack, ReleaseLive    bool
 	Running                             *bool `json:",omitempty"`
+	BrowserPlayback                     *bool `json:",omitempty"`
 	ID                                  int64
 	Settings                            Preferences
 	ExpectedCrop                        *[4]float64 `json:",omitempty"`
@@ -361,8 +362,19 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 			v := s.Settings
 			v.Crop = a.Settings.Crop
 			err = s.savePreferences(v)
+		case "browser-playback":
+			if a.BrowserPlayback == nil || s.manual || runtime.GOOS != "windows" {
+				err = errors.New("A reprodução pelo Chrome está disponível no Leitor do Windows.")
+				break
+			}
+			if *a.BrowserPlayback != s.Settings.BrowserPlayback {
+				v := s.Settings
+				v.BrowserPlayback = *a.BrowserPlayback
+				err = s.savePreferences(v)
+			}
 		case "settings":
 			v := a.Settings
+			v.BrowserPlayback = s.Settings.BrowserPlayback
 			if v.Channel == "" {
 				v.Channel, v.Crop = s.Settings.Channel, s.Settings.Crop
 				v.Running = s.Settings.Running
