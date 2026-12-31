@@ -157,6 +157,10 @@ Para uma entrega do GitHub Actions, selecione `Kyara-Studio-3.exe` e o `SHA512.t
 
 ## Testes
 
+Em **Analisar mídias → Mapa do vídeo**, a central gera seis miniaturas de um MP4 ou WebM local. Selecione uma miniatura para ir ao trecho, salvar um quadro PNG ou enviá-lo ao laboratório de OCR. O mapa compara o fim decodificado com a duração lida pelo navegador. Quadros espaçados antes de um fim confirmado são válidos. Se a leitura confirmar apenas uma parte do vídeo, o mapa marca os pontos seguintes como **Sem quadro**.
+
+Em **Homologação**, a central verifica as cenas de ensaio e as mídias do perfil e exporta o resultado em JSON. Sem confirmação dos tempos dos quadros, o teste de vídeo fica **Inconclusivo**. O ensaio por amostragem mantém a cena atual do OBS.
+
 Para os testes Python em desenvolvimento, use um ambiente virtual separado com Python 3.11. O servidor de ensaio do OBS usa o pacote de desenvolvimento websockets.
 
 ```powershell

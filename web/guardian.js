@@ -198,22 +198,59 @@ $('#guardian-export').onclick=()=>{
  setTimeout(()=>URL.revokeObjectURL(url),1000)
 }
 
+let activeSample
+function resetSample() {
+ activeSample?.abort()
+ activeSample = null
+ $('#guardian-testar').disabled = false
+ $('#guardian-ocr-out').textContent = ''
+ $('#guardian-ocr-posicoes').replaceChildren()
+}
+$('#guardian-lab').addEventListener('input', resetSample)
+
+export function prepareSample(file) {
+ resetSample()
+ const selection = new DataTransfer()
+ selection.items.add(file)
+ $('#guardian-amostra').files = selection.files
+ const channel = $('#guardian-canal')
+ const lab = $('#guardian-lab')
+ channel.focus({preventScroll:true})
+ lab.scrollIntoView({block:'center'})
+ // A primeira consulta do Guardian pode expandir os painéis acima do laboratório.
+ refreshPending?.then(() => {
+  if (document.activeElement === channel && selectedTab === 'guardian') {
+   lab.scrollIntoView({block:'center'})
+  }
+ })
+}
+
+function readSample(sample, params, signal) {
+ return localRequest('/api/guardian/ocr?' + new URLSearchParams(params), {
+  method:'POST', body:sample, signal:AbortSignal.any([signal, AbortSignal.timeout(90000)])
+ })
+}
+
 $('#guardian-lab').onsubmit=async e=>{
  e.preventDefault()
+ if (activeSample) return
  const button=$('#guardian-testar'), output=$('#guardian-ocr-out'), positions=$('#guardian-ocr-posicoes')
  const sample=$('#guardian-amostra').files[0]
  const expected=$('#guardian-gabarito').value.trim().split(/[\s,]+/).filter(Boolean)
  positions.replaceChildren()
  if (!sample || sample.size>8*1024*1024) {output.textContent='Escolha uma imagem JPEG ou PNG de até 8 MB.';return}
  if (expected.length>7 || expected.some(n=>!/^\d{3,5}$/.test(n))) {output.textContent='Informe até sete números em ordem, com os zeros à esquerda.';return}
- const query=new URLSearchParams({
+ const params={
   canal:$('#guardian-canal').value,rodada:$('#guardian-rodada').value,
   data:$('#guardian-data').value,hora:$('#guardian-hora').value
- })
+ }
+ const request = new AbortController()
+ activeSample = request
  button.disabled=true
  output.textContent='Lendo a imagem com o PaddleOCR…'
  try {
-  const result=await localRequest('/api/guardian/ocr?'+query,{method:'POST',body:sample,signal:AbortSignal.timeout(90000)})
+  const result=await readSample(sample,params,request.signal)
+  if (request !== activeSample) return
   const rows=new Map(result.rows.map(row=>[row.prize,row]))
   const count=expected.filter((number,i)=>rows.get(i+1)?.number===number).length
   output.textContent=result.message+(expected.length?' · '+count+'/'+expected.length+' iguais ao gabarito':'')
@@ -229,8 +266,14 @@ $('#guardian-lab').onsubmit=async e=>{
    line.append(label,value)
    positions.append(line)
   }
- }catch(e){output.textContent=e.message}
- finally{button.disabled=false}
+ }catch(e){
+  if (request === activeSample) output.textContent=e.name==='TimeoutError'?'Tempo de leitura esgotado. Tente novamente.':e.message
+ }finally{
+  if (request === activeSample) {
+   activeSample = null
+   button.disabled = false
+  }
+ }
 }
 
 async function checkUpdate(){

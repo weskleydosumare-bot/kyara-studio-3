@@ -15,6 +15,95 @@
 <div class="statuses" id="status"></div>
 <article class="try"><div><h2>Ensaio local</h2><p>Veja um exemplo sem enviar dados ao OBS ou ao histórico.</p></div><div class="buttons"><button data-try="espera">Espera</button><button data-try="resultados">Resultados</button><button data-try="bingo" class="gold">★ BINGO</button></div></article>
 </section>
+<section id="midias" hidden>
+ <div class="layout">
+  <article id="media-inspector">
+   <div class="row">
+    <h2 id="media-name">Prévia local</h2>
+    <input type="file" id="media-file" accept=".mp4,.webm,.jpg,.jpeg,.png,.webp,.mp3,.wav" hidden>
+    <button type="button" class="primary" id="media-open">Abrir arquivo</button>
+   </div>
+   <div id="media-stage">
+    <div id="media-frame">
+     <div id="media-content"></div>
+     <div id="media-area" hidden><div id="media-box"></div></div>
+    </div>
+   </div>
+   <div id="media-crop-tools" hidden>
+    <div class="row">
+     <strong id="media-size" aria-live="polite"></strong>
+     <button type="button" class="link" id="media-full">Quadro inteiro</button>
+    </div>
+    <p>Arraste sobre a imagem ou escolha uma das metades. Só o PNG e a amostra de OCR usam o recorte.</p>
+    <div class="buttons">
+     <button type="button" id="media-left">Metade esquerda</button>
+     <button type="button" id="media-right">Metade direita</button>
+    </div>
+   </div>
+   <p id="media-notice" role="status"></p>
+   <div id="video-map" hidden>
+    <div class="row">
+     <h3>Mapa do vídeo</h3>
+     <button type="button" id="map-scan">Analisar 6 pontos</button>
+    </div>
+    <p id="map-status" role="status"></p>
+    <div id="map-frames" aria-label="Quadros do vídeo" role="group"></div>
+    <button type="button" id="map-report" class="link" hidden>Baixar relatório JSON ↓</button>
+   </div>
+   <dl id="media-info"></dl>
+   <div id="media-actions" class="buttons" hidden>
+    <button type="button" id="media-crop" aria-expanded="false" aria-controls="media-crop-tools">Recortar</button>
+    <button type="button" id="media-save">Baixar PNG</button>
+    <button type="button" id="media-ocr">Abrir no laboratório de OCR</button>
+   </div>
+   <p>Arraste um vídeo MP4 ou WebM, imagem JPG, PNG ou WebP ou áudio MP3 ou WAV. A prévia é local e mantém a saída do OBS.</p>
+  </article>
+  <div class="guardian-stack">
+   <article>
+    <h2>Áudio e vídeo da saída</h2>
+    <div id="media-tracks"></div>
+    <button data-go="mobile" class="link">Gerenciar mídias importadas →</button>
+   </article>
+   <article>
+    <h2>Ilustrações do placar</h2>
+    <div id="media-gallery"></div>
+   </article>
+  </div>
+ </div>
+</section>
+<section id="homologacao" hidden>
+  <article class="checks-head">
+    <div>
+      <h2>Verificação local</h2>
+      <p>Teste as cenas e mídias neste navegador. O ensaio usa dados de exemplo e mantém a cena do OBS.</p>
+    </div>
+    <div class="buttons">
+      <button type="button" id="run-checks" class="primary">Iniciar testes</button>
+      <button type="button" id="save-checks" disabled>Baixar relatório</button>
+    </div>
+  </article>
+  <div class="layout">
+    <article>
+      <div class="row"><h2>Testes da central</h2><span id="check-count"></span></div>
+      <progress id="check-progress" value="0" aria-label="Progresso dos testes"></progress>
+      <div id="check-results"></div>
+      <p id="check-summary" role="status"></p>
+    </article>
+    <div class="guardian-stack">
+      <article>
+        <h2>Estado atual</h2>
+        <div id="check-live"></div>
+        <p>Confira o leitor e a conexão com o OBS antes de transmitir.</p>
+        <button data-go="guardian" class="link">Abrir Kyara Guardian →</button>
+      </article>
+      <article>
+        <h2>Conferência visual</h2>
+        <p>Abra cada cena para conferir o enquadramento e a leitura do placar.</p>
+        <div class="buttons"><button data-try="espera">Espera</button><button data-try="resultados">Resultados</button><button data-try="bingo" class="gold">★ BINGO</button></div>
+      </article>
+    </div>
+  </div>
+</section>
 <section id="palpites" hidden><div class="layout picks-workbench"><article class="picks-editor">
 <h2>Adicionar palpites</h2><div class="picks-auto"><i></i><b>Automático</b><span>Salva, exibe e confere sozinho</span></div>
 <label for="guess-sheet">Digite ou cole sua lista</label>
