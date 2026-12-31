@@ -281,6 +281,7 @@ $('#atualizacao-instalar').onclick=e=>{
 const approval=$('#atualizacao-comprovacao')
 const hashInput=$('#atualizacao-hash')
 const exeInput=$('#atualizacao-exe')
+const verifyButton=$('#atualizacao-conferir')
 const endUpdate=$('#atualizacao-encerrar')
 const expectedName='Kyara-Studio-3.exe'
 const updateLimit=96*1024*1024
@@ -296,7 +297,9 @@ function updateHashAlgorithm(value){
 function invalidateVerification(){
  fileChecked=null
  verification++
+ verifyButton.disabled=false
  endUpdate.disabled=true
+ endUpdate.textContent='Encerrar para atualizar'
  approval.textContent=''
 }
 
@@ -338,6 +341,7 @@ $('#atualizacao-recibo').onchange=async e=>{
 
 $('#atualizacao-conferencia').onsubmit=async e=>{
  e.preventDefault()
+ if(verifyButton.disabled)return
  invalidateVerification()
  const generation=verification, file=exeInput.files[0], expected=hashInput.value.trim().toLowerCase()
  if(!file || file.name.toLowerCase()!==expectedName.toLowerCase() || file.size<2 || file.size>updateLimit){
@@ -346,11 +350,12 @@ $('#atualizacao-conferencia').onsubmit=async e=>{
  const algorithm=updateHashAlgorithm(expected)
  if(!algorithm){approval.textContent='Informe os 128 caracteres do SHA-512 ou os 64 do SHA-256.';return}
  if(receipt && file.size!==receipt.bytes){approval.textContent='O tamanho do executável diverge do comprovante.';return}
- const button=$('#atualizacao-conferir')
- button.disabled=true
+ verifyButton.disabled=true
  approval.textContent='Conferindo o executável no computador…'
  try {
-  const data=await file.arrayBuffer(), signature=new Uint8Array(data,0,2)
+  const data=await file.arrayBuffer()
+  if(generation!==verification)return
+  const signature=new Uint8Array(data,0,2)
   if(signature[0]!==77 || signature[1]!==90)throw Error('O arquivo selecionado não é um executável Windows.')
   const digest=await crypto.subtle.digest(algorithm,data)
   const actual=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('')
@@ -361,7 +366,7 @@ $('#atualizacao-conferencia').onsubmit=async e=>{
   endUpdate.textContent=algorithm==='SHA-512'?'Instalar e reabrir':'Encerrar para atualizar'
   approval.textContent=`${algorithm} conferido. Atualize durante uma pausa da apuração.`
  }catch(e){if(generation===verification)approval.textContent=e.message || 'A conferência do executável falhou.'}
- finally{button.disabled=false}
+ finally{if(generation===verification)verifyButton.disabled=false}
 }
 $('#atualizacao-downloads').onclick=async()=>{
  try {

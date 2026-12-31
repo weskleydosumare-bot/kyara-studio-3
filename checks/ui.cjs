@@ -327,6 +327,7 @@ async function test(){
   assert.match(await page.innerText('#guardian-ocr-out'),/1\/1 iguais/)
   assert.match(await page.innerText('#guardian-ocr-posicoes'),/3701/)
 
+  await require('./update.cjs')(context, base)
   await page.route('**/api/atualizacao',route=>route.fulfill({json:{
    State:'disponivel',Latest:'3.1.0',Automatic:true,Page:'https://github.com/weskleydosumare-bot/kyara-studio-3/releases/tag/v3.1.0'
   }}))
