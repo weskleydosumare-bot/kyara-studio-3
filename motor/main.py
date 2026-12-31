@@ -876,8 +876,8 @@ def live(espera_youtube=None):
             except VerificacaoYouTubeNecessaria:
                 if stop.is_set() or not browser_playback_enabled(c,state):
                     raise
-                if not browser_video and route=='canal' and reconnect is None and live_priority():
-                    # A live pode começar entre duas consultas regulares da agenda.
+                if not browser_video and route=='canal' and reconnect is None:
+                    # Uma live pública confirmada pode começar fora da agenda.
                     try:
                         live_ids=catalog_live_ids(catalog(c,parada=stop,max_entries=8))
                     except (OSError,ValueError,SubprocessError):
