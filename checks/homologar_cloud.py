@@ -287,10 +287,11 @@ def main():
         else:
             check("http")
             check("interface", ["node", "checks/ui.cjs"])
-        for suite in ("look", "archive_look", "rio", "history", "reader", "ocr", "obs", "render_daily"):
+        for suite in ("look", "archive_look", "rio", "history", "process", "reader", "ocr", "obs", "render_daily"):
             check(suite, [python, f"checks/{suite}_test.py"])
 
     record("Escopo · perfil manual, OCR sintético e OBS simulado")
+    record("Não executados · encerramento da árvore de processos no Windows e transmissão com OBS real")
     record("Falhas · " + (", ".join(failed) if failed else "nenhuma"))
     print(f"Relatório HTML em {write_html(results)}", flush=True)
     return int(bool(failed))

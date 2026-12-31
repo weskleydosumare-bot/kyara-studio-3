@@ -351,8 +351,8 @@ def handoff_to_announced_video_while_old_live_continues():
             if active.is_set():current_probed.set()
             return Midia(current_id,(),title='PT 14:20 26/12/2026')
 
-    def play(media,preferred,item,reader,find,*,capture_id,preview_id,accept_video=None):
-        observed.append((media.id,accept_video is not None))
+    def play(media,preferred,item,reader,find,*,capture_id,preview_id,can_switch=None,accept_video=None):
+        observed.append((media.id,can_switch is not None and accept_video is not None))
         if media.id==next_id:raise EndTest
         active.set()
         if find([pt]) is not None or current_probed.wait(.15):
@@ -889,7 +889,7 @@ def testar_troca_sem_primeiro_quadro():
     old,bad,good='JB_0123-xyz','JB_4567-xyz','JB_7890-xyz'
     route='https://www.youtube.com/'+reader+'/live'
     slot=dict(Day=day,Name='COR',Time='21:30',Video=good,Source='Canal · '+reader)
-    for case in ('erro','sem quadro','quadro vencido'):
+    for case in ('erro','sem quadro','quadro vencido','registro expirado','registro repetido'):
         saved=dict(Video=old,Reader=reader,Day=day)
         snapshot=dict(day=day,slots=[slot],captureID='cap',focus=None,pair=None,results=[],
                       prefs=dict(Running=True,Channel=preferred,Voice=False,Crop=None),completedLive=saved)
@@ -900,7 +900,7 @@ def testar_troca_sem_primeiro_quadro():
             if clock.now>40:raise EndTest
         clock.sleep=advance
         clock.monotonic=lambda:clock.now
-        queries,played,registered,read=[],[],[],[]
+        queries,played,registered,read,failed=[],[],[],[],[]
         frame=object()
 
         def resolve(address,*,parada,confirmar_fim=False):
@@ -912,14 +912,22 @@ def testar_troca_sem_primeiro_quadro():
 
         def feed(media,video,audio,stop,*,finished,**kwargs):
             played.append((media.id,clock.now))
-            if media.id==good:video.put((frame,0,clock.now))
+            if media.id==good:
+                stop.wait=advance  # simula o intervalo entre tentativas de registro
+                video.put((frame,0,clock.now))
             elif case=='erro':raise ErroCaptura('Falha ao abrir')
             elif case=='quadro vencido':video.put((object(),0,clock.now-9))
+            elif case=='registro expirado':video.put((object(),0,clock.now-7))
             else:stop.wait(.05)
             finished.set()
 
         def report(key,value,**data):
             if key=='youtube' and data.get('LiveVideo') and data.get('PreviewID'):
+                if case in ('registro expirado','registro repetido') and not failed:
+                    failed.append(data['LiveVideo'])
+                    # O último quadro pode vencer durante a falha da central.
+                    advance(2)
+                    return None
                 registered.append((data['LiveVideo'],data['Reader']))
                 snapshot.update(completedLive=None,resumeLive=dict(Video=data['LiveVideo'],Reader=reader,Day=day))
             return True
@@ -935,6 +943,8 @@ def testar_troca_sem_primeiro_quadro():
             try:main.live()
             except EndTest:pass
         assert played==[(bad,10),(good,15)],(case,played,queries)
+        if case=='registro expirado':assert failed==[bad],failed
+        if case=='registro repetido':assert failed==[good],failed
         assert set(registered)=={(good,reader)},(case,registered)
         assert read==[(frame,(good,reader))],(case,read)
         assert queries[-1]==(url_do_video(good),True),queries
@@ -942,4 +952,4 @@ def testar_troca_sem_primeiro_quadro():
 
 
 testar_troca_sem_primeiro_quadro()
-print('A troca de vídeo aguarda um quadro recente e entrega o primeiro quadro ao OCR.')
+print('A troca de vídeo aguarda confirmação da central com quadro recente e entrega o primeiro quadro ao OCR.')

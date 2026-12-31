@@ -567,7 +567,8 @@ def save_preview(frame,capture_id,preview_id='',*,target=None):
         pass
     return False
 
-def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,preview_id='',accept_video=None):
+def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,preview_id='',
+            can_switch=None,accept_video=None):
     import detector
     global placar
     if capture_id is None:capture_id=state.get('captureID','')
@@ -620,17 +621,17 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
                     # depois de o produtor encerrar.
                     first_frame=None
                     continue
-                if accept_video and first_frame is None:
+                if can_switch and first_frame is None:
                     try:first_frame=video.get(timeout=.4)
                     except queue.Empty:continue
                     if time.monotonic()-first_frame[2]>8:
                         first_frame=None
                         continue
-                    if not accept_video():return
                 remaining=register_at-time.monotonic()
                 if remaining>0:
                     stop.wait(min(.25,remaining))
                     continue
+                if can_switch and not can_switch():return
                 route=' · vídeo anunciado' if media.announced else ''
                 video_id=media.id if media is not None and url_do_video(media.id) and not media.local else ''
                 registered=notify('youtube','Ao vivo · '+label+' · '+reader+route,
@@ -638,6 +639,9 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
                 if not registered:
                     register_at=time.monotonic()+1
                     continue
+                # Se o quadro vencer sem confirmação, a retomada ainda pertence
+                # ao vídeo anterior. Até o aviso de reconexão abriria nova sessão.
+                if accept_video:accept_video()
                 if not enabled:notify('voice','Desativada')
             if first_frame is not None:
                 frame,pts,at=first_frame
@@ -893,14 +897,14 @@ def live():
                 while current and current_capture():
                     media,slot,reader=current
                     candidate=resume is not None and media.id!=resume[1].id
+                    def can_switch():
+                        return (current_capture() and not complete(slot)
+                                and (not recovering or recovery_complete(reader,resume[1],state)))
                     def accept_video():
                         nonlocal candidate,attempts
-                        if not current_capture() or complete(slot):return False
-                        if recovering and not recovery_complete(reader,resume[1],state):return False
                         candidate=False
                         attempts=0
                         known_live[reader]=media.id
-                        return True
                     if not candidate:
                         if not resume:attempts=0
                         known_live[reader]=media.id
@@ -944,7 +948,7 @@ def live():
                                 and (item['Day'],item['Name'])==(slot['Day'],slot['Name'])):
                                 return source,item,c
                     try:
-                        options={'accept_video':accept_video} if candidate else {}
+                        options={'can_switch':can_switch,'accept_video':accept_video} if candidate else {}
                         current=monitor(media,channel,slot,reader,
                             find_replacement if slot else None,capture_id=capture_id,preview_id=preview_id,**options)
                     except Exception as exc:

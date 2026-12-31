@@ -103,9 +103,13 @@ Em **Meus palpites**, digite ou cole uma lista ou roteiro para salvar, exibir e 
 
 Fotos JPG, PNG ou WebP, PDFs e TXTs em UTF-8 ou UTF-16 entram na lista assim que a leitura local termina. Escolha os arquivos, solte-os na área indicada ou cole uma imagem. Cada arquivo aceita até 12 MB e o PDF pode ter até 15 páginas. A lista aceita até 500 palpites e 50 mil caracteres. O painel mostra todos os itens reconhecidos, descarta repetidos e identifica linhas sem leitura. Texto livre, arquivos e dados de contato ficam fora da transmissão; fotos dependem da nitidez e precisam de conferência. O placar continua mostrando até quatro palpites por página a cada 12 segundos.
 
-Edite o texto para alterar ou remover itens. O rascunho local é retomado após recarregar e novas tentativas de salvamento são automáticas quando a central volta. Edições em duas janelas são reunidas sem apagar adições da outra janela. Há até 100 revisões do dia, com desfazer e restauração; itens restaurados que já haviam sido removidos recebem novo horário de cadastro. A conferência mantém BINGO somente no primeiro prêmio, com cadastro anterior à primeira publicação. Combinações exigem todas as partes na mesma rodada; na Federal são consideradas as posições de 1 a 5. Esta adaptação usa apenas a funcionalidade da aba de referência, no perfil e no aplicativo Studio 3 existentes.
+Edite o texto para alterar ou remover itens. Ao recarregar a aba, a central recupera o rascunho local e tenta salvá-lo quando a conexão volta. **Baixar texto** salva uma cópia do campo, inclusive de trechos ainda em edição. Se houver rascunhos de outras janelas no mesmo navegador, use **Outros rascunhos de hoje** para baixar o TXT correspondente e revisar antes de importar. O histórico guarda até 100 revisões do dia. Restaurar um item removido registra um novo horário de cadastro.
 
-Em **OBS e ajustes → Música da espera**, adicione um MP3 ou WAV de até 48 MB, confira em **Ouvir aqui**, ajuste o volume e marque **Tocar na espera do OBS**. A faixa fica no perfil local e pausa na apuração. O OBS reproduz pelo áudio da fonte Navegador da Kyara. Um navegador comum usa o botão **Ouvir aqui** para a prévia local.
+Em **BINGO e acertos**, escolha **Todos**, **BINGO**, **Outros acertos** ou **Tardios**. Combine a rodada com uma busca por número, palpite ou bicho. Os contadores acompanham a busca e a rodada. Clique em uma linha para comparar o horário de cadastro com a primeira publicação e conferir os números de cada prêmio. **Baixar TXT** inclui todas as páginas do filtro atual, sem o texto livre do editor.
+
+O BINGO exige o 1º prêmio e um cadastro anterior à primeira publicação. Duplas e ternos exigem todas as partes na mesma rodada. O alerta considera a publicação que completa a combinação. Na Federal, a conferência usa os prêmios de 1 a 5. Uma correção mantém o instante da primeira publicação. Para uma posição antiga sem registro de hora, a central usa o horário da rodada.
+
+Em **OBS e ajustes → Música da espera**, adicione um MP3 ou WAV de até 48 MB, confira em **Ouvir aqui**, ajuste o volume e marque **Tocar na espera do OBS**. A faixa fica no perfil local e pausa na apuração. O OBS reproduz pelo áudio da fonte Navegador da Kyara. Um navegador comum usa o botão **Ouvir aqui** para a prévia local. Se a faixa mudar em outra janela, a central rejeita uma operação antiga que tente removê-la ou substituí-la. A reprodução na espera tenta se recuperar de falhas de rede. A validação inicial do arquivo confere cabeçalho e tamanho. Use a prévia para conferir o áudio.
 
 O vídeo opcional fica em `media/kiara.webm` dentro do perfil ativo, fora do Git e do executável. A reprodução é local, sem áudio e em repetição. Para preparar uma mídia própria com FFmpeg, abra o PowerShell no perfil e execute os comandos abaixo.
 
@@ -163,7 +167,7 @@ Para uma entrega do GitHub Actions, selecione `Kyara-Studio-3.exe` e o `SHA512.t
 
 ## Testes
 
-Na nuvem Linux preparada para o projeto, execute `python3 checks/homologar_cloud.py` na raiz. O script compila a central, verifica Go e HTTP e roda a interface no Chromium e as suítes Python com OCR sintético e OBS simulado. Também usa FFmpeg para decodificar as 25 ilustrações, o alerta e o recorte de reprise, confere o gabarito e verifica o SHA-256 do recorte. O ensaio de interface usa a porta local 18876 e um perfil descartável. Cada execução registra o resultado e os logs em `build/homologacao-*/` e retorna código 1 se alguma etapa falhar.
+Na nuvem Linux preparada para o projeto, execute `python3 checks/homologar_cloud.py` na raiz. O script compila a central, verifica Go e HTTP e roda a interface no Chromium e as suítes Python com OCR sintético e OBS simulado. Também usa FFmpeg para decodificar as 25 ilustrações, o alerta e o recorte de reprise, confere o gabarito e verifica o SHA-256 do recorte. O ensaio de interface usa a porta local 18876 e um perfil descartável. Cada execução cria `relatorio.txt`, `homologacao.html`, capturas e logs em `build/homologacao-*/`. O HTML abre offline e identifica etapas com falha e testes ignorados. O script retorna código 1 se alguma etapa falhar. A captura simulada inclui parada do produtor, quadro incompleto e cancelamento. O encerramento de processos filhos é testado no Windows.
 
 Para os testes Python em desenvolvimento, use um ambiente virtual separado com Python 3.11. O servidor de ensaio do OBS usa o pacote de desenvolvimento websockets.
 
@@ -173,6 +177,7 @@ py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe checks\look_test.py
 .\.venv\Scripts\python.exe checks\rio_test.py
 .\.venv\Scripts\python.exe checks\history_test.py
+.\.venv\Scripts\python.exe checks\process_test.py
 .\.venv\Scripts\python.exe checks\reader_test.py
 .\.venv\Scripts\python.exe checks\ocr_test.py
 .\.venv\Scripts\python.exe checks\obs_test.py
