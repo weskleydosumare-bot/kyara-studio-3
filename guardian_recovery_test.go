@@ -21,6 +21,81 @@ func recoveryFixture(t *testing.T) (*Studio, time.Time) {
 	return s, now
 }
 
+func TestOBSDisplayRequiresRecentProgress(t *testing.T) {
+	s, now := recoveryFixture(t)
+	s.obsStatusAt = now.Add(-time.Hour).UnixMilli()
+	s.status["program"] = "Kyara 3 | Resultados"
+	s.status["programAt"] = "28/12 11:00:00"
+	s.status["youtube"] = "Ao vivo"
+	s.Guardian.Automatic = false
+
+	// O motor só repete o texto quando a conexão ou a cena mudam.
+	if z := s.state(now); z.Status["obs"] != "Conectado" || z.Status["program"] != s.status["program"] {
+		t.Fatal("um pulso recente deve manter a confirmação da mesma cena")
+	}
+	s.obsPulse = now.Add(-guardianStale).UnixMilli()
+	z := s.state(now)
+	if strings.HasPrefix(z.Status["obs"], "Conectado") || z.Status["program"] != "Sem confirmação" ||
+		z.Status["programAt"] != "" || z.Status["youtube"] != previewUnavailable {
+		t.Fatal("o painel manteve uma confirmação vencida", z.Status)
+	}
+	found := false
+	for _, item := range s.guardianSnapshot(now).Components {
+		if item.Label == "OBS Studio" {
+			found = item.State == "Atenção" && item.Detail == z.Status["obs"]
+		}
+	}
+	if !found {
+		t.Fatal("o Guardian não sinalizou a perda de comunicação com o OBS")
+	}
+	if s.recoveryHealth(now).obsStatus != "Conectado" || s.status["programAt"] == "" {
+		t.Fatal("o painel apagou a evidência de conexão usada para verificar a retomada")
+	}
+	s.obsPulse = now.UnixMilli()
+	if z := s.state(now); z.Status["obs"] != "Conectado" || z.Status["program"] != "Kyara 3 | Resultados" {
+		t.Fatal("a chegada de um novo pulso não recuperou o estado do motor")
+	}
+}
+
+func TestOBSDisplayWaitsForNewWorker(t *testing.T) {
+	s, now := recoveryFixture(t)
+	s.status["program"] = "Kyara 3 | Espera"
+	s.status["programAt"] = "28/12 11:00:00"
+	s.obsStatusAt = now.UnixMilli()
+	// O diretório vazio permite exercitar a troca do motor sem lançar Python.
+	if err := s.process(t.Context(), t.TempDir(), false); err == nil {
+		t.Fatal("o ensaio deveria terminar antes de executar o leitor")
+	}
+	if s.token != "" || strings.HasPrefix(s.state(now).Status["obs"], "Conectado") {
+		t.Fatal("a central ainda aceita confirmações do motor encerrado")
+	}
+	s.token = "novo-motor"
+	report := func(key, value string) {
+		t.Helper()
+		body, _ := json.Marshal(Action{Key: key, Value: value, Ack: true})
+		r := httptest.NewRequest("POST", "http://"+s.address+"/api/worker", strings.NewReader(string(body)))
+		r.Header.Set("X-Kyara", s.token)
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		s.handleWithClock(w, r, func() time.Time { return now })
+		if w.Code != 204 {
+			t.Fatalf("%s: HTTP %d", key, w.Code)
+		}
+	}
+	report("obsPulse", "")
+	if z := s.state(now); strings.HasPrefix(z.Status["obs"], "Conectado") || z.Status["programAt"] != "" {
+		t.Fatal("o pulso sozinho confirmou a conexão do motor anterior", z.Status)
+	}
+	report("obs", "Conectado")
+	if z := s.state(now); z.Status["obs"] != "Conectado" || z.Status["program"] != "Sem confirmação" {
+		t.Fatal("a conexão nova herdou a cena do motor anterior", z.Status)
+	}
+	report("program", "Kyara 3 | Espera")
+	if z := s.state(now); z.Status["program"] != "Kyara 3 | Espera" || z.Status["programAt"] != now.Format("02/01 15:04:05") {
+		t.Fatal("confirmação da cena pelo novo motor ausente", z.Status)
+	}
+}
+
 func TestRecoveryDetectaRotinaSemConfundirEspera(t *testing.T) {
 	for _, kind := range []string{"saudavel", "sem-live", "motor", "leitor", "obs", "pausado", "manual", "atualizando", "modelos", "supervisor", "graca", "desativado"} {
 		t.Run(kind, func(t *testing.T) {

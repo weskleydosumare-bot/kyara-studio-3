@@ -1,0 +1,85 @@
+#acertos{max-width:1200px}
+.hit-totals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
+.hit-totals button{
+ --accent:var(--mint);
+ display:flex;align-items:center;justify-content:space-between;gap:6px;
+ padding:14px 18px;border-radius:14px;background:var(--panel);text-align:left;font-size:13px
+}
+.hit-totals button[data-hits=bingo]{--accent:var(--gold)}
+.hit-totals button[data-hits=hit]{--accent:#a8cfff}
+.hit-totals button[data-hits=late]{--accent:#ffb4a4}
+.hit-totals button:hover,.hit-totals button[aria-pressed=true]{border-color:var(--accent)}
+.hit-totals button[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 10%,var(--panel))}
+.hit-totals strong{font-size:24px;line-height:1.35;color:var(--accent);font-variant-numeric:tabular-nums}
+.hit-panel{padding:18px 20px 8px}
+.hit-filters{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(180px,1fr) auto;align-items:end;gap:12px}
+.hit-filters label{min-width:0}
+.hit-filters :is(input,select,button){height:43px}
+.hit-filters button{color:var(--mint);font-size:13px}
+.hit-caption{min-height:42px;gap:6px;padding:5px 0}
+#hit-count{font-size:13px;scroll-margin-top:12px}
+#hits .empty{padding-block:40px}
+.hit-record{border-top:1px solid var(--line)}
+.hit-record summary{
+ display:grid;grid-template-columns:minmax(190px,1.6fr) 1fr 1fr 85px 18px;align-items:center;gap:12px;
+ padding:13px 8px;cursor:pointer;list-style:none;font-variant-numeric:tabular-nums
+}
+.hit-record summary::-webkit-details-marker{display:none}
+.hit-record summary:hover,.hit-record[open] summary{background:#192b3f}
+.hit-record summary>svg{width:16px;stroke:var(--dim);stroke-width:1.7;fill:none;justify-self:end}
+.hit-record[open] summary>svg{transform:rotate(180deg)}
+.hit-record summary small{display:block;font-size:12px;margin-top:2px}
+.hit-pick{display:flex;align-items:center;gap:13px;overflow-wrap:anywhere}
+.hit-pick .face{width:43px;height:43px;flex:none;object-fit:contain}
+.hit-prize strong{font-size:16px;letter-spacing:.03em}
+.hit-tag{padding:4px 10px;justify-self:end;font-size:12px;font-weight:650;border-radius:7px}
+.hit-tag.bingo{color:var(--gold);background:#433624}
+.hit-tag.late{color:#ffb7aa;background:#402b31}
+.hit-tag.hit{color:#a8cfff;background:#1b3455}
+.hit-info{padding:12px 18px 16px;background:#0c1727;border-radius:0 0 10px 10px;margin-bottom:10px}
+.hit-info p{margin:0 0 12px;color:#dbe5f4}
+.hit-info dl,.hit-info li{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.hit-info dl{margin:0 0 14px}
+.hit-info dt,.hit-info small{color:var(--dim);font-size:12px}
+.hit-info dd{margin:3px 0 0;font-size:13px;font-variant-numeric:tabular-nums}
+.hit-info ul{padding:0;margin:0;list-style:none}
+.hit-info li{font-size:13px;border-top:1px solid var(--line);padding:8px 0;overflow-wrap:anywhere}
+#hit-pages{padding:12px 0 6px}
+.hit-hint{margin:14px 0 8px}
+@media(max-width:960px){
+ .hit-totals{gap:8px}
+ .hit-totals button{padding:12px}
+}
+@media(max-width:900px){#hit-count{scroll-margin-top:70px}}
+@media(max-width:720px){
+ .hit-totals{grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:12px}
+ .hit-totals button{padding:10px 12px;font-size:12px}
+ .hit-totals strong{font-size:21px}
+ .hit-panel{padding:12px 12px 5px}
+ .hit-filters{grid-template-columns:minmax(0,1fr) auto;gap:10px 8px}
+ .hit-filters label:first-child{grid-column:1/-1}
+ .hit-filters :is(input,select){font-size:14px;padding-inline:8px}
+ .hit-record summary{grid-template-columns:minmax(0,1fr) auto 17px;gap:8px;padding:13px 3px}
+ .hit-pick{gap:9px}
+ .hit-pick .face{width:35px;height:35px}
+ .hit-tag{grid-row:1;grid-column:2}
+ .hit-record summary>svg{grid-row:1;grid-column:3}
+ .hit-prize,.hit-slot{display:flex;align-items:baseline;gap:6px}
+ .hit-slot{grid-column:1;font-size:12px}
+ .hit-prize{grid-column:2/4;justify-content:flex-end}
+ .hit-prize strong{font-size:13px;letter-spacing:0}
+ .hit-info{padding:12px}
+ .hit-info dl,.hit-info li{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+ .hit-info dl div:last-child,.hit-info li small{grid-column:1/-1}
+ .hit-info dd{margin:0}
+ .hit-info dt{font-size:11px}
+}
+@media(max-width:360px){
+ .hit-totals button{padding:9px 7px}
+ .hit-record summary{gap:8px 4px}
+ .hit-pick .face{width:29px;height:29px}
+ .hit-pick{font-size:13px;gap:6px}
+ .hit-tag{font-size:11px;padding:4px 7px}
+ .hit-filters button{font-size:12px}
+ .hit-prize,.hit-slot{gap:3px}
+}

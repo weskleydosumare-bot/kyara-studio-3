@@ -10,7 +10,7 @@ from uuid import uuid4
 import config
 from channel import catalog,merge_catalogs,parse,live_slot,archived_frame,CHANNELS,DATE,ZONE
 from stream_capture import (
-    ConsultaYouTubeRestrita, ErroCaptura, Midia, SinalDeVideoPerdido, TempoConsultaYouTube,
+    ConsultaYouTubeRestrita, ErroCaptura, FalhaConexaoYouTube, Midia, SinalDeVideoPerdido, TempoConsultaYouTube,
     TransmissaoEncerrada, capturar, encerrar_consultas, resolver, suporta_previa_hls,
     url_da_live, url_do_video,
 )
@@ -803,8 +803,9 @@ def live():
                 except ConsultaYouTubeRestrita:
                     raise
                 except ErroCaptura as exc:
-                    # Um anúncio indisponível não invalida outro vídeo público do canal.
-                    if address!=direct and not isinstance(exc,TempoConsultaYouTube):raise
+                    # Uma queda de conexão em /live ainda permite verificar o anúncio.
+                    if address != direct and not isinstance(exc, FalhaConexaoYouTube):
+                        raise
                     last_error=exc
                     continue
                 if address==direct:
@@ -1043,9 +1044,17 @@ def live():
 def control_obs(obs):
     global state
     delay=1
-    last_status=None
-    last_program=None
-    last_proof=None
+    confirmed = {}
+
+    def report_change(key, value):
+        if confirmed.get(key) == value:
+            return
+        # A central pode aplicar a mudança e a resposta se perder. Nesse caso,
+        # até o retorno ao valor anterior precisa de uma nova confirmação.
+        confirmed.pop(key, None)
+        if status(key, value) is not None:
+            confirmed[key] = value
+
     progress=heartbeat(status,'obsPulse',10)
     while True:
         try:
@@ -1058,17 +1067,14 @@ def control_obs(obs):
                 snapshot['password']=config.OBS_SENHA or snapshot['password']
             obs_status=obs.sync(snapshot)
             message=obs_status+(' · '+obs.receipt if obs.receipt else '')
-            if message!=last_status and status('obs',message) is not None:
-                last_status=message
+            report_change('obs', message)
             program=obs.program if obs.program in SCENES.values() else ('Cena externa' if obs.program else 'Sem confirmação')
-            if program!=last_program and status('program',program) is not None:
-                last_program=program
+            report_change('program', program)
             if not config.MODO_PLACAR and snapshot.get('proofEnabled'):
                 try:
                     proof.observe(snapshot,obs.program==SCENES['resultados'] and obs_status=='Conectado',
                                   snapshot['password'] or config.OBS_SENHA)
-                    if proof.notice!=last_proof and status('proof',proof.notice) is not None:
-                        last_proof=proof.notice
+                    report_change('proof', proof.notice)
                 except Exception as exc:
                     log.warning('Conferência do Programa %s',type(exc).__name__)
         except Exception as ex:
@@ -1108,7 +1114,7 @@ def run():
         threading.Thread(target=refresh,daemon=True).start()
         threading.Thread(target=recover,daemon=True).start()
         threading.Thread(target=history.monitor,args=(lambda:state,report),daemon=True).start()
-        threading.Thread(target=archive_look.monitor,args=(lambda:state,send),daemon=True).start()
+        threading.Thread(target=archive_look.monitor,args=(lambda:state,send,active),daemon=True).start()
         for region in history.PUBLIC:
             threading.Thread(target=history.monitor_ranking,args=(lambda:state,report,region),daemon=True).start()
     live()

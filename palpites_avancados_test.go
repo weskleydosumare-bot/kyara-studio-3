@@ -138,6 +138,90 @@ func TestPalpitesCombinadosConferemSomenteRodadaCompletaDoPalpite(t *testing.T) 
 	}
 }
 
+func TestPalpitesArquivoLOOKNaoAtribuiBingoRetroativo(t *testing.T) {
+	now := time.Date(2027, 1, 1, 1, 0, 0, 0, zone)
+	s := &Studio{Data: defaults(), dir: t.TempDir()}
+	batch := lookArchiveFixture(now)
+	round := batch[0].Slot
+	if err := s.saveGuessSheet(round.Day, "1234\nDupla 34-45", guessRevision(round.Day, nil), round.start().Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := s.archiveLook(batch, now); !changed || err != nil {
+		t.Fatal(err)
+	}
+	z := s.state(round.start().Add(time.Minute))
+	if len(z.Hits) != 2 || len(z.LateHits) != 0 || slices.ContainsFunc(z.Hits, func(h Hit) bool { return h.Bingo }) {
+		t.Fatal("a recuperação deve preservar os acertos sem conceder BINGO", z.Hits, z.LateHits)
+	}
+}
+
+func TestPalpitesArquivoDoCanalNaoCompletaBingo(t *testing.T) {
+	round := Slot{"PT", "14:20", "2026-12-28", "Canal", ""}
+	s := &Studio{Data: defaults(), dir: t.TempDir()}
+	if err := s.saveGuessSheet(round.Day, "0001\nDupla 01-22", guessRevision(round.Day, nil), round.start().Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	at := round.start().UnixMilli()
+	s.Results = []Result{
+		{Slot: round, Prize: 2, Number: "0022", Group: 6, Origin: "Arquivo do canal", At: at},
+		{Slot: round, Prize: 1, Number: "0001", Group: 1, Origin: "Arquivo do canal", At: at + 1},
+	}
+	z := s.state(round.start().Add(time.Minute))
+	if len(z.Hits) != 2 || z.Hits[0].Bingo || z.Hits[1].Bingo {
+		t.Fatal("o arquivo do canal gerou BINGO", z.Hits)
+	}
+	s.Results[1].Origin = "OCR"
+	z = s.state(round.start().Add(time.Minute))
+	if len(z.Hits) != 2 || !z.Hits[0].Bingo || z.Hits[1].Bingo ||
+		len(z.Hits[0].Prizes) != 0 || !slices.Equal(z.Hits[1].Prizes, []int{1, 2}) {
+		t.Fatal("a dupla depende da gravação, mas a milhar foi publicada na live", z.Hits)
+	}
+	data, err := json.Marshal(z.Hits)
+	if err != nil || bytes.Count(data, []byte(`"Prizes"`)) != 1 || !bytes.Contains(data, []byte(`"Prizes":[1,2]`)) {
+		t.Fatal("a API deve incluir as posições somente para a combinação", err, string(data))
+	}
+	s.Results = append(s.Results, Result{Slot: round, Prize: 3, Number: "1222", Group: 6, Origin: "OCR", At: at + 2})
+	for range 2 {
+		z = s.state(round.start().Add(time.Minute))
+		if len(z.Hits) != 2 || !z.Hits[1].Bingo || !slices.Equal(z.Hits[1].Prizes, []int{1, 3}) {
+			t.Fatal("a repetição no arquivo ocultou a publicação da live", z.Hits)
+		}
+		slices.Reverse(s.Results)
+	}
+}
+
+func TestPalpitesCombinadosPosicoesEPrimeiraPublicacao(t *testing.T) {
+	round := Slot{"LOOK 14", "14:20", "2026-12-28", "Canal", ""}
+	at := round.start().UnixMilli()
+	s := &Studio{Data: defaults(), dir: t.TempDir()}
+	s.Guesses = []Guess{
+		{Day: round.Day, ID: at + 1, PlacedAt: at - 1, Kind: "Terno de grupos", Value: "01-06-25"},
+		{Day: round.Day, ID: at, Kind: "Dupla de dezenas", Value: "01-22"},
+		{Day: round.Day, ID: at - 1, Kind: "Dupla de passe", Value: "01-25"},
+	}
+	// O primeiro resultado publicado foi corrigido e não participa dos palpites.
+	s.Results = []Result{
+		{Slot: round, Prize: 2, Number: "0050", Group: 13, At: at + 6, FirstAt: at},
+		{Slot: round, Prize: 5, Number: "0201", Group: 1, At: at + 1},
+		{Slot: round, Prize: 4, Number: "0100", Group: 25, At: at + 2},
+		{Slot: round, Prize: 3, Number: "0001", Group: 1, At: at + 3},
+		{Slot: round, Prize: 1, Number: "0022", Group: 6, At: at + 4},
+	}
+	for range 2 {
+		z := s.state(round.start().Add(time.Minute))
+		if len(z.Hits) != 2 || len(z.LateHits) != 1 {
+			t.Fatal("o cadastro na primeira publicação já é tardio", z.Hits, z.LateHits)
+		}
+		terno, passe, dupla := z.Hits[0], z.Hits[1], z.LateHits[0]
+		if !terno.Bingo || terno.Result.Prize != 1 || !slices.Equal(terno.Prizes, []int{1, 3, 4}) ||
+			passe.Bingo || passe.Result.Prize != 3 || !slices.Equal(passe.Prizes, []int{3, 4}) ||
+			dupla.Bingo || dupla.Result.Prize != 1 || !slices.Equal(dupla.Prizes, []int{1, 3}) {
+			t.Fatal("as posições precisam refletir a combinação independentemente da ordem de leitura", z.Hits, z.LateHits)
+		}
+		slices.Reverse(s.Results)
+	}
+}
+
 func TestPalpitesLimitesEImportacaoUTF16(t *testing.T) {
 	now := time.Date(2026, 12, 28, 8, 0, 0, 0, zone)
 	s := &Studio{Data: defaults(), dir: t.TempDir(), address: "127.0.0.1:18863"}

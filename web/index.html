@@ -1,19 +1,85 @@
 <!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Kyara Studio • Central</title><link rel="stylesheet" href="/app.css"><link rel="icon" href="data:,"></head>
-<body><aside><div id="mark"></div><div class="subtitle">STUDIO 3.0</div><nav></nav>
-<div class="asidefoot"><a id="channel" target="_blank" rel="noreferrer">Abrir canal</a><button id="quit">Encerrar central</button></div></aside>
-<main><header><div><small id="date"></small><h1 id="title">Mesa de transmissão</h1></div><div class="right"><div id="clock"></div><button id="power" class="line">Pausar leitor</button></div></header>
-<div id="error" hidden></div>
+<title>Kyara Studio • Central</title><link rel="stylesheet" href="/app.css"><link rel="stylesheet" href="/resultados.css"><link rel="stylesheet" href="/agenda.css"><link rel="stylesheet" href="/preparo.css"><link rel="stylesheet" href="/acertos.css"><link rel="icon" href="data:,"></head>
+<body>
+<aside>
+ <div class="sidebar-head">
+  <div id="mark"></div>
+  <span class="subtitle">STUDIO 3</span>
+  <button id="menu-toggle" aria-controls="sidebar-menu" aria-expanded="false">
+   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 4h16M2 10h16M2 16h16"/></svg>Menu
+  </button>
+ </div>
+ <div id="sidebar-menu">
+  <nav aria-label="Navegação principal"></nav>
+  <div class="asidefoot">
+   <a id="channel" target="_blank" rel="noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M10 14 20 4M10 5H4v15h15v-6"/></svg>Abrir canal</a>
+   <button id="quit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v9M6 5a9 9 0 1 0 12 0"/></svg>Encerrar central</button>
+  </div>
+ </div>
+</aside>
+<main>
+<header>
+ <div><small id="date"></small><h1 id="title" tabindex="-1">Mesa de transmissão</h1></div>
+ <div class="right">
+  <div id="clock"></div>
+  <button id="power" class="line" disabled>Pausar leitor</button>
+ </div>
+</header>
+<div id="error" role="alert" hidden></div>
 <section id="mesa">
 <div class="layout">
-<article class="preview"><div class="row"><h2><i></i> Prévia da saída</h2><a href="/tv" target="_blank">Tela cheia</a></div>
+<article class="preview"><div class="row"><h2><i id="output-light"></i>Prévia da saída</h2><a href="/tv" target="_blank" rel="noopener">Tela cheia <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6"/></svg></a></div>
 <div class="viewport"><iframe title="Prévia da transmissão" src="/tv"></iframe></div>
-<div class="row switch"><span id="scene-label"></span><div id="modes"><button data-scene="auto">Automático</button><button data-scene="espera">Espera</button><button data-scene="resultados">Resultados</button></div></div></article>
+<div class="row switch"><span id="scene-label"></span><div id="modes" role="group" aria-label="Modo da saída"><button data-scene="auto">Automático</button><button data-scene="espera">Espera</button><button data-scene="resultados">Resultados</button></div></div></article>
 <article class="schedule"><div class="row"><h2>Agenda de hoje</h2><button data-go="agenda" class="link">Editar</button></div><div id="schedule"></div><div class="schedfoot" id="agendanote"></div></article>
 </div>
 <div class="statuses" id="status"></div>
-<article class="try"><div><h2>Ensaio local</h2><p>Veja um exemplo sem enviar dados ao OBS ou ao histórico.</p></div><div class="buttons"><button data-try="espera">Espera</button><button data-try="resultados">Resultados</button><button data-try="bingo" class="gold">★ BINGO</button></div></article>
+<article class="try"><div><h2>Ensaio local</h2><p>Prévia com dados de exemplo, sem alterar o OBS.</p></div><div class="buttons"><button data-try="espera">Espera</button><button data-try="resultados">Resultados</button><button data-try="bingo" class="gold">★ BINGO</button><button class="link" data-go="ensaio">Testar cenas →</button></div></article>
+</section>
+<section id="preparo" hidden>
+ <article class="check-summary">
+  <div role="status">
+   <h2 id="check-status">Verificação local</h2>
+   <p id="check-detail"></p>
+  </div>
+  <div class="buttons">
+   <button id="check-run" class="primary">Verificar agora</button>
+   <button id="check-save" class="line" disabled>Baixar relatório</button>
+  </div>
+ </article>
+ <div class="twocol" id="preparo-resultados" hidden>
+  <article>
+   <div class="row"><h2>Operação</h2><button class="link" data-go="mesa">Abrir mesa →</button></div>
+   <ul id="check-studio"></ul>
+  </article>
+  <article>
+   <div class="row"><h2>Mídias da saída</h2><button class="link" data-go="ensaio">Testar cenas →</button></div>
+   <ul id="check-media"></ul>
+  </article>
+ </div>
+ <p class="check-note">A verificação local lê as imagens e o início dos vídeos e áudios em silêncio. Confirme a transmissão e o som no OBS.</p>
+</section>
+<section id="ensaio" hidden>
+ <div class="layout">
+  <article class="preview">
+   <div class="row"><h2>Prévia de ensaio</h2><button class="link" data-go="mesa">Voltar à mesa</button></div>
+   <div class="viewport" id="trial-screen"></div>
+   <div class="buttons" role="group" aria-label="Cena de ensaio">
+    <button data-sample="espera">Espera</button>
+    <button data-sample="resultados">Resultados</button>
+    <button data-sample="bingo">BINGO</button>
+   </div>
+  </article>
+  <article class="trial-checks">
+   <h2>Teste automático</h2>
+   <p>Confira as três cenas com dados de exemplo. O ensaio é silencioso e preserva a saída do OBS e o histórico.</p>
+   <button id="trial-run" class="primary">Executar testes</button>
+   <ul id="trial-list"></ul>
+   <p id="trial-status" role="status"></p>
+   <button id="trial-download" disabled>Baixar relatório JSON</button>
+  </article>
+ </div>
 </section>
 <section id="midias" hidden>
  <div class="layout">
@@ -131,7 +197,7 @@
 <div class="picks-side">
 <article><div class="row"><h2>Na tela de resultados</h2><small id="pick-page"></small></div>
 <div id="pick-preview"></div><p>Até quatro palpites por página, com troca a cada 12 segundos.</p></article>
-<article><h2>Conferência automática</h2><div id="pick-confirmed"></div>
+<article><div class="row"><h2>Conferência automática</h2><button class="link" data-go="acertos">Ver acertos →</button></div><div id="pick-confirmed"></div>
 <p>Considera as posições publicadas: Rio e LOOK, sete; Federal, cinco. BINGO inclui o 1º prêmio e exige registro anterior à primeira publicação. Palpites tardios são identificados.</p>
 <details id="pick-inspection" class="pick-details"><summary>Conferir e filtrar palpites</summary>
 <div class="pick-summary" aria-label="Resumo de hoje">
@@ -145,15 +211,130 @@
 <label>Rodada<select id="pick-round-filter"></select></label></div><div id="picks"></div></details></article>
 <details class="pick-details pick-history"><summary>Histórico de alterações</summary><div id="pick-history"></div></details>
 </div></div></section>
-<section id="agenda" hidden><div class="layout"><article><h2>Horários de divulgação</h2><p>A tela muda dez minutos antes do primeiro horário da dupla e volta à espera trinta minutos depois do último. Quando a live segue em apuração, o placar continua visível. O Rio segue os horários dos seis canais. A LOOK usa a grade de Goiás e os horários indicados nos títulos. Os horários sem anúncio aparecem como estimativa.</p><div id="list"></div></article>
-<article><h2>Ajustar uma rodada</h2><p>Use a mesma sigla do canal para substituir um horário. Ajustes manuais têm prioridade.</p>
-<form id="plan"><label>Dia<select id="which"></select></label><label>Sigla<input required maxlength="16" id="name" placeholder="Ex. PPT"></label><label>Divulgação<input id="hour" type="time" required></label><button class="primary">Salvar horário</button></form></article></div></section>
-<section id="resultados" hidden><div class="layout"><article><h2>Resultados do dia</h2><div id="review"></div><div id="history"></div></article><article>
-<h2>Conferência manual</h2><p>Publique uma posição que faltou ou corrija um número depois de conferir a fonte.</p>
-<form id="publish"><label>Rodada<select id="round" required></select></label>
-<label>Prêmio<select id="prize"></select></label><label>Número<input required id="value" inputmode="numeric" pattern="[0-9]{3,5}" maxlength="5" placeholder="0000"></label>
-<label class="check"><input type="checkbox" id="replace">Corrigir posição já publicada</label><button class="primary">Publicar resultado</button></form></article></div></section>
-<section id="acertos" hidden><article><h2>BINGO de hoje</h2><div id="hits"></div></article></section>
+<section id="agenda" hidden>
+ <div class="day-toolbar">
+  <div class="day-tabs" role="group" aria-label="Dia da agenda">
+   <button id="plan-today" disabled aria-pressed="true">Hoje</button>
+   <button id="plan-tomorrow" disabled aria-pressed="false">Amanhã</button>
+  </div>
+  <strong id="plan-date"></strong>
+  <button id="export-plan" class="line day-export" disabled>
+   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>Baixar .ics
+  </button>
+ </div>
+ <div class="layout">
+  <div class="schedule-list">
+   <div class="plan-filters">
+    <label class="day-search">
+     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+     <input type="search" id="plan-search" aria-label="Buscar rodada ou horário" placeholder="Buscar rodada ou horário" autocomplete="off">
+    </label>
+    <button id="plan-new" class="primary" disabled>+ Novo horário</button>
+   </div>
+   <div class="row plan-count">
+    <small id="plan-count" role="status"></small><small>Horário de Brasília</small>
+   </div>
+   <div id="list"></div>
+  </div>
+  <div class="plan-side">
+   <article id="plan-editor">
+    <div class="row"><h2 id="plan-title">Novo horário</h2><button id="plan-cancel" class="link" hidden>Cancelar</button></div>
+    <form id="plan">
+     <label>Dia<select id="which" disabled required></select></label>
+     <label>Rodada<input required maxlength="16" id="name" disabled placeholder="Ex. PPT" list="plan-names" autocomplete="off"></label>
+     <datalist id="plan-names"></datalist>
+     <label>Divulgação<input id="hour" disabled type="time" required></label>
+     <div id="plan-note" role="status"></div>
+     <button class="primary" disabled>Salvar horário</button>
+    </form>
+    <button id="remove-plan" class="line" hidden>Remover ajuste manual</button>
+   </article>
+   <article class="plan-guidance">
+    <h2>Calendário</h2>
+    <p>Baixe os horários exibidos para importar no seu calendário. Cada dupla gera um único evento.</p>
+    <label class="check"><input type="checkbox" id="plan-alarm">Lembrar 10 minutos antes</label>
+    <details><summary>Como funciona a transmissão</summary>
+     <p>O painel prepara a cena dez minutos antes do primeiro horário da dupla e volta à espera trinta minutos após o último. O placar continua visível enquanto a live segue em apuração.</p>
+     <p>O Rio segue os horários dos seis canais. A LOOK usa a grade de Goiás e os horários indicados nos títulos. Ajustes manuais têm prioridade sobre a programação automática.</p>
+    </details>
+   </article>
+  </div>
+ </div>
+</section>
+<section id="resultados" hidden>
+ <div class="day-toolbar">
+  <div id="result-days" class="day-tabs" role="group" aria-label="Data da consulta">
+   <button id="today" aria-pressed="true">Hoje</button>
+   <button id="yesterday" aria-pressed="false">Ontem</button>
+  </div>
+  <strong id="result-date"></strong>
+  <button id="result-export" class="line day-export" disabled>
+   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+   Exportar JSON
+  </button>
+ </div>
+ <div class="layout">
+  <div class="result-list">
+   <div id="review"></div>
+   <div class="result-filters">
+    <label class="day-search">
+     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+     <input id="result-query" type="search" aria-label="Buscar por número, animal ou rodada" placeholder="Buscar número, animal ou rodada" autocomplete="off">
+    </label>
+    <select id="result-round" aria-label="Filtrar por rodada"><option value="">Todas as rodadas</option></select>
+   </div>
+   <div class="row result-info"><small id="result-count" role="status"></small>
+    <button class="link" id="clear-results" hidden>Limpar filtros</button>
+    <button class="link" id="show-manual">Publicar manualmente</button>
+   </div>
+   <div id="history"></div>
+  </div>
+  <article id="result-manual">
+   <h2>Conferência manual</h2>
+   <p>Confira o número na fonte antes de publicá-lo na transmissão.</p>
+   <form id="publish">
+    <label>Rodada<select id="round" required></select></label>
+    <div class="prize-fields">
+     <label>Posição<select id="prize"></select></label>
+     <label>Número<input required id="value" inputmode="numeric" pattern="[0-9]{3,5}" maxlength="5" placeholder="0000" autocomplete="off"></label>
+    </div>
+    <div id="published-slot" role="status"></div>
+    <label class="check" id="replace-label" hidden><input type="checkbox" id="replace">Confirmo a correção deste número</label>
+    <button class="primary" disabled>Publicar resultado</button>
+   </form>
+  </article>
+  <article id="result-archive" hidden>
+   <h2>Arquivo de ontem</h2>
+   <p>Somente consulta. Os resultados arquivados ficam fora da transmissão de hoje.</p>
+   <dl id="archive-summary"></dl>
+   <button id="refresh-archive" class="line">Atualizar arquivo</button>
+  </article>
+ </div>
+</section>
+<section id="acertos" hidden>
+ <div class="hit-totals" role="group" aria-label="Filtrar por tipo de acerto">
+  <button data-hits="all" aria-pressed="true"><span>Todos de hoje</span><strong>–</strong></button>
+  <button data-hits="bingo" aria-pressed="false"><span>BINGO</span><strong>–</strong></button>
+  <button data-hits="hit" aria-pressed="false"><span>Outros acertos</span><strong>–</strong></button>
+  <button data-hits="late" aria-pressed="false"><span>Tardios</span><strong>–</strong></button>
+ </div>
+ <article class="hit-panel">
+  <div class="hit-filters">
+   <label>Buscar<input id="hit-search" type="search" placeholder="Número, bicho ou modalidade" autocomplete="off"></label>
+   <label>Rodada<select id="hit-round"><option value="">Todas as rodadas</option></select></label>
+   <button id="hit-download" disabled>Baixar JSON</button>
+  </div>
+  <div class="row hit-caption"><small id="hit-count" role="status"></small><button id="hit-clear" class="link" hidden>Limpar filtros</button></div>
+  <div id="hits"></div>
+  <div class="row" id="hit-pages" hidden>
+   <button id="hit-prev" class="line">Anterior</button>
+   <small id="hit-page"></small>
+   <button id="hit-next" class="line">Próxima</button>
+  </div>
+ </article>
+ <p class="hit-hint">O BINGO exige o 1º prêmio e o registro anterior à primeira publicação da rodada. Abra um acerto para conferir horários e prêmios.</p>
+ <div class="buttons"><button data-go="palpites" class="link">Meus palpites →</button><button data-go="resultados" class="link">Resultados →</button></div>
+</section>
 <section id="leitor" hidden><div class="layout"><article><h2>Imagem da transmissão</h2><p>O leitor usa o quadro da transmissão. O recorte automático usa o vídeo inteiro. Ajuste apenas se houver bordas extras. A coleta do Rio e da LOOK aceita uma fonte válida por prêmio.</p>
 <div id="frame"><img id="video" hidden alt="Quadro da live"><div id="box" hidden></div><span id="noframe">Aguardando imagem da transmissão</span></div>
 <div class="buttons"><button id="crop" class="primary" disabled>Aplicar recorte</button><button id="resetcrop">Restaurar padrão</button></div>
@@ -258,7 +439,7 @@
 <label class="check"><input type="checkbox" id="Launch">Abrir OBS automaticamente</label>
 <label class="check"><input type="checkbox" id="Switch">Alternar cenas da Kyara automaticamente</label>
 <label class="check"><input type="checkbox" id="Startup">Iniciar a Kyara com o Windows</label>
-<p>Ative o WebSocket no OBS. Ao conectar, a Kyara prepara e seleciona a cena adequada quando a troca automática está ligada. A Kyara não inicia a transmissão.</p><div id="obsstatus"></div><p id="media-status"></p>
+<p>Ative o WebSocket no OBS. Ao conectar, a Kyara prepara e seleciona a cena adequada quando a troca automática está ligada. A Kyara não inicia a transmissão.</p><div id="obsstatus"></div><p id="media-status"></p><button type="button" class="link" data-go="preparo">Verificar mídias e conexão →</button>
 </article></div><button class="primary">Salvar configurações</button></form>
 <article id="music-card"><h2>Música da espera</h2>
 <p>Adicione uma faixa do seu computador. Quando ativada, ela toca em repetição na espera do OBS e pausa durante os resultados.</p>

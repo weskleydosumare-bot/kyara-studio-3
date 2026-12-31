@@ -298,6 +298,122 @@ func TestOCRWorkerPublishesSevenPrizesAndReturnsOBSReceipt(t *testing.T) {
 	}
 }
 
+func postPanelAction(t *testing.T, s *Studio, action Action, want int) {
+	t.Helper()
+	body, err := json.Marshal(action)
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin := "http://" + s.address
+	req := httptest.NewRequest("POST", origin+"/api/action", strings.NewReader(string(body)))
+	req.Header.Set("Origin", origin)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.routes().ServeHTTP(w, req)
+	if w.Code != want {
+		t.Fatalf("%s: HTTP %d, esperado %d: %s", action.Op, w.Code, want, w.Body)
+	}
+}
+
+func TestPowerKeepsLiveOnSaveFailure(t *testing.T) {
+	s := &Studio{Data: defaults(), dir: t.TempDir(), address: "127.0.0.1:18863", workerReady: 1}
+	slot := Slot{"PT", "14:20", day(time.Now()), "Canal", "video"}
+	live := liveCapture{Reader: handle, Day: slot.Day, Video: slot.Video}
+	s.liveRounds, s.liveCapture = []Slot{slot}, live
+	// Forçar a falha de gravação mesmo com permissão de administrador.
+	blocked := filepath.Join(s.dir, "estudio.json.tmp")
+	if err := os.Mkdir(blocked, 0700); err != nil {
+		t.Fatal(err)
+	}
+	power := Action{Op: "power"}
+	postPanelAction(t, s, power, 409)
+	if !s.Settings.Running || s.workerReady != 1 || s.liveCapture != live || !slices.Equal(s.liveRounds, []Slot{slot}) {
+		t.Fatal("a pausa recusada interrompeu a sessão da live")
+	}
+	if err := os.Remove(blocked); err != nil {
+		t.Fatal(err)
+	}
+	for _, running := range []bool{false, true} {
+		postPanelAction(t, s, power, 200)
+		saved := &Studio{dir: s.dir}
+		if err := saved.load(); err != nil {
+			t.Fatal(err)
+		}
+		if s.Settings.Running != running || saved.Settings != s.Settings || s.workerReady == 1 ||
+			len(s.liveRounds) != 0 || s.liveCapture != (liveCapture{}) {
+			t.Fatal("estado incorreto após repetir a pausa ou retomar o leitor")
+		}
+	}
+}
+
+func TestRejectedOBSSettingsKeepPreviousConnection(t *testing.T) {
+	s := &Studio{Data: defaults(), dir: t.TempDir(), address: "127.0.0.1:18863",
+		manual: true, status: map[string]string{"startup": "Ensaio local"}, password: "anterior"}
+	s.Settings.Remember = true
+	before := s.Settings
+	file := filepath.Join(s.dir, "obs.dpapi")
+	if err := os.WriteFile(file, []byte("dados protegidos de teste"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	blocked := filepath.Join(s.dir, "estudio.json.tmp")
+	if err := os.Mkdir(blocked, 0700); err != nil {
+		t.Fatal(err)
+	}
+	prefs := before
+	prefs.Port++
+	prefs.Remember = false
+	change := Action{Op: "settings", Settings: prefs, Password: "nova"}
+	postPanelAction(t, s, change, 409)
+	data, err := os.ReadFile(file)
+	if err != nil || string(data) != "dados protegidos de teste" || s.password != "anterior" || s.Settings != before {
+		t.Fatal("a gravação recusada alterou a conexão ou removeu os dados do OBS")
+	}
+	if err := os.Remove(blocked); err != nil {
+		t.Fatal(err)
+	}
+	postPanelAction(t, s, change, 200)
+	if _, err := os.Stat(file); !os.IsNotExist(err) || s.password != "nova" || s.Settings != prefs {
+		t.Fatal("nova conexão não aplicada após repetir a gravação")
+	}
+}
+
+func TestOBSFileErrorRestoresSavedPreferences(t *testing.T) {
+	s := &Studio{Data: defaults(), dir: t.TempDir(), address: "127.0.0.1:18863",
+		manual: true, status: map[string]string{"startup": "Ensaio local"}, password: "anterior"}
+	before := s.Settings
+	// Um diretório não vazio impede a remoção em qualquer plataforma.
+	if err := os.MkdirAll(filepath.Join(s.dir, "obs.dpapi", "bloqueio"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	prefs := before
+	prefs.Port++
+	prefs.Startup = !prefs.Startup
+	postPanelAction(t, s, Action{Op: "settings", Settings: prefs, Password: "nova"}, 409)
+	reopened := &Studio{dir: s.dir}
+	if err := reopened.load(); err != nil {
+		t.Fatal(err)
+	}
+	if s.Settings != before || reopened.Settings != before || s.password != "anterior" {
+		t.Fatal("a falha no arquivo do OBS deixou ajustes parcialmente aplicados")
+	}
+}
+
+func TestManualSettingsKeepStartupInRehearsal(t *testing.T) {
+	s := &Studio{Data: defaults(), dir: t.TempDir(), address: "127.0.0.1:18863",
+		manual: true, status: map[string]string{"startup": "Ensaio local"}}
+	// Impedir acesso ao reg.exe mesmo em caso de regressão no Windows.
+	t.Setenv("PATH", s.dir)
+	for _, startup := range []bool{false, true} {
+		prefs := s.Settings
+		prefs.Startup = startup
+		prefs.Port++
+		postPanelAction(t, s, Action{Op: "settings", Settings: prefs}, 200)
+		if s.status["startup"] != "Ensaio local" || s.Settings != prefs {
+			t.Fatal("salvar os ajustes do ensaio mudou o estado da inicialização do Windows")
+		}
+	}
+}
+
 func TestChannelSwitchKeepsDataAndRejectsRetiredCapture(t *testing.T) {
 	s := &Studio{Data: defaults(), dir: t.TempDir(), address: "127.0.0.1:18863", token: "ensaio",
 		captureID: "primeira-captura", password: "local", status: map[string]string{"reader": handle, "youtube": "Ao vivo", "archive": "PT · 7/7"}}

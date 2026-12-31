@@ -88,11 +88,29 @@ with serve(on_socket,'127.0.0.1',0) as server:
     assert paused.sync(dict(info,textSuppressed=True))=='Conectado'
     assert inputs['Texto_Resultado']['inputSettings']['text']==''
     paused.close()
+
+    # A fonte pode ter sido editada no OBS desde a última leitura da Kyara.
+    placar = dict(info, scene='resultados', text='1º prêmio • 7320')
+    assert obs.sync(placar) == 'Conectado'
+    inputs['Texto_Resultado']['inputSettings']['text'] = 'Aviso do operador'
+    assert obs.sync(info) == 'Conectado'
+    assert inputs['Texto_Resultado']['inputSettings']['text'] == 'Aviso do operador'
+    assert obs.sync(dict(info, textSuppressed=True)) == 'Conectado'
+    assert inputs['Texto_Resultado']['inputSettings']['text'] == ''
+
+    # Um texto idêntico em outra fonte não foi escrito pela Kyara.
+    assert obs.sync(placar) == 'Conectado'
+    inputs['Aviso'] = dict(inputs['Texto_Resultado'], inputSettings={'text': placar['text']})
+    outra_fonte = dict(info, prefs=dict(info['prefs'], Source='Aviso'))
+    assert obs.sync(outra_fonte) == 'Conectado'
+    assert inputs['Aviso']['inputSettings']['text'] == placar['text']
+    obs.close()
     server.shutdown()
 print('OBS v5 · criação, preservação de cena, troca, reconexão e deduplicação OK')
+print('OBS v5 · preservação de edições manuais e de outras fontes na espera OK')
 
 
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import obs_updater
@@ -162,6 +180,53 @@ def retry_identification_with_updated_settings():
 
 retry_identification_with_updated_settings()
 print('OBS v5 · falha de identificação, intervalo e reconexão imediata ao corrigir ajustes OK')
+
+
+def reconectar_apos_resposta_perdida():
+    import main
+
+    class EndTest(BaseException):
+        pass
+
+    obs = StudioOBS('http://127.0.0.1:18863')
+    scene = SCENES['resultados']
+    scenes = iter([scene, None, scene, scene])
+    received = {'obs': [], 'program': [], 'proof': []}
+    proof = Mock()
+
+    def sync(snapshot):
+        obs.program = next(scenes)
+        proof.notice = 'Imagem salva no Guardian' if obs.program else ''
+        return 'Conectado' if obs.program else 'Aguardando OBS'
+
+    def send(**action):
+        if not action:
+            return {'proofEnabled': True, 'password': ''}
+        key = action['Key']
+        if key in received:
+            received[key].append(action['Value'])
+            if obs.program is None:
+                # A central aplicou a atualização, mas a confirmação se perdeu.
+                raise TimeoutError()
+        return True
+
+    wake = Mock()
+    wake.wait.side_effect = [None, None, None, EndTest()]
+    with patch.object(main, 'send', send), patch.object(obs, 'sync', sync), \
+         patch.object(main, 'changed', wake), patch.object(main, 'proof', proof), \
+         patch.object(main, 'state', {}), patch.object(main.log, 'warning'), \
+         patch.object(main.config, 'MODO_PLACAR', False):
+        try:
+            main.control_obs(obs)
+        except EndTest:
+            pass
+    assert received['program'] == [scene, 'Sem confirmação', scene], received
+    assert received['obs'] == ['Conectado', 'Aguardando OBS', 'Conectado'], received
+    assert received['proof'] == ['Imagem salva no Guardian', '', 'Imagem salva no Guardian'], received
+
+
+reconectar_apos_resposta_perdida()
+print('OBS v5 · reconexão na mesma cena após perda de confirmação da central OK')
 
 
 def abrir_a_copia_portatil():

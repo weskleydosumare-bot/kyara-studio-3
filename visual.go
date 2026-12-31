@@ -4,10 +4,12 @@ import (
 	"archive/zip"
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/png"
 	"io"
 	"net/http"
 	"os"
@@ -41,13 +43,73 @@ func originalFiles() map[string]string {
 func originalType(name string, data []byte) bool {
 	switch filepath.Ext(name) {
 	case ".png":
-		return bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n"))
+		cfg, err := png.DecodeConfig(bytes.NewReader(data))
+		if err != nil || int64(cfg.Width)*int64(cfg.Height) > 16_000_000 {
+			return false
+		}
+		_, err = png.Decode(bytes.NewReader(data))
+		return err == nil
 	case ".wav":
-		return len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WAVE"
+		return musicType(data) == "audio/wav" && validWAV(bytes.NewReader(data), int64(len(data)))
 	case ".mp4":
-		return len(data) >= 12 && string(data[4:8]) == "ftyp"
+		return validMP4Boxes(data)
 	}
 	return false
+}
+
+// Confere os limites das caixas principais. O navegador decodifica o vídeo.
+func validMP4Boxes(data []byte) bool {
+	if len(data) < 8 || string(data[4:8]) != "ftyp" {
+		return false
+	}
+	var hasMovie, hasMedia bool
+	for len(data) >= 8 {
+		header := uint64(8)
+		size := uint64(binary.BigEndian.Uint32(data))
+		switch size {
+		case 0:
+			size = uint64(len(data)) // A última caixa pode ocupar o restante do arquivo.
+		case 1:
+			if len(data) < 16 {
+				return false
+			}
+			header = 16
+			size = binary.BigEndian.Uint64(data[8:16])
+		}
+		if size < header || size > uint64(len(data)) {
+			return false
+		}
+		switch string(data[4:8]) {
+		case "ftyp":
+			if size-header < 8 {
+				return false
+			}
+		case "moov":
+			hasMovie = hasMovie || size > header
+		case "mdat":
+			hasMedia = hasMedia || size > header
+		}
+		data = data[size:]
+	}
+	return len(data) == 0 && hasMovie && hasMedia
+}
+
+func originalFileMatches(path string, expected []byte) (bool, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !info.Mode().IsRegular() {
+		return false, errors.New("Há uma pasta ou um link no lugar da mídia " + filepath.Base(path))
+	}
+	if info.Size() != int64(len(expected)) {
+		return false, nil
+	}
+	current, err := os.ReadFile(path)
+	return bytes.Equal(current, expected), err
 }
 
 func importOriginalAPK(dir string, data []byte) (string, []string, error) {
@@ -66,12 +128,23 @@ func importOriginalAPK(dir string, data []byte) (string, []string, error) {
 	if err = os.MkdirAll(media, 0700); err != nil {
 		return "", nil, err
 	}
+	digest := sha256.Sum256(data)
+	bundle := hex.EncodeToString(digest[:])
+	target := filepath.Join(media, bundle)
+	targetInfo, err := os.Lstat(target)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", nil, err
+	}
+	if targetInfo != nil && !targetInfo.IsDir() {
+		return "", nil, errors.New("A pasta de mídias do APK está indisponível")
+	}
 	staged, err := os.MkdirTemp(media, ".import-")
 	if err != nil {
 		return "", nil, err
 	}
 	defer os.RemoveAll(staged)
 	present := []string{}
+	var repairs []string
 	var total int64
 	for _, file := range archive.File {
 		name, known := allowed[file.Name]
@@ -88,64 +161,44 @@ func importOriginalAPK(dir string, data []byte) (string, []string, error) {
 		b, e := io.ReadAll(io.LimitReader(stream, maxOriginalFileBytes+1))
 		stream.Close()
 		if e != nil || len(b) > maxOriginalFileBytes || !originalType(name, b) {
-			return "", nil, errors.New("Mídia do APK não reconhecida")
+			return "", nil, fmt.Errorf("Confira o arquivo %s no APK. A mídia está incompleta ou em formato incompatível.", file.Name)
 		}
 		total += int64(len(b))
 		if total > 16<<20 {
 			return "", nil, errors.New("Mídias excedem o limite de importação")
 		}
+		present = append(present, name)
+		if targetInfo != nil {
+			matches, err := originalFileMatches(filepath.Join(target, name), b)
+			if err != nil {
+				return "", nil, err
+			}
+			if matches {
+				continue
+			}
+			repairs = append(repairs, name)
+		}
 		if e = os.WriteFile(filepath.Join(staged, name), b, 0600); e != nil {
 			return "", nil, e
 		}
-		present = append(present, name)
 	}
 	if !slices.Contains(present, "espera.mp4") || len(present) < 3 {
 		return "", nil, errors.New("Este APK não contém as mídias originais da Kiara")
 	}
 	slices.Sort(present)
-	digest := sha256.Sum256(data)
-	bundle := hex.EncodeToString(digest[:])
-	if err := installOriginalMedia(staged, filepath.Join(media, bundle), present); err != nil {
-		return "", nil, err
+	if targetInfo == nil {
+		if err := os.Rename(staged, target); err != nil {
+			return "", nil, err
+		}
+	}
+	// Só publique reparos depois de validar todo o APK. Cada troca instala um
+	// arquivo completo e uma nova tentativa retoma os reparos pendentes.
+	for _, name := range repairs {
+		if err := os.Rename(filepath.Join(staged, name), filepath.Join(target, name)); err != nil {
+			return "", nil, err
+		}
 	}
 	return bundle, present, nil
-}
-
-func installOriginalMedia(staged, target string, present []string) error {
-	dir, err := os.Lstat(target)
-	if errors.Is(err, os.ErrNotExist) {
-		return os.Rename(staged, target)
-	}
-	if err != nil {
-		return err
-	}
-	if !dir.IsDir() {
-		return errors.New("A pasta de mídias do APK está indisponível")
-	}
-	// O mesmo APK pode ser reimportado para reparar o perfil. Preserve os
-	// arquivos íntegros, que podem estar em reprodução pelo OBS no Windows.
-	for _, name := range present {
-		source := filepath.Join(staged, name)
-		destination := filepath.Join(target, name)
-		info, err := os.Lstat(destination)
-		if err == nil && info.Mode().IsRegular() && info.Size() <= maxOriginalFileBytes {
-			saved, err := os.ReadFile(destination)
-			if err != nil {
-				return err
-			}
-			expected, err := os.ReadFile(source)
-			if err != nil {
-				return err
-			}
-			if bytes.Equal(saved, expected) {
-				continue
-			}
-		}
-		if err := os.Rename(source, destination); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (s *Studio) visualAPI(w http.ResponseWriter, r *http.Request) {

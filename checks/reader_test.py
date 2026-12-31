@@ -223,37 +223,48 @@ with patch.object(main.time,'monotonic',side_effect=[0,2]):
         ('alternativo',lk,CHANNELS[1]),0)
 assert not slow.done()
 
-def direct_video_after_channel_reply(channel_timeout):
-    from stream_capture import TempoConsultaYouTube
+def direct_video_after_channel_reply(message, *, expect_fallback=True):
+    import json
+    import subprocess
     preferred=CHANNELS[0]
     direct='https://www.youtube.com/watch?v=AbC_0123-xY'
     queries=[]
+    played=[]
 
     class EndTest(BaseException):pass
 
-    def resolve(url,*,parada):
+    def resolve(command, **kwargs):
+        url = command[-1]
         queries.append(url)
         if url!=direct:
-            if channel_timeout:raise TempoConsultaYouTube('Consulta vencida')
-            return None
-        return Midia('AbC_0123-xY',(),title='LOOK 21:20 26/12/26')
+            return subprocess.CompletedProcess(command, 1, '', 'ERROR: [youtube] ' + message)
+        live = dict(id='AbC_0123-xY', title='LOOK 21:20 26/12/26',
+                    live_status='is_live', url='https://example.test/live.m3u8')
+        return subprocess.CompletedProcess(command, 0, json.dumps(live), '')
 
     def play(media,channel,slot,reader,*args,**kwargs):
-        assert (media.id,slot['Name'],reader)==('AbC_0123-xY','LOOK 21',preferred)
-        assert media.announced
+        played.append((media.id, slot['Name'], reader, media.announced))
         raise EndTest
 
     announced=dict(lk,Source='Canal · '+preferred,Video='AbC_0123-xY')
     snapshot={'day':lk['Day'],'slots':[announced],'results':[],
               'prefs':{'Running':True,'Channel':preferred}}
     with patch.object(main,'state',snapshot),patch.object(main,'ordered',return_value=[preferred]), \
-         patch.object(main,'resolver',resolve),patch.object(main,'monitor',play):
+         patch('stream_capture.executar_consulta',resolve),patch.object(main,'monitor',play), \
+         patch.object(main.time,'sleep',side_effect=EndTest),patch.object(main.log,'warning'):
         try:main.live()
         except EndTest:pass
-    assert queries==['https://www.youtube.com/'+preferred+'/live',direct]
+    expected = ['https://www.youtube.com/'+preferred+'/live']
+    if expect_fallback:
+        expected.append(direct)
+    assert queries == expected, (message, queries)
+    assert played == ([('AbC_0123-xY', 'LOOK 21', preferred, True)] if expect_fallback else [])
 
-direct_video_after_channel_reply(True)
-direct_video_after_channel_reply(False)
+direct_video_after_channel_reply('Read timed out')
+direct_video_after_channel_reply('The channel is not currently live')
+direct_video_after_channel_reply('[WinError 10054] Foi forçado o cancelamento de uma conexão existente')
+direct_video_after_channel_reply('[Errno 104] Connection reset by peer')
+direct_video_after_channel_reply('HTTP Error 403: Forbidden', expect_fallback=False)
 
 preferred=CHANNELS[0]
 seen='AbC_0123-xY'
@@ -268,7 +279,7 @@ with patch.object(main.time,'time',return_value=main.slot_time(lk)):
     assert main.announced_video(preferred,announcements,{seen})==next_id
     assert main.announced_video(CHANNELS[2],announcements) is None
 
-print('O vídeo anunciado cobre o canal que respondeu sem live e o timeout; a consulta alterna anúncios do mesmo canal')
+print('O vídeo anunciado cobre ausência de live, timeout e queda de conexão. Restrições e rodízio preservados.')
 
 def handoff():
     observed=[]

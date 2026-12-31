@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -50,6 +52,62 @@ func TestMeusPalpitesSalvaSemDuplicarEDesfaz(t *testing.T) {
 	if err := reloaded.load(); err != nil || !slices.Equal(reloaded.Guesses, before) ||
 		!reloaded.guessSheet(date, guessesForDay(reloaded.Guesses, date)).CanUndo {
 		t.Fatal("a lista ou seu histórico não sobreviveu à reabertura", err)
+	}
+}
+
+func TestPalpitesLegadosPreservamListaQuandoGravacaoFalha(t *testing.T) {
+	now := time.Date(2026, 12, 26, 8, 0, 0, 0, zone)
+	date := day(now)
+	for _, op := range []string{"guess", "remove"} {
+		t.Run(op, func(t *testing.T) {
+			s := &Studio{Data: defaults(), dir: t.TempDir(), address: "127.0.0.1:18863"}
+			if err := s.saveGuessSheet(date, "0784\n087\nGrupo 22", guessRevision(date, nil), now); err != nil {
+				t.Fatal(err)
+			}
+			before := slices.Clone(s.Guesses)
+			action := Action{Op: op, Guess: Guess{Kind: "Dezena", Value: "02"}, ID: before[1].ID}
+			check := func(want []Guess, canUndo bool) {
+				t.Helper()
+				saved := &Studio{dir: s.dir}
+				if err := saved.load(); err != nil {
+					t.Fatal(err)
+				}
+				for _, current := range []*Studio{s, saved} {
+					if !slices.Equal(current.Guesses, want) || len(current.GuessEdits) != 1 ||
+						current.guessSheet(date, current.Guesses).CanUndo != canUndo {
+						t.Fatal("lista ou histórico divergente após a ação", current.Guesses)
+					}
+				}
+			}
+			blocked := filepath.Join(s.dir, "estudio.json.tmp")
+			if err := os.Mkdir(blocked, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if w := scheduleRequest(s, now.Add(time.Minute), action); w.Code != 409 {
+				t.Fatal("gravação bloqueada foi aceita", w.Code)
+			}
+			check(before, true)
+			if err := os.Remove(blocked); err != nil {
+				t.Fatal(err)
+			}
+			retry := now.Add(2 * time.Minute)
+			if w := scheduleRequest(s, retry, action); w.Code != 200 {
+				t.Fatal("não foi possível repetir a ação", w.Code, w.Body)
+			}
+			if op == "guess" {
+				added := action.Guess
+				added.Day, added.ID, added.PlacedAt = date, retry.UnixMilli(), retry.UnixMilli()
+				if w := scheduleRequest(s, retry, action); w.Code != 409 {
+					t.Fatal("o palpite duplicado foi aceito", w.Code)
+				}
+				check(append(before, added), false)
+			} else {
+				if w := scheduleRequest(s, retry, action); w.Code != 200 {
+					t.Fatal("a remoção repetida deveria ser inofensiva", w.Code)
+				}
+				check([]Guess{before[0], before[2]}, false)
+			}
+		})
 	}
 }
 

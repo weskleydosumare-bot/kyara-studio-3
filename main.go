@@ -43,10 +43,12 @@ type Action struct {
 	GuessTarget                                           string
 	Music                                                 Music
 	Slot                                                  Slot
+	ExpectedSlot                                          *Slot
 	Schedule                                              []Slot
 	LiveRounds                                            []Slot
 	Result                                                Result
 	Archive                                               []Result
+	ExpectedNumber                                        *string
 }
 
 func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
@@ -150,9 +152,10 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 			if a.Key == "obs" {
 				s.obsStatusAt = now.UnixMilli()
 			}
-			if a.Key == "program" && s.status[a.Key] != a.Value {
+			if a.Key == "program" && (s.programPending || s.status[a.Key] != a.Value) {
 				switch a.Value {
 				case "Kyara 3 | Espera", "Kyara 3 | Resultados", "Cena externa", "Sem confirmação":
+					s.programPending = false
 					log.Print("Programa do OBS · ", a.Value)
 					s.status["programAt"] = now.Format("02/01 15:04:05")
 				default:
@@ -256,9 +259,8 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 		}
 	} else {
 		switch a.Op {
-		case "guess":
-			err = s.guess(a.Guess, now)
-			persist = err == nil
+		case "guess", "remove":
+			err = s.applyLegacyGuess(a, now)
 		case "guesses":
 			err = s.addGuesses(a.Guesses, now)
 		case "guess-sheet":
@@ -267,85 +269,29 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 			err = s.undoGuessSheet(a.GuessDate, a.GuessRevision, now)
 		case "guess-restore":
 			err = s.restoreGuessSheet(a.GuessDate, a.GuessRevision, a.GuessTarget, now)
-		case "music":
+		case "music", "remove-music":
 			v := s.Music
+			if a.Music.ID != "" && a.Music.ID != v.ID {
+				err = errors.New("A faixa mudou. Confira a música atual antes de continuar.")
+				break
+			}
+			if a.Op == "remove-music" {
+				err = s.saveMusic(Music{Volume: v.Volume})
+				if err == nil && v.ID != "" {
+					_ = os.Remove(s.musicPath(v.ID))
+				}
+				break
+			}
 			if a.Music.Volume < 0 || a.Music.Volume > 100 || a.Music.Enabled && v.ID == "" {
 				err = errors.New("Confira a faixa e o volume da música.")
 				break
 			}
 			v.Volume, v.Enabled = a.Music.Volume, a.Music.Enabled
 			err = s.saveMusic(v)
-		case "remove-music":
-			v := s.Music
-			err = s.saveMusic(Music{Volume: v.Volume})
-			if err == nil && v.ID != "" {
-				_ = os.Remove(s.musicPath(v.ID))
-			}
-		case "remove":
-			for i, g := range s.Guesses {
-				if g.ID == a.ID {
-					s.Guesses = append(s.Guesses[:i], s.Guesses[i+1:]...)
-					persist = true
-					break
-				}
-			}
-		case "slot":
-			a.Slot.Source = "Manual"
-			a.Slot.Video = ""
-			a.Slot.Name = strings.TrimSpace(strings.ToUpper(a.Slot.Name))
-			if !a.Slot.valid() || a.Slot.Day < day(now) || a.Slot.Day > day(now.AddDate(0, 0, 1)) {
-				err = errors.New("Escolha hoje ou amanhã e um horário válido.")
-			} else {
-				persist = s.slot(a.Slot)
-			}
-		case "unslot":
-			for i, x := range s.Schedule {
-				if x.key() == a.Focus && x.Source == "Manual" {
-					s.Schedule = append(s.Schedule[:i], s.Schedule[i+1:]...)
-					persist = true
-					break
-				}
-			}
-		case "accept", "discard":
-			for i, q := range s.Pending {
-				if q.Result.key() != a.Focus || q.Result.Prize != a.Result.Prize {
-					continue
-				}
-				if a.Op == "accept" {
-					v := q.Result
-					v.Origin = "Conferência manual"
-					_, err = s.record(v, now, true)
-					if err != nil {
-						break
-					}
-				}
-				s.Pending = append(s.Pending[:i], s.Pending[i+1:]...)
-				persist = true
-				break
-			}
-		case "result":
-			a.Result.Origin = "Operador"
-			var found bool
-			for _, x := range s.agenda(now) {
-				if x.key() == a.Focus {
-					a.Result.Slot = x
-					found = true
-				}
-			}
-			if !found {
-				err = errors.New("Selecione uma rodada de hoje.")
-			} else {
-				persist, err = s.record(a.Result, now, a.Replace)
-				if err == nil {
-					for i, q := range s.Pending {
-						if q.Result.key() == a.Focus && q.Result.Prize == a.Result.Prize {
-							s.Pending = append(s.Pending[:i], s.Pending[i+1:]...)
-							persist = true
-							break
-						}
-					}
-				}
-			}
+		case "slot", "unslot":
+			err = s.applyPanelSchedule(a, now)
+		case "result", "accept", "discard":
+			err = s.applyPanelResult(a, now)
 		case "scene":
 			switch a.Scene {
 			case "auto", "espera", "resultados":
@@ -360,7 +306,7 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 			}
 			v := s.Settings
 			v.Channel = a.Channel
-			err = s.savePreferences(v)
+			err = s.savePreferences(v, now, nil)
 		case "crop":
 			if a.CaptureID != s.captureID || a.PreviewID != s.previewID {
 				err = errors.New("O canal mudou. Selecione o recorte no novo quadro.")
@@ -376,7 +322,7 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 			}
 			v := s.Settings
 			v.Crop = a.Settings.Crop
-			err = s.savePreferences(v)
+			err = s.savePreferences(v, now, nil)
 		case "settings":
 			v := a.Settings
 			if v.Channel == "" {
@@ -396,43 +342,18 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 				err = errors.New("Informe a senha ao mudar de porta.")
 				break
 			}
-			if e := setStartup(v.Startup, s.dir); e != nil {
-				err = errors.New("Não foi possível configurar a abertura automática no Windows.")
-				break
-			}
-			if v.Startup {
-				s.status["startup"] = "Ativa"
-			} else {
-				s.status["startup"] = "Desativada"
-			}
+			password := s.password
 			if a.Reset {
-				s.password = ""
+				password = ""
 			} else if a.Password != "" {
-				s.password = a.Password
+				password = a.Password
 			}
-			file := filepath.Join(s.dir, "obs.dpapi")
-			if v.Remember && s.password != "" {
-				b, e := protect([]byte(s.password), true)
-				if e != nil || os.WriteFile(file, b, 0600) != nil {
-					err = errors.New("Não foi possível proteger a senha no Windows.")
-					break
-				}
-			} else {
-				v.Remember = false
-				if e := os.Remove(file); e != nil && !os.IsNotExist(e) {
-					err = errors.New("Falha ao remover a senha local.")
-					break
-				}
-			}
-			err = s.savePreferences(v)
+			v.Remember = v.Remember && password != ""
+			err = s.savePreferences(v, now, &password)
 		case "power":
-			s.Settings.Running = !s.Settings.Running
-			s.liveRounds = nil
-			s.liveCapture = liveCapture{}
-			if s.workerReady != 0 {
-				s.workerReady = now.UnixMilli()
-			}
-			persist = true
+			v := s.Settings
+			v.Running = !v.Running
+			err = s.savePreferences(v, now, nil)
 		case "retry":
 			select {
 			case s.retry <- struct{}{}:
@@ -483,11 +404,70 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 		json.NewEncoder(&body).Encode(s.state(now))
 	}
 }
+
+// Os comandos individuais antigos não criam revisões da planilha.
+func (s *Studio) applyLegacyGuess(a Action, now time.Time) error {
+	previous := s.Guesses
+	if a.Op == "guess" {
+		if err := s.guess(a.Guess, now); err != nil {
+			return err
+		}
+	} else {
+		i := slices.IndexFunc(previous, func(g Guess) bool { return g.ID == a.ID })
+		if i < 0 {
+			return nil
+		}
+		s.Guesses = slices.Delete(slices.Clone(previous), i, i+1)
+	}
+	if err := s.save(); err != nil {
+		s.Guesses = previous
+		return errors.New("Não foi possível gravar os dados no perfil do Windows.")
+	}
+	return nil
+}
+
 func validCrop(c [4]float64) bool {
 	return c == [4]float64{} || c[0] >= 0 && c[1] >= 0 && c[2] >= 0.03 && c[3] >= 0.03 && c[0]+c[2] <= 1.00001 && c[1]+c[3] <= 1.00001
 }
 
-func (s *Studio) savePreferences(v Preferences) error {
+func (s *Studio) configureStartup(enabled bool) error {
+	if s.manual {
+		s.status["startup"] = "Ensaio local"
+		return nil
+	}
+	if err := setStartup(enabled, s.dir); err != nil {
+		return err
+	}
+	if enabled {
+		s.status["startup"] = "Ativa"
+	} else {
+		s.status["startup"] = "Desativada"
+	}
+	return nil
+}
+
+func (s *Studio) applyConnection(password string) error {
+	file := filepath.Join(s.dir, "obs.dpapi")
+	if s.Settings.Remember {
+		// Substitua o arquivo anterior somente após proteger e gravar a nova senha.
+		data, err := protect([]byte(password), true)
+		if err != nil {
+			return errors.New("Não foi possível proteger a senha no Windows.")
+		}
+		defer os.Remove(file + ".tmp")
+		if os.WriteFile(file+".tmp", data, 0600) != nil || os.Rename(file+".tmp", file) != nil {
+			return errors.New("Não foi possível salvar a senha protegida do OBS.")
+		}
+	} else if err := os.Remove(file); err != nil && !os.IsNotExist(err) {
+		return errors.New("Falha ao remover a senha local.")
+	}
+	s.password = password
+	return nil
+}
+
+// Somente o formulário de ajustes envia obsPassword. As demais ações preservam
+// a conexão do OBS e a inicialização do Windows.
+func (s *Studio) savePreferences(v Preferences, now time.Time, obsPassword *string) error {
 	previous, previousCrops := s.Settings, s.Crops
 	channelChanged := v.Channel != previous.Channel
 	if channelChanged {
@@ -506,12 +486,29 @@ func (s *Studio) savePreferences(v Preferences) error {
 		s.Settings, s.Crops = previous, previousCrops
 		return errors.New("Não foi possível gravar os dados no perfil do Windows.")
 	}
-	if !v.Running {
+	if obsPassword != nil {
+		err := s.configureStartup(v.Startup)
+		if err != nil {
+			err = errors.New("Não foi possível configurar a abertura automática no Windows.")
+		} else if err = s.applyConnection(*obsPassword); err != nil && previous.Startup != v.Startup {
+			if s.configureStartup(previous.Startup) != nil {
+				err = errors.Join(err, errors.New("Confira a abertura automática no Windows."))
+			}
+		}
+		if err != nil {
+			s.Settings, s.Crops = previous, previousCrops
+			if s.save() != nil {
+				return errors.Join(err, errors.New("Não foi possível restaurar os ajustes no disco."))
+			}
+			return err
+		}
+	}
+	if !v.Running || !previous.Running {
 		s.liveRounds = nil
 		s.liveCapture = liveCapture{}
 	}
 	if s.workerReady != 0 && (channelChanged || v.Running != previous.Running) {
-		s.workerReady = time.Now().UnixMilli()
+		s.workerReady = now.UnixMilli()
 	}
 	if channelChanged {
 		oldFrame := s.previewPath()
@@ -552,27 +549,62 @@ func freshPreview(info fs.FileInfo) bool {
 	return info != nil && info.Mode().IsRegular() && info.Size() > 0 && time.Since(info.ModTime()) < 10*time.Second
 }
 
-func (s *Studio) displayStatus() map[string]string {
+func (s *Studio) displayYouTube() string {
 	if !strings.HasPrefix(s.status["youtube"], "Ao vivo") {
+		return s.status["youtube"]
+	}
+	if !s.Settings.Running {
+		return "Pausado"
+	}
+	info, err := os.Stat(s.previewPath())
+	if err == nil && s.status["reader"] != "" && freshPreview(info) {
+		return s.status["youtube"]
+	}
+	return previewUnavailable
+}
+
+func (s *Studio) displayOBS(now time.Time) string {
+	obs := s.status["obs"]
+	if !strings.HasPrefix(obs, "Conectado") {
+		return obs
+	}
+	if !s.Settings.Running {
+		return "Pausado"
+	}
+	if s.workerGeneration != 0 && s.obsStatusAt == 0 {
+		return "Aguardando confirmação do OBS"
+	}
+	// O texto só muda quando o OBS muda. O pulso confirma a continuidade.
+	if recoveryAge(now, max(s.obsPulse, s.obsStatusAt)) >= guardianStale {
+		return "OBS indisponível · sem confirmação recente"
+	}
+	return obs
+}
+
+func (s *Studio) displayStatus(now time.Time) map[string]string {
+	youtube, obs := s.displayYouTube(), s.displayOBS(now)
+	hideProgram := s.status["program"] != "" && (s.programPending || !strings.HasPrefix(obs, "Conectado"))
+	if youtube == s.status["youtube"] && obs == s.status["obs"] && !hideProgram {
 		return s.status
 	}
-	label := "Pausado"
-	if s.Settings.Running {
-		info, err := os.Stat(s.previewPath())
-		if err == nil && s.status["reader"] != "" && freshPreview(info) {
-			return s.status
-		}
-		label = previewUnavailable
-	}
-	// Preserve o anúncio da sessão e a proteção contra atualização. O próximo
-	// quadro válido restaura o rótulo sem reiniciar o leitor nem o placar.
+	// A retomada usa as confirmações originais, mesmo quando já não são atuais.
 	status := maps.Clone(s.status)
-	status["youtube"] = label
+	if youtube != s.status["youtube"] {
+		status["youtube"] = youtube
+	}
+	if obs != s.status["obs"] {
+		status["obs"] = obs
+	}
+	if hideProgram {
+		status["program"] = "Sem confirmação"
+		delete(status, "programAt")
+	}
 	return status
 }
 
 func (s *Studio) routes() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/resultados/ontem", s.yesterdayResults)
 	mux.HandleFunc("GET /api/mobile", s.mobileLocal)
 	mux.HandleFunc("POST /api/mobile", s.mobileLocal)
 	mux.HandleFunc("POST /api/visual", s.visualAPI)
@@ -711,15 +743,9 @@ func main() {
 		log.Fatal(e)
 	}
 	s.loadHistory()
-	if *manual {
-		s.status["startup"] = "Ensaio local"
-	} else if e = setStartup(s.Settings.Startup, s.dir); e != nil {
+	if e = s.configureStartup(s.Settings.Startup); e != nil {
 		log.Print("Abertura automática ", e)
 		s.status["startup"] = "Configure em OBS e ajustes"
-	} else if s.Settings.Startup {
-		s.status["startup"] = "Ativa"
-	} else {
-		s.status["startup"] = "Desativada"
 	}
 	if s.Settings.Remember {
 		if b, err := os.ReadFile(filepath.Join(s.dir, "obs.dpapi")); err == nil {

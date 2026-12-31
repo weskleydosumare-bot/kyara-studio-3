@@ -1,4 +1,4 @@
-import {$, animalImage, animals, bingoSound, esc, html, originalMedia, waitingVideo} from './core.js'
+import {$, animalImage, animals, bingoSound, esc, html, originalMedia, waitingMusic, waitingVideo} from './core.js'
 import {mediaCrop} from './recorte.js'
 import {seconds} from './quadros.js'
 import {videoMap} from './mapa_video.js'
@@ -247,8 +247,7 @@ export function renderMedia(data) {
  libraryKey = key
  const tracks = [
   {id:'alert', kind:'audio', name:'Alerta de BINGO', url:bingoSound(data.Visual)},
-  {id:'music', kind:'audio', name:'Música da espera', url:data.Music?.ID ? '/media/musica?faixa=' + encodeURIComponent(data.Music.ID) :
-    data.Visual?.Ambient && originalMedia(data.Visual, 'ambiente.wav')},
+  {id:'music', kind:'audio', name:'Música da espera', url:waitingMusic(data.Visual, data.Music).src},
   {id:'waiting', kind:'video', name:'Vídeo da espera', url:waitingVideo(data)},
   {id:'results', kind:'video', name:'Vídeo de resultados', url:originalMedia(data.Visual, 'resultados.mp4')}
  ].filter(track => track.url)

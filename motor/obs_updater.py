@@ -78,6 +78,7 @@ class StudioOBS:
         self.key=None
         self.program=None
         self.previous=None
+        self.owned=None
         self.next_launch=0
         self.identify_retry_at=0
         self.identify_problem=''
@@ -154,9 +155,18 @@ class StudioOBS:
                 c.set_current_program_scene(target)
             text=info['text']
             suppressed=info.get('textSuppressed',False) and not config.MODO_PLACAR
-            if text!=self.previous and (text or suppressed or getattr(self,'owned',None)==self.previous):
+            # Na volta à espera, só apague a última escrita da Kyara na mesma fonte.
+            can_clear = self.owned == (key[0], key[1], self.previous)
+            if can_clear and not text and not suppressed:
+                current = c.get_input_settings(key[1]).input_settings.get('text', '')
+                if current != self.previous:
+                    self.previous = current
+                    self.owned = None
+                    can_clear = False
+            if text != self.previous and (text or suppressed or can_clear):
                 c.set_input_settings(key[1],{'text':text},True)
-                self.owned=self.previous=text
+                self.previous = text
+                self.owned = (key[0], key[1], text) if text else None
                 if text and config.ALERTA_WAV and os.name=='nt' and (config.MODO_PLACAR or
                     0<=info.get('now',0)-info.get('latest',0)<4000):
                     import winsound

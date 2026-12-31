@@ -382,8 +382,8 @@ public final class MainActivity extends Activity {
             return;
         }
         if (results && focus != null) {
-            showRound(score, focus, rows, hidden);
-            if (pair != null) showRound(score, pair, rows, hidden);
+            showRound(score, focus, rows, bingo, hidden);
+            if (pair != null) showRound(score, pair, rows, bingo, hidden);
         } else {
             LinearLayout waiting = card(score, next == null ? "Aguardando a próxima rodada" : "Próxima rodada");
             if (next != null) {
@@ -397,14 +397,14 @@ public final class MainActivity extends Activity {
             }
             if (latest.getChildCount() == 1) latest.addView(text(hidden ? "Prêmios ocultos" : "Aguardando resultados", 14, MUTED, false));
         }
-        if (!hidden && bingo.length() > 0) {
+        if (!results && !hidden && bingo.length() > 0) {
             JSONObject win = bingo.optJSONObject(0);
             if (win != null) card(score, "BINGO · 1º prêmio").addView(text(win.optString("Name") + "  ·  " +
                     win.optString("Number"), 18, GOLD, true));
         }
     }
 
-    private void showRound(LinearLayout parent, JSONObject round, JSONArray rows, boolean hidden) {
+    private void showRound(LinearLayout parent, JSONObject round, JSONArray rows, JSONArray bingo, boolean hidden) {
         LinearLayout box = card(parent, round.optString("Name") + "  ·  " + round.optString("Time"));
         JSONObject[] prizes = new JSONObject[8];
         for (int i = 0; i < rows.length(); i++) {
@@ -415,6 +415,17 @@ public final class MainActivity extends Activity {
                     round.optString("Day").equals(row.optString("Day"))) prizes[position] = row;
         }
         for (int i = 1; i <= 7; i++) prize(box, i, hidden ? null : prizes[i], false);
+        if (hidden || prizes[1] == null) return;
+        // Centrais anteriores podem enviar todos os acertos do dia, inclusive repetidos.
+        for (int i = 0; i < bingo.length(); i++) {
+            JSONObject win = bingo.optJSONObject(i);
+            if (win != null && win.optInt("Prize") == 1 && round.optString("Day").equals(win.optString("Day")) &&
+                    round.optString("Name").equals(win.optString("Name")) &&
+                    prizes[1].optString("Number").equals(win.optString("Number"))) {
+                box.addView(text("BINGO · 1º prêmio · " + win.optString("Number"), 18, GOLD, true));
+                break;
+            }
+        }
     }
 
     private void prize(LinearLayout parent, int position, JSONObject value, boolean roundLabel) {

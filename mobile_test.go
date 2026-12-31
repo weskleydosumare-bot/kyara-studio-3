@@ -39,6 +39,51 @@ func TestServidorParaHomologarAndroid(t *testing.T) {
 	}
 }
 
+func TestMobileBingoFollowsActivePairAndCorrections(t *testing.T) {
+	s := &Studio{Data: defaults(), dir: t.TempDir(), mode: "auto"}
+	rio := Slot{Name: "PTM", Time: "11:20", Day: "2026-12-23"}
+	look := Slot{Name: "LOOK 11", Time: "11:20", Day: rio.Day}
+	earlier := Slot{Name: "PPT", Time: "09:20", Day: rio.Day}
+	for _, guess := range []Guess{{Kind: "Dezena", Value: "53"}, {Kind: "Milhar", Value: "7953"}} {
+		if err := s.guess(guess, earlier.start().Add(-time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publish := func(slot Slot, number string, correction bool) {
+		t.Helper()
+		at := slot.start()
+		if correction {
+			at = at.Add(time.Minute)
+		}
+		if changed, err := s.record(Result{Slot: slot, Prize: 1, Number: number}, at, correction); err != nil || !changed {
+			t.Fatal("falha ao publicar", slot, number, err)
+		}
+	}
+	publish(earlier, "0053", false)
+	publish(rio, "7953", false)
+	publish(look, "0153", false)
+	now := rio.start().Add(time.Minute)
+	bingo := func() []mobileResult { return s.mobileState(now)["Bingo"].([]mobileResult) }
+	if got := bingo(); len(got) != 2 || got[0].Name != rio.Name || got[1].Name != look.Name {
+		t.Error("esperado um BINGO por rodada da dupla", got)
+	}
+	if err := s.guess(Guess{Kind: "Dezena", Value: "22"}, rio.start().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	publish(rio, "0022", true)
+	if got := bingo(); len(got) != 1 || got[0].Name != look.Name {
+		t.Error("após a correção só a LOOK continua com BINGO", got)
+	}
+	publish(look, "0099", true)
+	if got := bingo(); len(got) != 0 {
+		t.Error("a rodada anterior reapareceu na apuração da dupla", got)
+	}
+	s.mode = "espera"
+	if got := bingo(); len(got) != 1 || got[0].Name != earlier.Name {
+		t.Error("a espera perdeu o BINGO válido da rodada anterior", got)
+	}
+}
+
 func TestMobileReceivesEarlyPositionAndRevocation(t *testing.T) {
 	s := &Studio{Data: defaults(), dir: t.TempDir(), mode: "auto", address: "127.0.0.1:18863",
 		status: map[string]string{}, password: "fixture-only-obs-password"}
@@ -92,6 +137,15 @@ func TestMobileReceivesEarlyPositionAndRevocation(t *testing.T) {
 		len(received.Studio.Results) != 1 || received.Studio.Results[0].Number != "0784" ||
 		strings.Contains(response.Body.String(), s.password) {
 		t.Fatal("posição parcial ausente ou vazamento do estado interno")
+	}
+
+	s.status["obs"] = "Conectado"
+	s.obsStatusAt = now.Add(-guardianStale).UnixMilli()
+	response = request("GET", "/operacao/obs", paired.Token, nil)
+	var reply struct{ OBS, Status string }
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &reply) != nil ||
+		reply.OBS != "incerto" || reply.Status != s.state(now).Status["obs"] {
+		t.Fatal("o Android manteve uma conexão vencida", response.Body.String())
 	}
 
 	action := map[string]string{"action": "ativar_emergencia"}

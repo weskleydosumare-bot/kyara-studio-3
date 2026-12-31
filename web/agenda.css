@@ -1,0 +1,52 @@
+.schedule-list,.plan-side,.plan-slot>div{min-width:0}
+.plan-filters{display:flex;gap:10px}
+.plan-filters label{flex:1}
+.plan-count{min-height:42px;gap:6px}
+.plan-count small{font-size:13px}
+#plan-new{display:none}
+#list,.plan-side{display:grid;gap:12px}
+.plan-side{position:sticky;top:16px}
+.plan-group{padding:0 17px 0 22px;position:relative;border-radius:13px}
+.plan-group.paired:before{content:'';position:absolute;left:8px;top:25%;bottom:25%;width:2px;background:#38726e;border-radius:2px}
+.plan-slot{display:grid;align-items:center;grid-template-columns:64px minmax(0,1fr) auto;gap:16px;min-height:66px;padding:10px 0}
+.plan-slot+.plan-slot{border-top:1px solid var(--line)}
+.plan-slot time{font-size:18px;font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.plan-slot b{font-size:14px;font-weight:650;overflow-wrap:anywhere}
+.plan-slot small{display:block;font-size:12px;margin-top:3px;overflow-wrap:anywhere}
+.plan-slot span{color:var(--mint);font-size:11px;margin-left:10px;background:#133f40;padding:3px 7px;border-radius:6px}
+.plan-slot button{padding:8px 14px;font-size:13px;min-width:78px}
+.plan-slot .manual{color:var(--gold)}
+.plan-group:has(.plan-slot span){border-color:#266962;background:linear-gradient(90deg,#103536,var(--panel))}
+.plan-slot:has(span) time{color:var(--mint)}
+#plan-editor{scroll-margin-top:76px}
+#plan{margin-top:17px;gap:13px}
+#plan label{min-width:0}
+#plan input[type=time]{min-height:43px}
+#plan input[readonly]{color:var(--dim)}
+#plan-note{font-size:13px;color:var(--dim);line-height:1.5}
+#plan-note.warning,#remove-plan{color:#ffb5a6}
+#remove-plan{width:100%;margin-top:10px}
+.plan-guidance details{margin-top:16px;border-top:1px solid var(--line);padding-top:14px;font-size:13px}
+.plan-guidance summary{cursor:pointer;color:var(--mint);font-weight:550}
+@media(max-width:900px){
+ #agenda .layout{display:flex;flex-direction:column;align-items:stretch}
+ #plan-new{display:block}
+ .plan-side{display:contents}
+ #plan-editor:not(.opened){display:none}
+ #plan-editor.opened{order:-1}
+}
+@media(max-width:550px){
+ .plan-filters{gap:6px}
+ .plan-filters input{font-size:13px}
+ .plan-group{padding:0 10px 0 17px}
+ .plan-group.paired:before{left:6px}
+ .plan-slot{grid-template-columns:48px minmax(0,1fr) auto;gap:10px}
+ .plan-slot time{font-size:16px}
+ .plan-slot button{min-width:65px;padding:10px;font-size:12px}
+ .plan-count small{font-size:12px}
+ .plan-slot span{display:inline-block;margin-left:5px}
+}
+@media(max-width:360px){
+ .plan-slot span{display:table;margin:4px 0}
+ .plan-count small{font-size:11px}
+}

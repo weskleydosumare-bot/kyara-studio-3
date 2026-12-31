@@ -1,11 +1,10 @@
-import {$,animals,esc,face,guess,guessGroup,guessLine,html,pad,state,time} from './core.js'
+import {$,animals,destination,esc,face,firstPublications,guess,guessGroup,guessLine,html,pad,state} from './core.js'
 
 const editor=$('#guess-sheet'), notice=$('#pick-save-status')
 const selected=new Set()
 let current, originDay, revision, saving=false, dirty=false, blocked=false, enteringFile=false, timer, importedNote='', retries=0
 let baseItems=[],draftChecked=''
 const draftKey=day=>'kyara3:palpites:rascunho:'+day
-const destination=g=>g.Slot||[g.Game,g.Time].filter(Boolean).join(' · ')||'Todas de hoje'
 const scopeKey=g=>JSON.stringify([g.Slot||'',g.Game||'',g.Time||''])
 function rememberDraft(){
  try{if(dirty)localStorage.setItem(draftKey(originDay),JSON.stringify({day:originDay,text:editor.value,revision,base:baseItems}));else localStorage.removeItem(draftKey(originDay))}catch{}
@@ -149,14 +148,10 @@ function renderList(){
  if(!current)return
  const valid=current.Hits.filter(h=>!h.Bingo||h.Result.Prize===1)
  const tardios=current.LateHits||[]
- const hits=new Map(), published=new Map()
+ const hits=new Map(), published=firstPublications(current.Results)
  for(const entry of [...valid,...tardios.map(h=>({...h,Late:true}))]){
   if(!hits.has(entry.Guess.ID))hits.set(entry.Guess.ID,[])
   hits.get(entry.Guess.ID).push(entry)
- }
- for(const r of current.Results){
-  const at=r.FirstAt||r.At||time(r)
-  published.set(r.Name,Math.min(published.get(r.Name)||Infinity,at))
  }
  const late=g=>(hits.get(g.ID)||[]).some(h=>h.Late)||!!g.Slot&&(g.PlacedAt||g.ID)>=(published.get(g.Slot)||Infinity)
  const bingos=valid.filter(h=>h.Bingo).length

@@ -189,7 +189,7 @@ func (s *Studio) mobileHandler() http.Handler {
 				return
 			}
 			s.Lock()
-			status := s.status["obs"]
+			status := s.displayOBS(time.Now())
 			automatic := s.Settings.Switch
 			s.Unlock()
 			mode := "incerto"
@@ -406,14 +406,23 @@ func mobilePrize(r Result) mobileResult {
 
 func (s *Studio) mobileState(now time.Time) map[string]any {
 	z := s.state(now)
-	rows := make([]mobileResult, 0, len(z.Results))
-	for _, r := range z.Results {
-		rows = append(rows, mobilePrize(r))
-	}
-	hits := []mobileResult{}
+	// O celular destaca o prêmio, mesmo quando vários palpites acertaram.
+	winners := make(map[string]bool)
 	for _, hit := range z.Hits {
 		if hit.Bingo && hit.Result.Prize == 1 {
-			hits = append(hits, mobilePrize(hit.Result))
+			winners[hit.Result.key()] = true
+		}
+	}
+	rows := make([]mobileResult, 0, len(z.Results))
+	hits := []mobileResult{}
+	for _, r := range z.Results {
+		rows = append(rows, mobilePrize(r))
+		if r.Prize != 1 || !winners[r.key()] {
+			continue
+		}
+		// Na espera vale o resumo do dia. Em apuração, só as rodadas em tela.
+		if z.Focus == nil || r.key() == z.Focus.key() || z.Pair != nil && r.key() == z.Pair.key() {
+			hits = append(hits, mobilePrize(r))
 		}
 	}
 	clean := func(slot *Slot) *Slot {

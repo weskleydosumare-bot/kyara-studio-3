@@ -47,26 +47,30 @@ func (s *Studio) archiveLook(batch []Result, now time.Time) (bool, error) {
 		rows[7].Number != fmt.Sprintf("%03d", first*second/1000%1000) {
 		return false, errors.New("Sexto ou sétimo prêmio não conferem com a tabela arquivada.")
 	}
+	var present [8]bool
+	for _, saved := range s.Results {
+		if saved.Day != slot.Day || saved.Name != slot.Name {
+			continue
+		}
+		if saved.Prize < 1 || saved.Prize > 7 || present[saved.Prize] {
+			return false, errors.New("Confira a posição inválida ou repetida na rodada já salva.")
+		}
+		if saved.Number != rows[saved.Prize].Number {
+			return false, errors.New("Arquivo diverge de prêmio já salvo; conferir sem substituição automática.")
+		}
+		present[saved.Prize] = true
+	}
 	missing := []Result{}
 	for i := 1; i <= 7; i++ {
+		if present[i] {
+			continue
+		}
 		r := rows[i]
-		found := false
-		for _, saved := range s.Results {
-			if saved.key() == r.key() && saved.Prize == i {
-				if saved.Number != r.Number {
-					return false, errors.New("Arquivo diverge de prêmio já salvo; conferir sem substituição automática.")
-				}
-				found = true
-				break
-			}
-		}
-		if !found {
-			r.At = now.UnixMilli()
-			// O instante da primeira publicação histórica não é conhecido.
-			// O horário nominal evita atribuir BINGO retroativo por suposição.
-			r.FirstAt = slot.start().UnixMilli()
-			missing = append(missing, r)
-		}
+		r.At = now.UnixMilli()
+		// O instante da primeira publicação histórica não é conhecido.
+		// O horário nominal evita atribuir BINGO retroativo por suposição.
+		r.FirstAt = slot.start().UnixMilli()
+		missing = append(missing, r)
 	}
 	if len(missing) == 0 {
 		return false, nil

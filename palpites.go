@@ -186,6 +186,23 @@ func (s *Studio) restoreGuessSheet(date, revision, target string, now time.Time)
 	return errors.New("Esta revisão não está mais disponível.")
 }
 
+func (r Result) fromArchive() bool {
+	return r.Origin == "Arquivo do canal" || strings.HasSuffix(r.Origin, " · arquivo")
+}
+
+func (z *State) addHit(hit Hit, firstPublished int64) {
+	placed := hit.Guess.PlacedAt
+	if placed == 0 {
+		placed = hit.Guess.ID
+	}
+	if placed >= firstPublished {
+		hit.Bingo = false
+		z.LateHits = append(z.LateHits, hit)
+		return
+	}
+	z.Hits = append(z.Hits, hit)
+}
+
 func (s *Studio) fillCombinationHits(z *State, firstPublished map[string]int64) {
 	for _, g := range z.Guesses {
 		if guessCombination(g.Kind) == 0 {
@@ -210,7 +227,12 @@ func (s *Studio) fillCombinationHits(z *State, firstPublished map[string]int64) 
 				rounds[r.Name] = map[string]Result{}
 			}
 			previous, exists := rounds[r.Name][value]
-			if !exists || r.Prize < previous.Prize {
+			// Uma repetição no arquivo não invalida uma combinação já publicada.
+			prefer := !exists || r.Prize < previous.Prize
+			if exists && previous.fromArchive() != r.fromArchive() {
+				prefer = !r.fromArchive()
+			}
+			if prefer {
 				rounds[r.Name][value] = r
 			}
 		}
@@ -225,21 +247,18 @@ func (s *Studio) fillCombinationHits(z *State, firstPublished map[string]int64) 
 				continue
 			}
 			var chosen Result
+			prizes := make([]int, 0, len(parts))
+			archived := false
 			for _, part := range parts {
 				r := found[part]
+				prizes = append(prizes, r.Prize)
+				archived = archived || r.fromArchive()
 				if chosen.Prize == 0 || r.Prize < chosen.Prize {
 					chosen = r
 				}
 			}
-			placed := g.PlacedAt
-			if placed == 0 {
-				placed = g.ID
-			}
-			if placed >= firstPublished[name] {
-				z.LateHits = append(z.LateHits, Hit{g, chosen, false})
-			} else {
-				z.Hits = append(z.Hits, Hit{g, chosen, chosen.Prize == 1})
-			}
+			slices.Sort(prizes)
+			z.addHit(Hit{Guess: g, Result: chosen, Prizes: prizes, Bingo: chosen.Prize == 1 && !archived}, firstPublished[name])
 		}
 	}
 }

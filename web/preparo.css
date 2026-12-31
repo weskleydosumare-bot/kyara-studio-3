@@ -1,0 +1,51 @@
+#preparo{max-width:1250px}
+.check-summary {
+ display:flex;align-items:center;justify-content:space-between;gap:14px;
+ padding:18px 22px;margin-bottom:16px;border-color:#275251;
+ background:linear-gradient(110deg,#103435 0,#122637 64%,var(--panel))
+}
+.check-summary h2{font-size:19px;letter-spacing:-.025em}
+.check-summary.attention{border-color:#695337;background:linear-gradient(110deg,#362c22,var(--panel) 70%)}
+.check-summary.attention h2{color:var(--gold)}
+.check-summary p{margin:3px 0 0;color:#bbd3dc;font-variant-numeric:tabular-nums}
+#preparo-resultados{align-items:stretch}
+#preparo-resultados article{padding:0}
+#preparo-resultados .row{padding:16px 20px 12px;flex-wrap:wrap}
+#preparo-resultados ul{list-style:none;margin:0;padding:0 8px 6px}
+#preparo-resultados li{border-top:1px solid var(--line)}
+.check-item {
+ display:grid;grid-template-columns:minmax(0,1fr) auto 14px;gap:12px;
+ width:100%;align-items:center;text-align:left;padding:13px 12px;
+ background:transparent;border:none
+}
+.check-item small{display:block;font-size:13px;margin-top:3px;font-weight:400}
+.check-item svg{fill:none;stroke:var(--dim);stroke-width:1.6;width:14px}
+.check-item b {
+ border-radius:6px;padding:3px 9px;color:#c0cee1;
+ background:#24354b;font-size:12px;font-weight:600
+}
+.check-item .ok{color:var(--mint);background:#113b3b}
+.check-item .manual{color:#accdff;background:#1b3455}
+.check-item .review{color:var(--gold);background:#433624}
+.check-item .error{color:#ffb8ad;background:#492931}
+.check-note{margin:14px 4px 0}
+@media(max-width:1100px){
+ .check-summary{flex-wrap:wrap}
+ .check-item{gap:7px;padding:12px 8px}
+}
+@media(min-width:741px) and (max-width:900px){
+ #preparo-resultados{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:740px){
+ .check-summary{padding:15px;margin-bottom:12px}
+ .check-summary h2{font-size:17px}
+ .check-summary .buttons{width:100%}
+ .check-summary button{flex:1 1 auto;font-size:13px;padding:11px 8px}
+ #preparo-resultados .row{padding:13px 15px 10px}
+ #preparo-resultados{gap:12px}
+ .check-item small{font-size:12px}
+}
+@media(max-width:380px){
+ .check-item{grid-template-columns:minmax(0,1fr) auto}
+ .check-item svg{display:none}
+}

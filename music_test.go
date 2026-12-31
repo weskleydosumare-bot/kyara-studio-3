@@ -1,18 +1,30 @@
 package main
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
 
+func silentWAV(extra string) string {
+	// Um quadro PCM mono de 16 bits, precedido de metadados opcionais.
+	wave := []byte("RIFF\x00\x00\x00\x00WAVE" + extra +
+		"fmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x80\x3e\x00\x00\x02\x00\x10\x00" +
+		"data\x02\x00\x00\x00\x00\x00")
+	binary.LittleEndian.PutUint32(wave[4:], uint32(len(wave)-8))
+	return string(wave)
+}
+
 func TestMusicLifecycle(t *testing.T) {
 	s := &Studio{Data: defaults(), dir: t.TempDir(), address: "127.0.0.1:18863", status: map[string]string{}}
 	routes := s.routes()
 	origin := "http://" + s.address
-	wav := "RIFF\x26\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x80\x3e\x00\x00\x02\x00\x10\x00data\x02\x00\x00\x00\x00\x00"
+	wav := silentWAV("JUNK\x03\x00\x00\x00abc\x00")
 	post := func(route, source, contentType, body string) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest("POST", origin+route, strings.NewReader(body))
@@ -49,10 +61,14 @@ func TestMusicLifecycle(t *testing.T) {
 		t.Fatal(w.Code, w.Body)
 	}
 	previous := s.Music
-	empty := "RIFF\x24\x00\x00\x00" + wav[8:40] + "\x00\x00\x00\x00"
 	for _, invalid := range []string{
-		"faixa corrompida", wav[:12], wav[:len(wav)-1], "RIFF\x04\x00\x00\x00WAVE", empty,
-		wav[:40] + "\x10\x00\x00\x00\x00\x00", strings.Replace(wav, "fmt ", "JUNK", 1),
+		"faixa corrompida", wav[:12], wav[:len(wav)-1],
+		"RIFF\x04\x00\x00\x00WAVE",
+		strings.Replace(wav, "data\x02", "data\x00", 1),
+		strings.Replace(wav, "data\x02", "data\xff", 1),
+		strings.Replace(wav, "fmt ", "JUNK", 1),
+		"ID3\x04\x00\x00\x00\x00\x00\x02ab",
+		"\xff\xfb\x90\x00" + strings.Repeat("\x00", 12),
 	} {
 		w := post(upload, origin, "application/octet-stream", invalid)
 		served := get(first)
@@ -60,18 +76,72 @@ func TestMusicLifecycle(t *testing.T) {
 			t.Fatalf("faixa inválida de %d bytes: resposta %d, música %+v, leitura anterior %d", len(invalid), w.Code, s.Music, served.Code)
 		}
 	}
+	files, err := os.ReadDir(filepath.Dir(s.musicPath(first)))
+	if err != nil || len(files) != 1 || files[0].Name() != first || get(first).Code != 206 {
+		t.Fatal("falha preservando o arquivo anterior", err, files)
+	}
 	reload := &Studio{dir: s.dir}
 	if err := reload.load(); err != nil || !reload.Music.Enabled || reload.Music.Volume != 38 || reload.Music.ID != first {
 		t.Fatal(err, reload.Music)
 	}
 	// O RIFF aceita metadados com um byte de alinhamento e tamanhos indefinidos.
-	streamed := "RIFF\xff\xff\xff\xffWAVEJUNK\x01\x00\x00\x00x\x00" + wav[12:40] + "\xff\xff\xff\xff" + wav[44:]
-	if w := post(upload, origin, "application/octet-stream", streamed); w.Code != 200 || s.Music.ID == first || s.Music.Enabled || s.Music.Volume != 38 || get(first).Code != 404 {
+	streamed := []byte(silentWAV("JUNK\x01\x00\x00\x00x\x00"))
+	binary.LittleEndian.PutUint32(streamed[4:], 0xffffffff)
+	binary.LittleEndian.PutUint32(streamed[len(streamed)-6:], 0xffffffff)
+	if w := post(upload, origin, "application/octet-stream", string(streamed)); w.Code != 200 || s.Music.ID == first || s.Music.Enabled || s.Music.Volume != 38 || get(first).Code != 404 {
 		t.Fatal(w.Code, s.Music)
 	}
 	second := s.Music.ID
+	current := s.Music
+	for _, op := range []string{"music", "remove-music"} {
+		body, err := json.Marshal(Action{Op: op, Music: Music{ID: first, Enabled: true, Volume: 92}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := post("/api/action", origin, "application/json", string(body))
+		if w.Code != 409 || !strings.Contains(w.Body.String(), "faixa mudou") {
+			t.Errorf("%s com a faixa anterior: HTTP %d, esperado conflito de faixa", op, w.Code)
+		}
+		if err := reload.load(); err != nil {
+			t.Fatal(err)
+		}
+		if reload.Music != current || s.Music != current || get(second).Code != 206 {
+			t.Errorf("%s da janela antiga afetou a nova faixa", op)
+		}
+	}
+	postPanelAction(t, s, Action{Op: "music", Music: Music{ID: second, Enabled: true, Volume: 42}}, 200)
+	if !s.Music.Enabled || s.Music.Volume != 42 || s.Music.ID != second {
+		t.Fatal("o ajuste da faixa atual não foi aplicado", s.Music)
+	}
 	if w := post("/api/action", origin, "application/json", `{"Op":"remove-music"}`); w.Code != 200 || get(second).Code != 404 {
 		t.Fatal(w.Code)
+	}
+	if w := post(upload, origin, "application/octet-stream", wav); w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+	third := s.Music.ID
+	postPanelAction(t, s, Action{Op: "remove-music", Music: Music{ID: third}}, 200)
+	postPanelAction(t, s, Action{Op: "music", Music: Music{ID: third, Volume: 15}}, 409)
+	if s.Music.ID != "" || get(third).Code != 404 || s.Music.Volume != 42 {
+		t.Fatal("a remoção da faixa atual não preservou o volume", s.Music)
+	}
+}
+
+func TestMusicMP3FramesAndTags(t *testing.T) {
+	// Quadros MPEG-1 Layer III silenciosos a 44,1 kHz, um deles com padding.
+	frame := "\xff\xfb\x90\xc0" + strings.Repeat("\x00", 417-4)
+	padded := "\xff\xfb\x92\xc0" + strings.Repeat("\x00", 418-4)
+	tag := "ID3\x04\x00\x00\x00\x00\x01\x00" + strings.Repeat("\x00", 128)
+	trailer := "TAG" + strings.Repeat("\x00", 125)
+	for _, audio := range []string{frame + padded, tag + frame + padded + trailer} {
+		if !validMP3(strings.NewReader(audio), int64(len(audio))) {
+			t.Fatal("quadros completos rejeitados")
+		}
+	}
+	for _, bad := range []string{tag, tag + frame + padded[:417], frame[:416], tag[:12], tag + trailer} {
+		if validMP3(strings.NewReader(bad), int64(len(bad))) {
+			t.Fatal("arquivo sem áudio ou com quadro incompleto aceito", len(bad))
+		}
 	}
 }
 

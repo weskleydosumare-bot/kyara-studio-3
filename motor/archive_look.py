@@ -16,10 +16,16 @@ def collect(day, fetch=look.get_one):
     return look.parse_page("Loterias", body, day) if body else {}
 
 
-def recover(snapshot, send, fetch=look.get_one):
-    if not snapshot.get("prefs", {}).get("Running") or snapshot.get("previewID"):
+def available_day(snapshot):
+    if snapshot.get("prefs", {}).get("Running") and not snapshot.get("previewID"):
+        return snapshot.get("day")
+
+
+def recover(snapshot, send, fetch=look.get_one, *, still_current=None):
+    day = available_day(snapshot)
+    if not day:
         return 0
-    yesterday = str(date.fromisoformat(snapshot["day"]) - timedelta(days=1))
+    yesterday = str(date.fromisoformat(day) - timedelta(days=1))
     rounds = collect(yesterday, fetch)
     accepted = 0
     for name, prizes in sorted(rounds.items()):
@@ -32,22 +38,31 @@ def recover(snapshot, send, fetch=look.get_one):
         batch = [{**slot, "Prize": i, "Number": prizes[i],
                   "Group": look.group(prizes[i]), "Origin": ORIGIN}
                  for i in range(1, 8)]
+        # A consulta ao portal e os envios anteriores podem atravessar a meia-noite.
+        if still_current is not None and not still_current():
+            return None
         if send(Key="archiveLook", Archive=batch, Ack=True) is not None:
             accepted += 1
     return accepted
 
 
-def monitor(state, send):
+def monitor(state, send, active):
+    def still_current():
+        return not active.is_set() and available_day(state()) == day
+
     due, previous = 0, None
     while True:
         snapshot = state()
-        day = snapshot.get("day")
-        if (snapshot.get("prefs", {}).get("Running") and not snapshot.get("previewID")
-                and day and (previous != day or time.monotonic() >= due)):
+        day = available_day(snapshot)
+        if day and not active.is_set() and (previous != day or time.monotonic() >= due):
             previous = day
             try:
-                accepted = recover(snapshot, send)
-                due = time.monotonic() + (21600 if accepted >= 7 else 1800)
+                accepted = recover(snapshot, send, still_current=still_current)
+                if accepted is None:
+                    # Retome assim que a captura terminar.
+                    due = 0
+                else:
+                    due = time.monotonic() + (21600 if accepted >= 7 else 1800)
             except Exception as exc:
                 LOG.warning("Arquivo LOOK indisponível %s", type(exc).__name__)
                 due = time.monotonic() + 300

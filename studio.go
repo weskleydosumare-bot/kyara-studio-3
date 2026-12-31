@@ -54,6 +54,7 @@ type Hit struct {
 	Guess  Guess
 	Result Result
 	Bingo  bool
+	Prizes []int `json:",omitempty"`
 }
 type Preferences struct {
 	Remember, Startup                     bool
@@ -111,6 +112,7 @@ type Studio struct {
 	workerGeneration                    uint64
 	workerReady, readerPulse, obsPulse  int64
 	obsStatusAt                         int64
+	programPending                      bool
 	last, conflict                      string
 	retry, quit                         chan struct{}
 }
@@ -224,7 +226,13 @@ func (s *Studio) agenda(now time.Time) []Slot {
 	for _, r := range s.Results {
 		if r.Day == day(now) {
 			if _, ok := slots[r.key()]; !ok {
-				slots[r.key()] = r.Slot
+				// Mantenha a rodada para consultar o placar sem recriar um
+				// ajuste manual que o operador já removeu da agenda.
+				slot := r.Slot
+				if slot.Source == "Manual" {
+					slot.Source = "Resultado publicado"
+				}
+				slots[r.key()] = slot
 			}
 		}
 	}
@@ -277,7 +285,7 @@ func (s *Studio) snapshot(now time.Time, display bool) State {
 		for k, other := range pairs {
 			z.Partners[k] = other.key()
 		}
-		z.Status = s.displayStatus()
+		z.Status = s.displayStatus(now)
 		s.fillDisplay(&z, now)
 	}
 	sort.SliceStable(z.Results, func(i, j int) bool {
@@ -396,15 +404,7 @@ func (s *Studio) fillDisplay(z *State, now time.Time) {
 	for _, r := range z.Results {
 		for _, g := range z.Guesses {
 			if ok, bingo := match(g, r); ok {
-				placed := g.PlacedAt
-				if placed == 0 {
-					placed = g.ID
-				}
-				if placed >= firstPublished[r.Name] {
-					z.LateHits = append(z.LateHits, Hit{g, r, false})
-				} else {
-					z.Hits = append(z.Hits, Hit{g, r, bingo && !strings.HasSuffix(r.Origin, " · arquivo")})
-				}
+				z.addHit(Hit{Guess: g, Result: r, Bingo: bingo && !r.fromArchive()}, firstPublished[r.Name])
 			}
 		}
 	}

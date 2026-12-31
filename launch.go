@@ -17,6 +17,12 @@ func motorEnvironment() []string {
 	return append(os.Environ(), "PYTHONUTF8=1", "PYTHONIOENCODING=utf-8", "PYTHONNOUSERSITE=1", "PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK=True", "HF_HUB_DISABLE_SYMLINKS_WARNING=1")
 }
 
+// A conexão e a cena chegam em mensagens separadas de cada motor.
+func (s *Studio) awaitOBS() {
+	s.obsStatusAt = 0
+	s.programPending = true
+}
+
 func (s *Studio) process(ctx context.Context, dir string, setup bool) error {
 	child, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -29,11 +35,14 @@ func (s *Studio) process(ctx context.Context, dir string, setup bool) error {
 		s.token = rand.Text()
 		s.workerGeneration++
 		s.workerReady, s.pulse, s.readerPulse, s.obsPulse = 0, 0, 0, 0
-		s.obsStatusAt = 0
+		s.awaitOBS()
 		cmd.Stdin = strings.NewReader(s.token + "\n")
 		s.Unlock()
 		defer func() {
 			s.Lock()
+			// Recuse também confirmações em trânsito depois de uma queda.
+			s.token = ""
+			s.awaitOBS()
 			if resume, completed := s.liveRecovery(time.Now(), nil); resume == nil && completed == nil {
 				s.liveRounds = nil
 				s.liveCapture = liveCapture{}
@@ -87,6 +96,7 @@ func (s *Studio) process(ctx context.Context, dir string, setup bool) error {
 				// sair. Matar a árvore inteira poderia encerrar o OBS que ele abriu.
 				s.Lock()
 				s.token = rand.Text()
+				s.awaitOBS()
 				s.status["engine"] = "Encerrando leitor para reconectar"
 				s.Unlock()
 				retiring = true

@@ -40,6 +40,8 @@ ISCC.exe /DReserveOCR=1 installer\Kyara-Studio-3.iss
 | Endereço local | Função |
 |---|---|
 | http://127.0.0.1:18863/ | Central e configurações |
+| http://127.0.0.1:18863/#preparo | Conferência da operação e das mídias |
+| http://127.0.0.1:18863/#ensaio | Teste local das cenas |
 | http://127.0.0.1:18863/tv | Saída automática |
 | http://127.0.0.1:18863/tv?rodada=PT | Revisão da PT do dia sem trocar a cena |
 | http://127.0.0.1:18863/espera | Espera |
@@ -83,7 +85,33 @@ Para leitura de outro placar, edite o arquivo `motor\config.py` do perfil ativo.
 
 Para escolher um recorte do canal preferencial com a central aberta, use **Leitor da live** ou execute `venv\Scripts\python.exe selecionar_area.py --aplicar` na pasta do motor. O seletor abre a imagem atual do leitor. Se o canal mudar durante a seleção, abra o seletor novamente para usar o novo quadro.
 
+### Agenda e calendário
+
+Em **Agenda**, alterne entre **Hoje** e **Amanhã**. Use a busca para localizar uma rodada, horário ou origem. A lista mantém juntas as duplas Rio e LOOK, inclusive quando a busca encontra apenas uma das duas siglas.
+
+Escolha **Ajustar** para preencher a rodada e o horário atual. **Editar** permite mudar ou remover um ajuste manual. Se alguém alterar o horário em outra janela, cancele a edição desatualizada e selecione a rodada novamente. No celular, **Novo horário** abre o formulário acima da lista.
+
+**Baixar .ics** exporta os eventos exibidos no dia selecionado. Cada dupla começa no primeiro horário e inclui os dois horários na descrição. Se desejar, marque **Lembrar 10 minutos antes** antes de baixar. Importe o arquivo no seu aplicativo de calendário. O arquivo é uma cópia daquele momento e o aviso depende do aplicativo utilizado.
+
+### BINGO e acertos
+
+Abra **BINGO e acertos** para conferir o dia. Os cartões filtram BINGO, outros acertos e registros tardios. A busca aceita o número com zeros à esquerda, o nome do bicho com ou sem acento e a modalidade. Selecione a rodada para restringir a lista e os totais.
+
+Cada linha representa um acerto de um palpite. Uma dupla ou um terno conta uma vez por rodada. Abra a linha para ver todas as posições usadas, a origem dos números e os horários de cadastro e de corte em Brasília. O limite é a primeira publicação de qualquer prêmio da rodada, inclusive se houver correção posterior. Quando o registro coincide com esse instante ou é posterior, fica entre os tardios. Resultados recuperados de arquivo ficam na conferência sem gerar alerta de BINGO.
+
+**Baixar JSON** inclui todos os registros que passam pelos filtros, mesmo os das outras páginas. Durante uma desconexão, a lista e a exportação aguardam a central voltar. O arquivo contém os palpites conferidos e os números publicados. Guarde-o como dados do perfil.
+
+### Antes da live
+
+Abra **Antes da live** para conferir o leitor, a última cena informada pelo OBS, a saída da TV, a agenda de hoje e as pendências dos resultados. Selecione uma linha para abrir a tela correspondente. Em modo manual, o leitor e o OBS ficam marcados como **Ensaio**. A conferência não inicia a transmissão.
+
+O navegador carrega as 25 ilustrações e lê em silêncio o início do som de BINGO, dos vídeos e da música selecionada. A conferência respeita as mídias do APK ativadas em **Android e visual**. Se o arquivo importado estiver faltando ou alterado, reimporte o mesmo APK para restaurá-lo. Uma falha de leitura também pode indicar falta de suporte ao formato no navegador. Para conferir a reprodução completa, acompanhe a saída no OBS.
+
+Use **Verificar agora** depois de corrigir um problema ou substituir um arquivo no computador. Se a configuração mudar ou a central perder a conexão, execute a verificação novamente. **Baixar relatório** salva um JSON local com data, versão, modo e itens verificados, sem nomes de arquivos, identificadores de faixas ou credenciais.
+
 ## Espera e apuração
+
+Na mesa, clique em **Testar cenas** ou abra **Ensaio local** no menu. **Executar testes** confere a contagem da espera, os dois placares de sete prêmios e o alerta visual de BINGO com dados de exemplo. O ensaio é silencioso e mantém a saída do OBS e o histórico. Use **Baixar relatório JSON** para guardar a data e o resultado de cada cena. A conexão com o OBS precisa de uma verificação separada.
 
 A preparação automática da dupla começa dez minutos antes do primeiro horário. A mesa, a prévia, o Guardian e o Programa agrupam Rio e LOOK com até dez minutos de diferença. Os dois cartões aparecem juntos desde o início da preparação. A contagem segue o primeiro horário. O segundo não desativa um atalho manual usado na mesma preparação. A janela termina trinta minutos depois do último horário da dupla, quando o placar completo libera a cena de espera. Uma apuração incompleta continua visível enquanto estiver no ar. Com a live ainda ativa, um último prêmio divulgado no fim ou depois da janela mantém o placar por trinta segundos após a publicação. Os atalhos Espera e Resultados são temporários. A próxima preparação ativa o automático novamente. Fora da janela, Resultados mostra a última rodada publicada hoje ou, na ausência de resultados, a próxima. A consulta de uma rodada na agenda abre uma prévia separada.
 
@@ -107,6 +135,12 @@ O vídeo opcional fica em `media/kiara.webm` dentro do perfil ativo, fora do Git
 New-Item -ItemType Directory -Force media
 ffmpeg -i video.mp4 -map 0:v:0 -an -vf "scale=624:768:force_original_aspect_ratio=decrease,pad=624:768:(ow-iw)/2:(oh-ih)/2" -c:v libvpx-vp9 -pix_fmt yuv420p -crf 25 -b:v 0 media/kiara.webm
 ```
+
+### Consulta e correção de resultados
+
+Em **Resultados**, escolha **Hoje** ou **Ontem**. Pesquise por número, animal, origem ou horário e use o filtro de rodada. **Exportar JSON** salva as posições visíveis e mantém os zeros à esquerda. A consulta de ontem mostra somente posições já salvas. **Atualizar arquivo** lê novamente o perfil local sem publicar no OBS.
+
+Para corrigir uma posição de hoje, clique em **Revisar**, confira o número publicado, digite o novo e confirme a correção. Trocar de prêmio, rodada ou dia desfaz a confirmação. Se o número mudar em outra janela antes do envio, a central pede nova conferência.
 
 ## Conferência da leitura
 
@@ -171,10 +205,15 @@ py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe checks\look_test.py
 .\.venv\Scripts\python.exe checks\rio_test.py
 .\.venv\Scripts\python.exe checks\history_test.py
+.\.venv\Scripts\python.exe checks\archive_look_test.py
 .\.venv\Scripts\python.exe checks\reader_test.py
 .\.venv\Scripts\python.exe checks\ocr_test.py
 .\.venv\Scripts\python.exe checks\obs_test.py
+.\.venv\Scripts\python.exe checks\midias_test.py
+.\.venv\Scripts\python.exe checks\validar_midias.py
 ```
+
+O verificador de mídias decodifica as ilustrações, o ícone, o quadro de referência e o som de BINGO. Para conferir também arquivos do seu perfil, acrescente a opção `--video caminho/kiara.webm` ou `--faixa caminho/espera.mp3` ao comando. A faixa também pode ser WAV. Se algum arquivo falhar, o programa informa o nome e encerra com código 1.
 
 Os utilitários de validação da raiz usam o perfil instalado. `VALIDAR_WINDOWS_OBS.bat` confere conexão e estado da fonte. `VALIDAR_VOZ.bat` testa o modelo com silêncio. `VALIDAR_30_MINUTOS.bat` faz amostragens periódicas da central durante meia hora. Esses testes não confirmam a disponibilidade de fontes externas em sorteios futuros.
 
@@ -201,6 +240,8 @@ O Android usa os resultados publicados pela central, inclusive rodadas parciais,
 Quando o PC estiver desligado, fora da rede ou ainda sem pareamento, o Android consulta o mesmo servidor público no Render usado pelos APKs anteriores. As abas **Ao vivo**, **Agenda** e **Histórico** mostram os dados que o servidor disponibiliza, com a origem e a data de cada rodada. O app volta automaticamente aos dados da central quando reencontra o PC pareado. Os comandos do OBS e a edição de palpites usam a conexão privada com o PC.
 
 Na mesma aba do PC, selecione um dos APKs da Kiara para importar vídeos, ilustrações e áudio para o perfil. As vinhetas podem ser assistidas em prévia. O vídeo da espera e as ilustrações entram na saída ao ativar as mídias importadas. O áudio original na espera tem uma opção própria e funciona quando não há uma faixa carregada na configuração de música.
+
+A central aceita APK de até 12 MiB, com limite de 4 MiB por mídia e 16 MiB no total após a extração. Para limitar o uso de memória, cada PNG pode ter até 16 milhões de pixels. Antes de trocar o pacote, a central decodifica as ilustrações e confere a estrutura dos WAV e MP4. Se a importação falhar, confira os arquivos no pacote de origem e tente novamente.
 
 O código está em `android/`. O APK público usa a interface nativa da Kyara Studio 3 e roda no Android 8.0 ou mais recente. O pareamento requer a versão da central do Windows que inclui a aba **Android e visual**.
 

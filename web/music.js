@@ -1,4 +1,4 @@
-import {$} from './core.js'
+import {$,waitingMusic} from './core.js'
 
 const player=$('#music-preview'), file=$('#music-file'), volume=$('#music-volume'), enabled=$('#music-enabled')
 let track,editing=false,busy=false
@@ -19,6 +19,7 @@ export function renderMusic(data){
   player.load()
   player.hidden=true
  }
+ if(next.ID && !editing && track?.Volume!==next.Volume)player.volume=waitingMusic(null,next).volume/100
  track=next
  $('#music-track').textContent=next.ID?next.Name:'Nenhuma faixa adicionada'
  if(!editing){enabled.checked=next.Enabled;volume.value=next.Volume}
@@ -52,13 +53,13 @@ export function attachMusic(send,request,toast){
  $('#music-options').onsubmit=e=>{
   e.preventDefault()
   lock(async()=>{
-   if(await send('music',{Music:{Enabled:enabled.checked,Volume:+volume.value}},'Áudio salvo'))editing=false
+   if(await send('music',{Music:{ID:track.ID,Enabled:enabled.checked,Volume:+volume.value}},'Áudio salvo'))editing=false
   })
  }
- $('#music-remove').onclick=()=>lock(()=>send('remove-music',{},'Faixa removida do perfil'))
+ $('#music-remove').onclick=()=>lock(()=>send('remove-music',{Music:{ID:track.ID}},'Faixa removida do perfil'))
  $('#music-listen').onclick=()=>{
   if(!track?.ID)return
-  if(!player.hasAttribute('src'))player.src=`/media/musica?faixa=${encodeURIComponent(track.ID)}`
+  if(!player.hasAttribute('src'))player.src=waitingMusic(null,track).src
   player.hidden=false
   player.volume=+volume.value/100
   player.play().catch(()=>toast('Não foi possível tocar esta faixa. Confira o arquivo de áudio.'))

@@ -1,4 +1,4 @@
-import {$,brand,state,animals,esc,pad,date,face as defaultFace,key,time,guess,count,html,cycle,picksPage,partner} from './core.js'
+import {$,brand,state,animals,esc,pad,date,key,time,guess,count,html,cycle,picksPage,partner,archivedResult,animalImage,originalMedia,waitingVideo,bingoSound,waitingMusic} from './core.js'
 const demo=new URLSearchParams(location.search).get('ensaio');
 const path=location.pathname;
 const requested=new URLSearchParams(location.search).get('rodada');
@@ -14,7 +14,7 @@ function review(z){
  return z
 }
 const start=Date.now();
-let seen=new Set(),until=0,first=true,previous=0;
+let first=true,previous=0
 $('#logo').innerHTML=brand
 $('#sample').hidden=!demo
 function trial(z){
@@ -47,11 +47,8 @@ player.addEventListener('error',()=>{
 player.addEventListener('playing',()=>{$('#portrait').hidden=false})
 const waitingAudio=$('#wait-music'), obsOutput=!!window.obsstudio&&!demo&&!requested
 let original = {}
-const originalURL = name => '/media/original/' + name + '?v=' + encodeURIComponent(original.Bundle || '')
 function face(group) {
- const file = 'animal-' + pad(group) + '.png'
- if (!original.OriginalMedia || !original.Present?.includes(file)) return defaultFace(group)
- return '<img class="face" src="' + originalURL(file) + '" alt="' + esc(animals[group]) + '">'
+ return '<img class="face" src="' + animalImage(group,original) + '" alt="' + esc(animals[group]) + '">'
 }
 function sourceVideo(video, src) {
  if (src) {
@@ -67,7 +64,7 @@ const resultsVideo = $('#kiara-resultados')
 let resultsRetries = 0, retryResultsVideoAt = 0
 resultsVideo.addEventListener('error', () => { retryResultsVideoAt = performance.now() + mediaRetryMs })
 resultsVideo.addEventListener('playing', () => { resultsRetries = 0 })
-let obsActive=true, audioAllowed=false, musicId='', track, startingAudio
+let obsActive=true, audioAllowed=false, musicURL='', track, startingAudio
 function showResultsVideo(src) {
  if (resultsVideo.getAttribute('src') !== src) {
   resultsRetries = 0
@@ -79,23 +76,22 @@ function showResultsVideo(src) {
 }
 function syncWaitingAudio(){
  if(!obsOutput)return
- const builtin = !track?.ID && original.Ambient && original.OriginalMedia && original.Present?.includes('ambiente.wav')
- const nextMusic = builtin ? originalURL('ambiente.wav') : track?.ID || ''
- if(nextMusic!==musicId){
-  musicId=nextMusic
+ const music = waitingMusic(original,track)
+ if(music.src!==musicURL){
+  musicURL=music.src
   waitingAudio.pause()
-  if(builtin)waitingAudio.src=musicId
-  else if(musicId)waitingAudio.src=`/media/musica?faixa=${encodeURIComponent(musicId)}`
+  if(musicURL)waitingAudio.src=musicURL
   else {waitingAudio.removeAttribute('src');waitingAudio.load()}
  }
- if(!audioAllowed||!obsActive||!musicId||(!builtin&&!track.Enabled)){waitingAudio.pause();return}
- waitingAudio.volume=Math.max(0,Math.min(1,builtin ? .18 : Number(track.Volume)/100||0))
+ if(!audioAllowed||!obsActive||!music.enabled){waitingAudio.pause();return}
+ waitingAudio.volume=music.volume/100
  if(waitingAudio.paused&&!startingAudio){
   startingAudio=waitingAudio.play().catch(()=>{}).finally(()=>{startingAudio=null})
  }
 }
 window.addEventListener('obsSourceActiveChanged',event=>{
  obsActive=event.detail?.active!==false
+ if(!obsActive)clearBingo()
  syncWaitingAudio()
 })
 function waiting(z){
@@ -108,8 +104,7 @@ function waiting(z){
  $('.count').textContent=count(next,z.Now)
  $('#source').textContent=next?(next.Source.startsWith('Estimativa')?'Horário estimado':'Horário de divulgação'):'Aguardando o canal'
  // A árvore do vídeo permanece montada mesmo quando o relógio muda.
- const source = original.OriginalMedia && original.Present?.includes('espera.mp4')
-  ? originalURL('espera.mp4') : z.VideoReady ? '/media/kiara.webm' : ''
+ const source = waitingVideo({...z,Visual:original})
  if (source && obsActive && player.error && player.getAttribute('src') === source && performance.now() >= retryWaitingVideoAt) {
   retryWaitingVideoAt=performance.now()+mediaRetryMs
   player.load()
@@ -149,28 +144,54 @@ function result(z){
  <strong>${r?r.Number:'––––'}</strong><b>${r?pad(r.Group)+' · '+animals[r.Group]:'Aguardando'}</b></article>
  <article class="table">${Array.from({length:6},(_,k)=>{let p=get(k+2);return `<div class="entry"><small>${k+2}º</small><b>${p?p.Number:'––––'}</b>${p?face(p.Group):'<i></i>'}<span>${p?pad(p.Group)+' · '+animals[p.Group]:'Aguardando'}</span></div>`}).join('')}</article></div>`
 }
-function playBingoSound() {
- const src = original.OriginalMedia && original.Present?.includes('bingo.wav') ? originalURL('bingo.wav') : '/bingo.wav'
+const seen = new Set()
+let activeBingo, bingoTimer, bingoAudio
+function bingoKey({Result:r, Guess:g}) {
+ return [key(r), r.Number, r.At, g.Kind, g.Value].join('/')
+}
+function stopBingoSound() {
+ bingoAudio?.pause()
+ bingoAudio = undefined
+}
+function playBingoSound(src) {
  const audio = new Audio(src)
- const expires = until
+ bingoAudio = audio
  audio.play().catch(() => {
-  if (src !== '/bingo.wav' && audio.error && !audio.currentTime && until === expires && Date.now() < expires && !$('#win').hidden) {
-   new Audio('/bingo.wav').play().catch(() => {})
+  if (bingoAudio === audio && activeBingo && src !== '/bingo.wav' && audio.error && !audio.currentTime) {
+   playBingoSound('/bingo.wav')
   }
  })
 }
-function bingo(z){
- let wins=z.Hits.filter(h=>h.Bingo&&(!z.Focus||key(h.Result)==key(z.Focus)||z.Pair&&key(h.Result)==key(z.Pair)))
- const fresh=wins.filter(h=>!seen.has([key(h.Result),h.Result.Prize,h.Result.At,h.Guess.Kind,h.Guess.Value].join('/'))&&z.Now-h.Result.At<10000&&h.Result.Origin!='Arquivo do canal')
- if((!first&&fresh.length)||(first&&demo=='bingo')){
- let h=fresh[0]||wins[0]
- $('#win').innerHTML=`<div class="burst"></div>${face(h.Result.Group)}<div><h3>${esc(h.Result.Name)} • ${h.Result.Prize}º prêmio • ${h.Result.Number}</h3><strong>BINGO!</strong><b>${h.Guess.Kind} · ${guess(h.Guess)}</b></div>`
- $('#win').hidden=false;until=Date.now()+6500
- if(z.Settings.Alert&&window.self==window.top)playBingoSound()
- }
- for(let h of wins)seen.add([key(h.Result),h.Result.Prize,h.Result.At,h.Guess.Kind,h.Guess.Value].join('/'))
- if(Date.now()>until)$('#win').hidden=true
- first=false
+function clearBingo() {
+ if (!activeBingo) return
+ clearTimeout(bingoTimer)
+ activeBingo = undefined
+ stopBingoSound()
+ $('#win').hidden = true
+ $('#win').replaceChildren()
+}
+function bingo(z, hits, enabled) {
+ const wins = hits.filter(h => !z.Focus || key(h.Result) === key(z.Focus) || z.Pair && key(h.Result) === key(z.Pair))
+ if (!enabled || !obsActive || activeBingo && !wins.some(h => bingoKey(h) === activeBingo)) clearBingo()
+ if (!z.Settings.Alert) stopBingoSound()
+
+ const next = wins.find(h => {
+  if (first) return demo === 'bingo'
+  const age = z.Now - h.Result.At
+  return age >= 0 && age < 10000 && !seen.has(bingoKey(h))
+ })
+ // Um prêmio recebido com a exibição oculta não deve soar ao reabrir a saída.
+ for (const hit of wins) seen.add(bingoKey(hit))
+ first = false
+ if (!enabled || !obsActive || !next) return
+
+ clearBingo()
+ activeBingo = bingoKey(next)
+ const {Result:r, Guess:g} = next
+ $('#win').innerHTML = `<div class="burst"></div>${face(r.Group)}<div><h3>${esc(r.Name)} • ${r.Prize}º prêmio • ${esc(r.Number)}</h3><strong>BINGO!</strong><b>${esc(g.Kind)} · ${esc(guess(g))}</b></div>`
+ $('#win').hidden = false
+ bingoTimer = setTimeout(clearBingo, 6500)
+ if (z.Settings.Alert && window.self === window.top) playBingoSound(bingoSound(original))
 }
 const prizeTicker=$('#first-prize-ticker')
 function fitTicker(){
@@ -192,18 +213,20 @@ function renderFirstPrizes(z){
 function render(z){
  original = demo ? {} : z.Visual || {}
  $('#tv').classList.toggle('animal-motion', !!original.Animate)
- if (original.Paused || original.HidePrizes) {
-  z = {...z, Results: [], Hits: []}
-  $('#win').hidden = true
+ const hidden = original.Paused || original.HidePrizes
+ const hits = z.Hits.filter(h => h.Bingo && h.Result.Prize === 1 && h.Result.Day === z.Day && !archivedResult(h.Result))
+ if (hidden) {
+  z = {...z, Results: [], Hits: [], Guesses: original.Paused ? [] : z.Guesses}
  }
+ $('.footer-results').hidden = !!original.Paused
  const on=path=='/resultados' ||path=='/tv'&&z.Scene=='resultados'
  $('#day').textContent=date(z.Day)
  $('#clock').textContent=new Date(z.Now).toLocaleTimeString('pt-BR',{timeZone:'America/Fortaleza'})
  $('#board').hidden=!on && !original.Paused
  $('#waiting').hidden=on || !!original.Paused
- const clip = on && !original.Paused && original.OriginalMedia && original.Present?.includes('resultados.mp4')
+ const clip = on && !original.Paused ? originalMedia(original,'resultados.mp4') : ''
  resultsVideo.hidden = !clip
- showResultsVideo(clip ? originalURL('resultados.mp4') : '')
+ showResultsVideo(clip)
  if(original.Paused){
   player.pause()
   html($('#board'),'<div class="title"><h1>Exibição pausada</h1></div>')
@@ -211,17 +234,17 @@ function render(z){
   if(!player.paused)player.pause()
   html($('#board'),result(z))
  }else waiting(z)
- z.Hits=z.Hits.filter(h=>h.Bingo&&h.Result.Prize===1)
  $('#phase').textContent=original.Paused?'Pausada':on?'Resultados':'Em espera'
  renderFirstPrizes(z)
  const picks=on?picksPage(z).values:cycle([...new Set(z.Guesses.filter(g=>g.Kind==='Grupo').map(guess))],4)
  $('#foot').hidden=!picks.length
  $('#foot').textContent=picks.length?'Palpites  •  '+picks.join('   /   '):''
- let h=cycle(z.Hits.filter(h=>!on || [z.Focus,z.Pair].some(a=>a&&key(a)==key(h.Result))),1,5000)[0]
+ const visibleHits = hidden ? [] : hits.filter(h=>!on || [z.Focus,z.Pair].some(a=>a&&key(a)==key(h.Result)))
+ const h=cycle(visibleHits,1,5000)[0]
  $('#hit').hidden=!h
  $('#hit').textContent=h?'BINGO • '+guess(h.Guess)+' · '+h.Result.Prize+'º':''
- if(!requested&&(path=='/tv'||(on?z.Scene=='resultados':z.Scene=='espera')))bingo(z)
- else $('#win').hidden=true
+ const currentScene = path === '/tv' || z.Scene === (on ? 'resultados' : 'espera')
+ bingo(z, hits, !hidden && !requested && currentScene)
  track=z.Music
  audioAllowed=!original.Paused&&!on&&z.Scene==='espera'&&$('#win').hidden
  syncWaitingAudio()
@@ -234,6 +257,9 @@ async function update(){
   if(!demo&&!requested&&obsActive&&path!=='/espera'&&s.Scene==='resultados'&&s.Stage==='Apuração')interval=300
   previous=Date.now()
  }catch{
+  clearBingo()
+  $('#hit').hidden=true
+  $('#hit').textContent=''
   if(Date.now()-previous>5000){
    $('#board').hidden=false
    $('#waiting').hidden=true
@@ -243,12 +269,11 @@ async function update(){
    resultsVideo.hidden=true
    audioAllowed=false
    syncWaitingAudio()
-   $('#win').hidden=true
-   $('#hit').hidden=true
    $('#foot').hidden=true
    html(prizeTicker,'')
    fitTicker()
    $('#clock').textContent=''
+   $('#phase').textContent='Sem conexão'
   }
  }
  setTimeout(update,interval)

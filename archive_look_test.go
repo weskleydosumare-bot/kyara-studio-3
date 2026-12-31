@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -76,5 +77,55 @@ func TestArchiveLookRejectsBadOrConflictingTableAtomically(t *testing.T) {
 	s.Results = nil
 	if changed, err := s.archiveLook(batch, now); err == nil || changed || len(s.Results) != 0 {
 		t.Fatal("falha de gravação não revertida", changed, err)
+	}
+}
+
+func TestArchiveLookChecksAllSavedPositions(t *testing.T) {
+	now := time.Date(2027, 1, 1, 0, 5, 0, 0, zone)
+	batch := lookArchiveFixture(now)
+	first := batch[0]
+	conflict := first
+	conflict.Number, conflict.Group = "9999", group("9999")
+	invalid := first
+	invalid.Prize = 8
+	for name, saved := range map[string][]Result{
+		"conflito no fim":    {first, conflict},
+		"conflito no início": {conflict, first},
+		"posição repetida":   {first, first},
+		"posição inválida":   {invalid},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := &Studio{dir: t.TempDir(), Data: defaults()}
+			s.Results = slices.Clone(saved)
+			if err := s.save(); err != nil {
+				t.Fatal(err)
+			}
+			changed, err := s.archiveLook(batch, now)
+			if err == nil || changed || !slices.Equal(s.Results, saved) {
+				t.Fatal("recuperação aceitou uma rodada inconsistente no perfil", changed, err)
+			}
+			reopened := &Studio{dir: s.dir}
+			if err := reopened.load(); err != nil || !slices.Equal(reopened.Results, saved) {
+				t.Fatal("a recuperação recusada alterou o perfil em disco", err)
+			}
+		})
+	}
+}
+
+func TestArchiveLookKeepsTodaySeparate(t *testing.T) {
+	now := time.Date(2027, 1, 1, 23, 25, 0, 0, zone)
+	s := &Studio{dir: t.TempDir(), Data: defaults(), mode: "auto"}
+	batch := lookArchiveFixture(now)
+	today := batch[0]
+	today.Day, today.Number, today.Group = day(now), "9999", group("9999")
+	today.Origin, today.At = "OCR", now.UnixMilli()
+	s.Results = []Result{today}
+	if changed, err := s.archiveLook(batch, now); err != nil || !changed || len(s.Results) != 8 {
+		t.Fatal("mesma posição de hoje impediu a recuperação de ontem", changed, err)
+	}
+	state := s.state(now)
+	if state.Focus == nil || state.Focus.key() != today.key() || state.Scene != "resultados" ||
+		!slices.Equal(state.Results, []Result{today}) {
+		t.Fatal("o arquivo de ontem interferiu no placar de hoje", state.Focus, state.Results)
 	}
 }

@@ -39,7 +39,11 @@ class ErroCaptura(RuntimeError):
     pass
 
 
-class TempoConsultaYouTube(ErroCaptura):
+class FalhaConexaoYouTube(ErroCaptura):
+    """Falha transitória que permite consultar outra URL anunciada pelo canal."""
+
+
+class TempoConsultaYouTube(FalhaConexaoYouTube):
     pass
 
 
@@ -194,6 +198,9 @@ def resolver(url, *, so_live=True, parada=None, confirmar_fim=False):
             return None
         if any(s in erro_texto for s in ("timed out", "timeout", "tempo limite")):
             raise TempoConsultaYouTube("A conexão com o YouTube excedeu o tempo limite.")
+        if any(s in erro_texto for s in ("winerror 10054", "winerror 10053", "connection reset by peer",
+                                         "connection aborted", "remote end closed connection")):
+            raise FalhaConexaoYouTube("A conexão com o YouTube foi interrompida.")
         if "no module named yt_dlp" in erro_texto:
             raise ErroCaptura("yt-dlp indisponível. Execute instalar.bat.")
         raise ErroCaptura("yt-dlp não conseguiu consultar o vídeo. Confira a URL, a rede e a versão do yt-dlp.")

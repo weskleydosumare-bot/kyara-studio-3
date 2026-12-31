@@ -57,49 +57,134 @@ func musicType(header []byte) string {
 	return ""
 }
 
-// Leia os blocos RIFF antes de substituir a faixa existente. O tamanho total
-// correto não garante que o WAV tenha amostras ou que o bloco data esteja inteiro.
-func completeWAV(file io.ReaderAt, written int64, declared uint32) bool {
+// Valide os blocos RIFF e preserve WAV gravado em fluxo pelo FFmpeg.
+func validWAV(file io.ReaderAt, size int64) bool {
 	const unknown = 0xffffffff
-	limit := written
-	if declared != unknown {
-		limit = int64(declared) + 8
-	}
-	if limit > written || limit < 44 {
+	var buf [16]byte
+	if _, err := file.ReadAt(buf[:12], 0); err != nil || musicType(buf[:12]) != "audio/wav" {
 		return false
 	}
-	blocks := bufio.NewReader(io.NewSectionReader(file, 12, limit-12))
-	var block [8]byte
-	var alignment int64
-	for left := limit - 12; left >= 8; {
-		if _, err := io.ReadFull(blocks, block[:]); err != nil {
+	order := binary.LittleEndian
+	end := size
+	if declared := order.Uint32(buf[4:8]); declared != unknown {
+		end = 8 + int64(declared)
+	}
+	if end > size || end < 44 {
+		return false
+	}
+	var align int64
+	hasData := false
+	for offset := int64(12); offset < end; {
+		if end-offset < 8 {
 			return false
 		}
-		left -= 8
-		size := int64(binary.LittleEndian.Uint32(block[4:]))
-		switch string(block[:4]) {
+		if _, err := file.ReadAt(buf[:8], offset); err != nil {
+			return false
+		}
+		offset += 8
+		kind := string(buf[:4])
+		length := int64(order.Uint32(buf[4:8]))
+		if kind == "data" && length == unknown {
+			length = end - offset
+		}
+		if length > end-offset {
+			return false
+		}
+		switch kind {
 		case "fmt ":
-			format, err := blocks.Peek(16)
-			if size < 16 || err != nil || binary.LittleEndian.Uint16(format[2:]) == 0 || binary.LittleEndian.Uint32(format[4:]) == 0 {
+			if length < 16 {
 				return false
 			}
-			alignment = int64(binary.LittleEndian.Uint16(format[12:]))
-		case "data":
-			if size == unknown {
-				size = left
+			if _, err := file.ReadAt(buf[:], offset); err != nil {
+				return false
 			}
-			return alignment > 0 && size >= alignment && size <= left
+			format, channels := order.Uint16(buf[:2]), order.Uint16(buf[2:4])
+			align = int64(order.Uint16(buf[12:14]))
+			if format == 0 || channels == 0 || order.Uint32(buf[4:8]) == 0 || align == 0 {
+				return false
+			}
+			if format == 1 || format == 3 {
+				bits := int64(order.Uint16(buf[14:16]))
+				if align != int64(channels)*((bits+7)/8) {
+					return false
+				}
+			}
+		case "data":
+			if align == 0 || length == 0 || length%align != 0 {
+				return false
+			}
+			hasData = true
 		}
-		size += size % 2 // Os blocos começam em uma posição par.
-		if size > left {
-			return false
-		}
-		if _, err := blocks.Discard(int(size)); err != nil {
-			return false
-		}
-		left -= size
+		// Os blocos seguintes começam em uma posição par.
+		offset += length + length%2
 	}
-	return false
+	return hasData
+}
+
+// Comprimento do quadro MPEG Layer III, incluindo o byte opcional de preenchimento.
+func mp3FrameSize(header []byte) int {
+	version := (header[1] >> 3) & 3
+	rateIndex := (header[2] >> 2) & 3
+	bitrateIndex := header[2] >> 4
+	if header[0] != 0xff || header[1]&0xe6 != 0xe2 || version == 1 ||
+		rateIndex == 3 || bitrateIndex == 0 || bitrateIndex == 15 {
+		return 0
+	}
+	rate := [...]int{44100, 48000, 32000}[rateIndex]
+	padding := int(header[2] >> 1 & 1)
+	if version == 3 {
+		kbps := [...]int{0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320}
+		return 144000*kbps[bitrateIndex]/rate + padding
+	}
+	kbps := [...]int{0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160}
+	if version == 0 { // MPEG-2.5
+		rate /= 4
+	} else {
+		rate /= 2
+	}
+	return 72000*kbps[bitrateIndex]/rate + padding
+}
+
+func validMP3(file io.ReaderAt, size int64) bool {
+	reader := bufio.NewReader(io.NewSectionReader(file, 0, size))
+	hasFrame := false
+	for size > 0 {
+		header, err := reader.Peek(10)
+		if err != nil {
+			return false
+		}
+		length := 0
+		switch {
+		case string(header[:3]) == "ID3":
+			// ID3v2 guarda o tamanho em quatro grupos de sete bits.
+			for _, digit := range header[6:10] {
+				if digit >= 128 {
+					return false
+				}
+				length = length*128 + int(digit)
+			}
+			length += 10
+			if header[3] == 4 && header[5]&0x10 != 0 {
+				length += 10
+			}
+		case string(header[:3]) == "TAG" && size == 128, string(header[:8]) == "APETAGEX":
+			return hasFrame
+		default:
+			length = mp3FrameSize(header)
+			if length == 0 {
+				return false
+			}
+			hasFrame = true
+		}
+		if int64(length) > size {
+			return false
+		}
+		if _, err := reader.Discard(length); err != nil {
+			return false
+		}
+		size -= int64(length)
+	}
+	return hasFrame
 }
 
 func (s *Studio) uploadMusic(w http.ResponseWriter, r *http.Request) {
@@ -129,10 +214,6 @@ func (s *Studio) uploadMusic(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Escolha um arquivo MP3 ou WAV válido.", http.StatusUnsupportedMediaType)
 		return
 	}
-	var riffSize uint32
-	if contentType == "audio/wav" {
-		riffSize = binary.LittleEndian.Uint32(header[4:8])
-	}
 	id := rand.Text()
 	destination := s.musicPath(id)
 	if err := os.MkdirAll(filepath.Dir(destination), 0700); err != nil {
@@ -146,7 +227,8 @@ func (s *Studio) uploadMusic(w http.ResponseWriter, r *http.Request) {
 	}
 	defer os.Remove(temp.Name())
 	written, copyErr := io.Copy(temp, body)
-	incomplete := copyErr == nil && contentType == "audio/wav" && !completeWAV(temp, written, riffSize)
+	incomplete := copyErr == nil && (contentType == "audio/wav" && !validWAV(temp, written) ||
+		contentType == "audio/mpeg" && !validMP3(temp, written))
 	closeErr := temp.Close()
 	var tooLarge *http.MaxBytesError
 	if errors.As(copyErr, &tooLarge) {
@@ -154,7 +236,7 @@ func (s *Studio) uploadMusic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if incomplete && closeErr == nil {
-		http.Error(w, "O arquivo WAV está incompleto.", http.StatusUnsupportedMediaType)
+		http.Error(w, "O arquivo de áudio está incompleto ou inválido.", http.StatusUnsupportedMediaType)
 		return
 	}
 	if copyErr != nil || closeErr != nil || os.Rename(temp.Name(), destination) != nil {

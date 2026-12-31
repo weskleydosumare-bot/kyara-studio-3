@@ -1,5 +1,5 @@
 import './guardian_ai.js'
-import {$,esc,html,state} from './core.js'
+import {$,esc,html,state,downloadJSON} from './core.js'
 
 let selectedTab, latestCaptures=[], latestReport, latestVerification, latestRecovery, lastAudit, refreshPending
 let recoveryPending=false
@@ -211,13 +211,10 @@ $('#guardian-audit').onclick=async e=>{
 
 $('#guardian-export').onclick=()=>{
  if (!latestReport) return
- const file=new Blob([JSON.stringify({status:latestReport,programa:latestCaptures,resultados:latestVerification||null,recuperacao:latestRecovery||null,auditoria:lastAudit||null},null,2)],{type:'application/json'})
- const url=URL.createObjectURL(file)
- const link=document.createElement('a')
- link.href=url
- link.download='KYARA-GUARDIAN.json'
- link.click()
- setTimeout(()=>URL.revokeObjectURL(url),1000)
+ downloadJSON('KYARA-GUARDIAN.json', {
+  status:latestReport, programa:latestCaptures, resultados:latestVerification||null,
+  recuperacao:latestRecovery||null, auditoria:lastAudit||null
+ })
 }
 
 let activeSample
