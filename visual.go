@@ -22,6 +22,8 @@ type visualOptions struct {
 	Present                                             []string `json:",omitempty"`
 }
 
+const maxOriginalFileBytes = 4 << 20
+
 var originalAnimals = []string{"avestruz", "aguia", "burro", "borboleta", "cachorro", "cabra", "carneiro", "camelo", "cobra", "coelho", "cavalo", "elefante", "galo", "gato", "jacare", "leao", "macaco", "porco", "pavao", "peru", "touro", "tigre", "urso", "veado", "vaca"}
 
 func originalFiles() map[string]string {
@@ -76,16 +78,16 @@ func importOriginalAPK(dir string, data []byte) (string, []string, error) {
 		if !known {
 			continue
 		}
-		if slices.Contains(present, name) || file.UncompressedSize64 > 4<<20 || !file.Mode().IsRegular() {
+		if slices.Contains(present, name) || file.UncompressedSize64 > maxOriginalFileBytes || !file.Mode().IsRegular() {
 			return "", nil, errors.New("Mídia inválida ou duplicada no APK")
 		}
 		stream, e := file.Open()
 		if e != nil {
 			return "", nil, e
 		}
-		b, e := io.ReadAll(io.LimitReader(stream, (4<<20)+1))
+		b, e := io.ReadAll(io.LimitReader(stream, maxOriginalFileBytes+1))
 		stream.Close()
-		if e != nil || len(b) > 4<<20 || !originalType(name, b) {
+		if e != nil || len(b) > maxOriginalFileBytes || !originalType(name, b) {
 			return "", nil, errors.New("Mídia do APK não reconhecida")
 		}
 		total += int64(len(b))
@@ -103,14 +105,47 @@ func importOriginalAPK(dir string, data []byte) (string, []string, error) {
 	slices.Sort(present)
 	digest := sha256.Sum256(data)
 	bundle := hex.EncodeToString(digest[:])
-	target := filepath.Join(media, bundle)
-	if _, err = os.Stat(target); errors.Is(err, os.ErrNotExist) {
-		err = os.Rename(staged, target)
-	}
-	if err != nil {
+	if err := installOriginalMedia(staged, filepath.Join(media, bundle), present); err != nil {
 		return "", nil, err
 	}
 	return bundle, present, nil
+}
+
+func installOriginalMedia(staged, target string, present []string) error {
+	dir, err := os.Lstat(target)
+	if errors.Is(err, os.ErrNotExist) {
+		return os.Rename(staged, target)
+	}
+	if err != nil {
+		return err
+	}
+	if !dir.IsDir() {
+		return errors.New("A pasta de mídias do APK está indisponível")
+	}
+	// O mesmo APK pode ser reimportado para reparar o perfil. Preserve os
+	// arquivos íntegros, que podem estar em reprodução pelo OBS no Windows.
+	for _, name := range present {
+		source := filepath.Join(staged, name)
+		destination := filepath.Join(target, name)
+		info, err := os.Lstat(destination)
+		if err == nil && info.Mode().IsRegular() && info.Size() <= maxOriginalFileBytes {
+			saved, err := os.ReadFile(destination)
+			if err != nil {
+				return err
+			}
+			expected, err := os.ReadFile(source)
+			if err != nil {
+				return err
+			}
+			if bytes.Equal(saved, expected) {
+				continue
+			}
+		}
+		if err := os.Rename(source, destination); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Studio) visualAPI(w http.ResponseWriter, r *http.Request) {

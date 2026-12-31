@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"strings"
 	"testing"
@@ -20,6 +21,7 @@ func TestServidorParaHomologarAndroid(t *testing.T) {
 	}
 	s := &Studio{
 		Data: defaults(), dir: t.TempDir(), mode: "auto", manual: true,
+		mobile: mobileService{bind: netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), mobilePort)},
 		status: map[string]string{}, token: mobileSecret(32), captureID: mobileSecret(16),
 	}
 	server := httptest.NewUnstartedServer(s.routes())

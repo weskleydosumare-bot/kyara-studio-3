@@ -66,7 +66,10 @@ async function test(){
     null,{timeout:12000})
   assert.ok(videoRequests>=2)
   await waitingTab.close()
+  await require('./mobile.cjs')(context, base)
   const page=await context.newPage()
+  await require('./media_switch.cjs')(context, base, waitingClip)
+  await require('./tv_recovery.cjs')(context, base, waitingClip)
   const errors=[]
   page.on('pageerror',e=>errors.push(e.message))
   page.setDefaultTimeout(6000)
@@ -236,6 +239,22 @@ async function test(){
   assert.equal(verification.GraceMinutes,15)
   assert.equal(verification.IntervalSeconds,60)
   assert.equal(verification.Days.length,2)
+  const recoveryPath='**/api/guardian/automacao'
+  const verificationPath='**/api/guardian/resultados'
+  await page.route(recoveryPath,route=>route.fulfill({status:503}))
+  await page.route(verificationPath,route=>route.fulfill({json:{
+   ...verification,At:new Date(Date.now()-3*60_000).toISOString()
+  }}))
+  await page.reload()
+  await page.locator('#guardian-componentes').getByText('Modo manual').waitFor()
+  await page.locator('#guardian-recovery-status').getByText(/Recuperação indisponível/).waitFor()
+  await page.locator('#guardian-resultados-status').getByText(/Conferência desatualizada/).waitFor()
+  assert.equal(await page.locator('#guardian-resultados > .guardian-row').count(),2)
+  await page.unroute(recoveryPath)
+  await page.unroute(verificationPath)
+  await page.locator('#guardian-resultados-status').getByText(/Última conferência/).waitFor({timeout:12000})
+  await page.locator('#guardian-recovery-status').getByText('Ensaio local; recuperação suspensa').waitFor()
+  console.log('Guardian · exibe conferência antiga e retoma as consultas após falha isolada')
   const getProof=route=>route.fulfill({json:[{
    SHA256:'a'.repeat(64),At:initial.Now,Scene:'Kyara 3 | Resultados',Recording:false,Streaming:false,
    Rounds:[{Name:'PTV',Time:'16:20',Prizes:[{Origin:'OCR',Reader:'@canal',ReadAt:initial.Now}]},
@@ -327,6 +346,7 @@ async function test(){
   assert.match(await page.innerText('#guardian-ocr-out'),/1\/1 iguais/)
   assert.match(await page.innerText('#guardian-ocr-posicoes'),/3701/)
 
+  await require('./update.cjs')(context, base)
   await page.route('**/api/atualizacao',route=>route.fulfill({json:{
    State:'disponivel',Latest:'3.1.0',Automatic:true,Page:'https://github.com/weskleydosumare-bot/kyara-studio-3/releases/tag/v3.1.0'
   }}))
@@ -705,6 +725,7 @@ async function test(){
   await page.locator('#music-track').getByText('Nenhuma faixa adicionada').waitFor()
   assert.deepEqual(errors,[])
   console.log('Palpites em lote, filtros, faixa local, volume e pausa na apuração OK')
+  await require('./video_map.cjs')(context, base)
   console.log('Faixa do Programa: primeiros prêmios do dia, passagem contínua, correção e virada de data OK')
   console.log('Mesa automática, alternância, 1º prêmio, BINGO, 14 posições e três tamanhos OK')
   if(clip)console.log('WebM privado com reprodução contínua e repetição OK')

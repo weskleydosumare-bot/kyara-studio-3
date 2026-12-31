@@ -12,7 +12,7 @@ func TestMusicLifecycle(t *testing.T) {
 	s := &Studio{Data: defaults(), dir: t.TempDir(), address: "127.0.0.1:18863", status: map[string]string{}}
 	routes := s.routes()
 	origin := "http://" + s.address
-	wav := "RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x80\x3e\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00"
+	wav := "RIFF\x26\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x80\x3e\x00\x00\x02\x00\x10\x00data\x02\x00\x00\x00\x00\x00"
 	post := func(route, source, contentType, body string) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest("POST", origin+route, strings.NewReader(body))
@@ -48,14 +48,25 @@ func TestMusicLifecycle(t *testing.T) {
 	if w := post("/api/action", origin, "application/json", `{"Op":"music","Music":{"Enabled":true,"Volume":38}}`); w.Code != 200 {
 		t.Fatal(w.Code, w.Body)
 	}
-	if w := post(upload, origin, "application/octet-stream", "faixa corrompida"); w.Code != 415 || s.Music.ID != first {
-		t.Fatal(w.Code, s.Music.ID)
+	previous := s.Music
+	empty := "RIFF\x24\x00\x00\x00" + wav[8:40] + "\x00\x00\x00\x00"
+	for _, invalid := range []string{
+		"faixa corrompida", wav[:12], wav[:len(wav)-1], "RIFF\x04\x00\x00\x00WAVE", empty,
+		wav[:40] + "\x10\x00\x00\x00\x00\x00", strings.Replace(wav, "fmt ", "JUNK", 1),
+	} {
+		w := post(upload, origin, "application/octet-stream", invalid)
+		served := get(first)
+		if w.Code != 415 || s.Music != previous || served.Code != 206 || served.Body.String() != wav[:12] {
+			t.Fatalf("faixa inválida de %d bytes: resposta %d, música %+v, leitura anterior %d", len(invalid), w.Code, s.Music, served.Code)
+		}
 	}
 	reload := &Studio{dir: s.dir}
 	if err := reload.load(); err != nil || !reload.Music.Enabled || reload.Music.Volume != 38 || reload.Music.ID != first {
 		t.Fatal(err, reload.Music)
 	}
-	if w := post(upload, origin, "application/octet-stream", wav); w.Code != 200 || s.Music.ID == first || s.Music.Enabled || s.Music.Volume != 38 || get(first).Code != 404 {
+	// O RIFF aceita metadados com um byte de alinhamento e tamanhos indefinidos.
+	streamed := "RIFF\xff\xff\xff\xffWAVEJUNK\x01\x00\x00\x00x\x00" + wav[12:40] + "\xff\xff\xff\xff" + wav[44:]
+	if w := post(upload, origin, "application/octet-stream", streamed); w.Code != 200 || s.Music.ID == first || s.Music.Enabled || s.Music.Volume != 38 || get(first).Code != 404 {
 		t.Fatal(w.Code, s.Music)
 	}
 	second := s.Music.ID
