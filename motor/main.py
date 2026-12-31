@@ -542,6 +542,13 @@ def live_complete(confirmed):
             return complete(focus) and complete(pair)
     return True
 
+def recovery_complete(reader,media,snapshot):
+    # Em espera a dupla pode já ter saído do painel. A confirmação da
+    # central só vale para o vídeo e o canal efetivamente capturados.
+    saved=snapshot.get('completedLive') or {}
+    return (not config.MODO_PLACAR and not snapshot.get('resumeLive') and
+            (saved.get('Day'),saved.get('Reader'),saved.get('Video'))==(snapshot['day'],reader,media.id))
+
 def preview_path(capture_id,preview_id=''):
     suffix='-'+preview_id if preview_id else ''
     return Path('frame-'+capture_id+suffix+'.jpg')
@@ -708,14 +715,22 @@ def live():
 
         try:
             if reconnect is not None:
-                media,slot=reconnect
-                address=url_do_video(media.id)
-                refreshed=resolver(address,parada=stop,confirmar_fim=True) if address else None
-                if refreshed and refreshed.id==media.id and not stop.is_set():
+                media,slot,target=reconnect
+                if target==media.id:
+                    refreshed=resolver(url_do_video(target),parada=stop,confirmar_fim=True)
+                else:
+                    address=url_do_video(target) if target else 'https://www.youtube.com/'+c+'/live'
+                    refreshed=resolver(address,parada=stop)
+                if (stop.is_set() or not refreshed or refreshed.local or not url_do_video(refreshed.id)
+                        or target and refreshed.id!=target):
+                    return None,None,False
+                if refreshed.id==media.id:
                     if slot is None and not config.MODO_PLACAR:
                         slot=identify_live(refreshed,state)
                     if slot is not None or config.MODO_PLACAR:
                         return replace(refreshed,announced=media.announced),slot,False
+                elif unfinished:
+                    return usable(replace(refreshed,announced=bool(target))) or (None,None,False)
                 return None,None,False
             url=url_da_live(config.URL_LIVE) if config.MODO_PLACAR else 'https://www.youtube.com/'+c+'/live'
             now=time.monotonic()
@@ -756,7 +771,8 @@ def live():
             if last_error is not None:raise last_error
             return None,None,False
         except TransmissaoEncerrada:
-            raise
+            if reconnect is not None and target==media.id:raise
+            return None,None,False
         except Exception as exc:
             if stop.is_set():return None,None,False
             log.warning('Consulta %s · %s',c,str(exc) if isinstance(exc,ErroCaptura) else type(exc).__name__)
@@ -766,38 +782,68 @@ def live():
             snapshot=state
             channel=snapshot['prefs']['Channel']
             capture_id=snapshot.get('captureID','')
-            def current_capture():return watching(channel,capture_id)
+            day=snapshot['day']
+            def current_capture():return watching(channel,capture_id) and state['day']==day
             if not current_capture():
                 previous_capture=None
                 resume=None
                 time.sleep(.25)
                 continue
             capture_status(channel,capture_id,'readerPulse','')
-            capture=(capture_id,snapshot['day'])
+            capture=(channel,capture_id,day)
             if previous_capture!=capture:
                 retry_at.clear()
                 known_live.clear()
                 checked_announcements.clear()
                 previous_capture=capture
-                saved=snapshot.get('resumeLive') or {}
+                attempts=0
+                saved=snapshot.get('resumeLive') or (not config.MODO_PLACAR and snapshot.get('completedLive')) or {}
                 reader,video_id=saved.get('Reader'),saved.get('Video')
                 resume=(reader,Midia(video_id,()),None) if (
-                    saved.get('Day')==snapshot['day'] and reader in CHANNELS and url_do_video(video_id)
+                    saved.get('Day')==day and reader in CHANNELS and url_do_video(video_id)
                 ) else None
             started=time.monotonic()
             retry_at={key:due for key,due in retry_at.items() if due>started}
-            candidates=[channel] if config.MODO_PLACAR else live_order(channel,snapshot)
             try:
                 stop=threading.Event()
                 recovering=resume is not None
                 if recovering:
                     reader,media,slot=resume
-                    jobs={reader:pool.submit(probe,reader,stop,reconnect=(media,slot))}
+                    can_advance=recovery_complete(reader,media,snapshot)
+                    # Duas tentativas diretas, depois /live, anúncio e vídeo
+                    # original em rodízio, mesmo se o FFmpeg abrir sem vídeo.
+                    target=media.id
+                    if attempts>=2 and not config.MODO_PLACAR:
+                        routes=[None,media.id]
+                        if can_advance:
+                            checked=checked_announcements.setdefault(reader,{})
+                            hint=announced_video(reader,snapshot,checked,exclude=media.id,unfinished=True)
+                            if hint:routes.insert(1,hint)
+                        target=routes[(attempts-2)%len(routes)]
+                        if target and target!=media.id:
+                            if target in checked:checked.clear()
+                            checked[target]=started
+                    attempts+=1
+                    def lookup(video):
+                        return pool.submit(probe,reader,stop,reconnect=(media,slot,video),unfinished=can_advance)
+                    jobs={target:lookup(target)}
                 else:
+                    candidates=[channel] if config.MODO_PLACAR else live_order(channel,snapshot)
                     jobs={c:pool.submit(probe,c,stop) for c in candidates}
                 try:
+                    # Não esperar todo o prazo do watch se /live já puder
+                    # renovar o sinal. As duas consultas usam a mesma parada.
+                    if recovering and target==media.id and not config.MODO_PLACAR:
+                        deadline=time.monotonic()+4
+                        while not jobs[target].done() and current_capture():
+                            if time.monotonic()>=deadline:
+                                jobs[None]=lookup(None)
+                                attempts=max(attempts,3)  # /live já entrou nesta tentativa
+                                break
+                            wait([jobs[target]],timeout=.2)
                     current,errors=select_live(jobs,current_capture)
                 except TransmissaoEncerrada:
+                    if not current_capture():continue
                     retry_at[(reader,media.id)]=time.monotonic()+60
                     known_live.pop(reader,None)
                     resume=None
@@ -808,6 +854,13 @@ def live():
                     stop.set()
                     for job in jobs.values():job.cancel()
                 if not current_capture():continue
+                if current and recovering:
+                    # A dupla ou o resultado podem ter mudado durante o yt-dlp.
+                    source,item,_=current
+                    if source.id!=media.id and (not recovery_complete(reader,media,state) or complete(item)):
+                        current=None
+                    else:
+                        current=source,item,reader
                 if not current:
                     if resume:
                         reader,media,_=resume
@@ -819,6 +872,7 @@ def live():
                 playing=bool(current)
                 while current and current_capture():
                     media,slot,reader=current
+                    if not resume or media.id!=resume[1].id:attempts=0
                     known_live[reader]=media.id
                     preview_id=uuid4().hex
                     capture_started=time.monotonic()
@@ -826,18 +880,23 @@ def live():
                     searches={}
                     search_stop=threading.Event()
                     def find_replacement(confirmed=()):
-                        nonlocal again
+                        nonlocal again,attempts
                         if not current_capture():return
+                        if confirmed:attempts=0
                         today=state['day']
                         federal=(slot['Name']!='FEDERAL' and
                                  any(a['Day']==today and a['Name']=='FEDERAL' for a in state['slots']) and
                                  not complete(dict(Day=today,Name='FEDERAL')))
                         finished=live_complete(confirmed)
-                        if recovering and not finished:return
+                        if recovering:
+                            if confirmed and not finished:return
+                            finished=recovery_complete(reader,media,state)
+                            if not finished:return
                         if not federal and not finished and reader==channel:return
                         if not searches and time.monotonic()>=again:
                             again=time.monotonic()+config.INTERVALO_LIVE
-                            candidates=live_order(channel,state) if federal or finished else [channel]
+                            if recovering:candidates=[reader]
+                            else:candidates=live_order(channel,state) if federal or finished else [channel]
                             searches.update({c:pool.submit(probe,c,search_stop,exclude=media.id,unfinished=finished)
                                              for c in candidates})
                         for c,job in list(searches.items()):
@@ -845,6 +904,9 @@ def live():
                             del searches[c]
                             source,item,_=job.result()
                             if not source or not item or item.get('OCRHeader'):continue
+                            if recovering:
+                                if not source.local and url_do_video(source.id) and not complete(item):return source,item,c
+                                continue
                             if federal and item['Name']=='FEDERAL':return source,item,c
                             if finished and not complete(item):return source,item,c
                             if (c==channel and reader!=channel
@@ -860,8 +922,7 @@ def live():
                         search_stop.set()
                         for pending in searches.values():pending.cancel()
                     ended=time.monotonic()
-                    if current:
-                        recovering=False
+                    if current and (not recovering or recovery_complete(reader,media,state) and not complete(current[1])):
                         resume=None
                         continue
                     # Os prêmios completos encerram a apuração. A transmissão
@@ -879,6 +940,7 @@ def live():
                     capture_status(channel,capture_id,'youtube','Buscando sinal da live novamente',ReleaseLive=True)
             except Exception as ex:
                 log.warning('Live %s',type(ex).__name__)
+                if not current_capture():continue
                 if resume:
                     reader,media,_=resume
                     capture_status(channel,capture_id,'youtube','Reconectando ao mesmo vídeo',
