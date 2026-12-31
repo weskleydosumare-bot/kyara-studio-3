@@ -5,6 +5,10 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      somente_atualizacao:
+        description: Testar a troca direta do executável e a preservação do perfil no Windows
+        type: boolean
+        default: false
       publicar:
         description: ID da homologação Windows concluída na main para publicar a atualização
         type: string
@@ -14,8 +18,48 @@ on:
 permissions:
   contents: read
 jobs:
-  windows:
+  atualizacao:
     if: github.event_name != 'workflow_dispatch' || inputs.publicar == ''
+    name: Atualização direta no Windows
+    runs-on: windows-latest
+    timeout-minutes: 12
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: 5eff584b12caf3dc4e1a480d7a5a0e58a43d478b # v3.0.9
+          path: build/referencia-309
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: 5a2af736e0159c5556430f6dc6a90806001ff26c # v3.0.10
+          path: build/referencia-310
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Compilar os executáveis de referência
+        run: |
+          foreach ($entry in @(@{Source="referencia-309"; Version="3.0.9"}, @{Source="referencia-310"; Version="3.0.10"})) {
+            $output = Join-Path $PWD "build/$($entry.Version)/Kyara-Studio-3.exe"
+            Push-Location "build/$($entry.Source)"
+            try {
+              go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w -H windowsgui" -o $output .
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            } finally { Pop-Location }
+          }
+      - name: Atualizar da 3.0.9 para a 3.0.10 e preservar dados do perfil
+        run: python checks/atualizacao_direta_windows.py
+  windows:
+    if: github.event_name != 'workflow_dispatch' || (inputs.publicar == '' && !inputs.somente_atualizacao)
     runs-on: windows-latest
     timeout-minutes: 20
     env:
@@ -114,7 +158,7 @@ jobs:
             dist/SHA512.txt
           if-no-files-found: error
   reprise:
-    if: github.event_name != 'workflow_dispatch' || inputs.publicar == ''
+    if: github.event_name != 'workflow_dispatch' || (inputs.publicar == '' && !inputs.somente_atualizacao)
     name: Reprise de extração com Toxiproxy e OBS Portátil
     runs-on: windows-latest
     timeout-minutes: 20
@@ -176,7 +220,7 @@ jobs:
           if-no-files-found: warn
   publicar:
     name: Publicar a atualização homologada
-    if: github.event_name == 'workflow_dispatch' && inputs.publicar != ''
+    if: github.event_name == 'workflow_dispatch' && inputs.publicar != '' && !inputs.somente_atualizacao
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:
