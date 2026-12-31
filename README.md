@@ -2,11 +2,9 @@
 
 Central local para Windows 10 e 11 de 64 bits. A Kyara acompanha transmissões do YouTube, lê tabelas de sete prêmios e atualiza o OBS Studio por WebSocket v5. O serviço e a interface se comunicam pelo endereço local do próprio computador.
 
-## Instalar no Windows
+## Atualizar no Windows
 
-Baixe o artefato `kyara-instalador-windows` de uma execução aprovada do [GitHub Actions](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/workflows/homologacao.yml), extraia o ZIP e abra **Kyara-Studio-3-Setup.exe**. O instalador em português cria o atalho **Kyara Studio 3** na Área de Trabalho e no menu Iniciar para o usuário atual.
-
-O instalador reaproveita o perfil registrado no Windows ou os dados já configurados na Kyara, inclusive via SentinelX. O arquivo `SHA512.txt` da pasta instalada identifica o executável em uso. Para atualizar pelo instalador, encerre a central após a apuração e execute o novo pacote. Resultados, preferências e arquivos do OBS Portátil ficam no perfil. O Windows oferece a remoção em **Configurações → Aplicativos**, com preservação dos dados do perfil.
+Na central em operação, abra **Atualização** e clique em **Verificar atualizações**. Quando houver uma versão disponível, use **Atualizar e reabrir** durante uma pausa da apuração. A central troca o executável no mesmo caminho e reabre o perfil atual, inclusive quando ele está na pasta do SentinelX.
 
 ## Compilar
 
@@ -20,12 +18,11 @@ go build -trimpath -buildvcs=false -ldflags="-s -w -H windowsgui" -o Kyara-Studi
 
 A compilação incorpora a interface e o motor. Os arquivos BAT da raiz usam o executável já compilado na mesma pasta. O executável abre a central e prepara o ambiente no perfil do Windows.
 
-Para compilar a mesma entrega do GitHub, execute `installer\preparar_tesseract.ps1` no PowerShell com o 7-Zip instalado. Com o executável já compilado, gere o manifesto e rode o compilador Inno Setup 6.4.3. O instalador é gerado em `dist`. [Inno Setup 6.4.3](https://github.com/jrsoftware/issrc/releases/tag/is-6_4_3)
+O GitHub Actions entrega o executável e o arquivo `SHA512.txt` separadamente. Para conferir uma compilação local, gere o manifesto no diretório do executável.
 
 ```powershell
 $hash = (Get-FileHash -LiteralPath Kyara-Studio-3.exe -Algorithm SHA512).Hash.ToLowerInvariant()
 "$hash  Kyara-Studio-3.exe" | Set-Content -LiteralPath SHA512.txt -Encoding utf8NoBOM
-ISCC.exe /DReserveOCR=1 installer\Kyara-Studio-3.iss
 ```
 
 ## Primeira execução
@@ -69,7 +66,7 @@ Com **Abrir OBS automaticamente** ativo, um OBS oficial extraído em `OBS PORTAT
 - No Windows, a captura e a prévia rodam em um processo próprio. O OCR recebe o quadro mais recente por memória compartilhada, sem acumular imagens antigas. A captura também entrega os blocos de áudio de três segundos. Use `CAPTURA_ISOLADA=False` em `config.py` para diagnosticar a captura no processo principal.
 - Consultas canceladas, vencidas ou encerradas por reinício eliminam também os subprocessos de Python, yt-dlp e Deno no Windows. Isso evita manter consultas de canais antigos consumindo recursos após a troca.
 - Na live, o leitor valida data, rodada, posição e grupo. Uma leitura visual de alta confiança basta. A partir de 90% de confiança, três quadros consistentes confirmam a posição. Leituras abaixo desse patamar precisam da confirmação por voz. Um título genérico exige que a imagem identifique a data e a rodada. Cada posição validada segue para a central de imediato. A primeira posição pode ativar a rodada no Programa no mesmo pedido. Se o portal publicar antes, a leitura da live confirma o número e a origem da publicação inicial fica registrada.
-- Quando falta um prêmio ou um campo está pouco legível, a Kyara relê apenas os recortes necessários com ampliação e ajuste de contraste. O instalador oficial acompanha o Tesseract portátil e o modelo inglês. A reserva relê dígitos quando o PaddleOCR ainda não resolveu a célula. Os prêmios recuperados precisam de três quadros consistentes ou da confirmação por voz. Confira a disponibilidade em **OCR de reserva** no Leitor da live.
+- Quando falta um prêmio ou um campo está pouco legível, a Kyara relê apenas os recortes necessários com ampliação e ajuste de contraste. Com o Tesseract portátil e o modelo inglês disponíveis no perfil, o OCR de reserva relê dígitos que o PaddleOCR ainda não resolveu. Os prêmios recuperados precisam de três quadros consistentes ou da confirmação por voz. Confira a disponibilidade em **OCR de reserva** no Leitor da live.
 - A leitura evita enviar campos numéricos brancos ao modelo e reaproveita células de alta confiança que mantêm o desenho e o contraste. Os cabeçalhos só são reaproveitados quando seus pixels são idênticos. Mudanças de data, número ou contraste e leituras incertas continuam passando pela inferência. O cache é limitado e fica apenas na memória do leitor.
 - No Rio e na LOOK, o leitor só aceita a centena do 7º prêmio quando lê as duas primeiras milhares completas e o 7º no mesmo quadro. Para conferir a centena, multiplica as duas milhares, descarta os três últimos algarismos e compara os três seguintes, preservando zeros à esquerda. A central também exige os dois primeiros prêmios da mesma rodada. A verificação nunca cria um número ausente. A Federal mantém a regra própria.
 - Para Rio e LOOK, a primeira página válida pode preencher cada posição. Se um 6º ou 7º provisório do OCR divergir dos primeiros prêmios, uma nova leitura válida do OCR ou de um portal que confira com a rodada pode corrigi-lo, preservando a hora da primeira publicação. As demais divergências vão para revisão. As páginas são de terceiros, com disponibilidade e precisão variáveis. O leitor dá prioridade a uma Federal pendente quando encontra uma transmissão da Federal no ar.
@@ -161,9 +158,9 @@ A homologação do GitHub também executa diariamente às 06h45 de Fortaleza, al
 
 O relatório mostra o total de prêmios publicados por OCR no dia e em cada dupla. Se uma posição perde a origem OCR depois de publicada, a conferência registra a alteração.
 
-Em **Atualização**, a Kyara consulta as versões estáveis do GitHub. **Baixar e instalar** fica disponível no Windows quando a publicação oficial inclui `Kyara-Studio-3-Windows.zip` com o executável, `SHA512.txt` e o resumo SHA-256 do ZIP registrado no GitHub. O instalador confere o ZIP e o SHA-512 do executável, mantém uma cópia da versão anterior e reabre a central com o mesmo perfil. Faça a instalação durante uma pausa da apuração.
+Em **Atualização**, a Kyara consulta as versões estáveis do GitHub. Para novas entregas, usa `Kyara-Studio-3.exe` avulso e confere o SHA-256 publicado para esse arquivo. O aplicador confere o SHA-512 antes da troca e valida a reabertura da central. Se o executável novo falhar ao iniciar, tenta restaurar a versão anterior no mesmo caminho.
 
-Para uma entrega do GitHub Actions, selecione `Kyara-Studio-3.exe` e o `SHA512.txt` do mesmo ZIP. A tela confere o executável no navegador e libera **Instalar e reabrir**. A conferência antiga por SHA-256 continua disponível para entregas em formato legado.
+A transição de uma versão antiga que ainda espera o ZIP usa **Conferir uma atualização recebida**. Selecione `Kyara-Studio-3.exe` e `SHA512.txt` da mesma entrega oficial e confirme a atualização dentro da central. A conferência por SHA-256 continua disponível para comprovantes antigos.
 
 ## Testes
 

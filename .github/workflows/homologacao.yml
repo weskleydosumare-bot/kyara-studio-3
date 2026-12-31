@@ -46,6 +46,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
+      - name: Conferir o executável oficial avulso e a verificação de integridade
+        run: go test -mod=readonly -count=1 -v -run '^TestAtualizacaoDireta' .
       - name: Compilar os executáveis de referência
         run: |
           foreach ($entry in @(@{Source="referencia-309"; Version="3.0.9"}, @{Source="referencia-310"; Version="3.0.10"})) {
@@ -87,30 +89,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $hash = (Get-FileHash -LiteralPath Kyara-Studio-3.exe -Algorithm SHA512).Hash.ToLowerInvariant()
           "$hash  Kyara-Studio-3.exe" | Set-Content -LiteralPath SHA512.txt -Encoding utf8NoBOM
-      - name: Preparar o Tesseract oficial para o instalador
+      - name: Preparar o Tesseract portátil para o ensaio de OCR
         run: .\installer\preparar_tesseract.ps1
-      - name: Compilar e testar o instalador nativo do Windows
-        run: |
-          $ProgressPreference = "SilentlyContinue"
-          $compiler = Join-Path $env:RUNNER_TEMP "Inno Setup 6.4.3"
-          $download = Join-Path $env:RUNNER_TEMP "innosetup-6.4.3.exe"
-          Invoke-WebRequest -Uri "https://github.com/jrsoftware/issrc/releases/download/is-6_4_3/innosetup-6.4.3.exe" -OutFile $download
-          $compilerHash = (Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash
-          if ($compilerHash -ne "f3c42116542c4cc57263c5ba6c4feabfc49fe771f2f98a79d2f7628b8762723b") {
-            throw "O compilador Inno Setup não passou na verificação SHA-256 ($compilerHash)."
-          }
-          $install = Start-Process -FilePath $download -Wait -PassThru -ArgumentList @(
-            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", ('/DIR="{0}"' -f $compiler)
-          )
-          if ($install.ExitCode) { throw "Falha ao preparar Inno Setup: $($install.ExitCode)" }
-          if ((Get-Content -LiteralPath studio.go -Raw) -notmatch '(?m)^const version = "(\d+\.\d+\.\d+)"\r?$') {
-            throw "Versão da Kyara indisponível."
-          }
-          & (Join-Path $compiler "ISCC.exe") "/DKyaraVersion=$($Matches[1])" /DReserveOCR=1 installer\Kyara-Studio-3.iss
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & .\checks\instalador_windows.ps1 -WithTesseract
-          $hash = (Get-FileHash -LiteralPath dist\Kyara-Studio-3-Setup.exe -Algorithm SHA512).Hash.ToLowerInvariant()
-          "$hash  Kyara-Studio-3-Setup.exe" | Set-Content -LiteralPath dist\SHA512.txt -Encoding utf8NoBOM
       - name: Preparar motor e testar histórico, leitor e OBS simulado
         run: |
           python -m pip install -r motor/requirements.txt "websockets>=14,<17"
@@ -143,19 +123,15 @@ jobs:
           npx playwright install chromium
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node checks/ui.cjs
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
-          name: kyara-windows-${{ github.sha }}
-          path: |
-            Kyara-Studio-3.exe
-            SHA512.txt
+          path: Kyara-Studio-3.exe
+          archive: false
           if-no-files-found: error
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
-          name: kyara-instalador-windows-${{ github.sha }}
-          path: |
-            dist/Kyara-Studio-3-Setup.exe
-            dist/SHA512.txt
+          path: SHA512.txt
+          archive: false
           if-no-files-found: error
   reprise:
     if: github.event_name != 'workflow_dispatch' || (inputs.publicar == '' && !inputs.somente_atualizacao)
@@ -186,13 +162,10 @@ jobs:
           New-Item -ItemType Directory -Force build\reprise | Out-Null
           go test -c -o build\reprise\reprise.test.exe .
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $hash = (Get-FileHash -LiteralPath build\reprise\reprise.test.exe -Algorithm SHA512).Hash.ToLowerInvariant()
-          "$hash  reprise.test.exe" | Set-Content build\reprise\SHA512.txt -Encoding utf8NoBOM
-          git rev-parse HEAD | Set-Content build\reprise\REVISAO.txt -Encoding utf8NoBOM
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
-          name: kyara-reprise-windows-${{ github.sha }}
-          path: build/reprise/*
+          path: build/reprise/reprise.test.exe
+          archive: false
           if-no-files-found: error
       - name: Preparar Toxiproxy e OBS Portátil oficiais
         run: |
@@ -210,17 +183,21 @@ jobs:
         run: |
           & .\build\reprise\reprise.test.exe '-test.v' '-test.timeout=9m' '-test.run=^TestRepriseComToxiproxy$'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: kyara-reprise-evidencias-${{ github.sha }}
-          path: |
-            build/reprise-evidencias/relatorio.json
-            build/reprise-evidencias/programa.png
+          path: build/reprise-evidencias/relatorio.json
+          archive: false
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          path: build/reprise-evidencias/programa.png
+          archive: false
           if-no-files-found: warn
   publicar:
     name: Publicar a atualização homologada
-    if: github.event_name == 'workflow_dispatch' && inputs.publicar != '' && !inputs.somente_atualizacao
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publicar != '' && !inputs.somente_atualizacao
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:
@@ -234,7 +211,8 @@ jobs:
       GH_REPO: ${{ github.repository }}
       WINDOWS_RUN: ${{ inputs.publicar }}
     steps:
-      - name: Conferir a revisão, preparar um pacote e publicar no GitHub
+      - name: Identificar a revisão aprovada e a versão do executável
+        id: aprovado
         shell: bash
         run: |
           set -euo pipefail
@@ -247,12 +225,35 @@ jobs:
             | .head_sha | select(test("^[0-9a-f]{40}$"))' <<< "$run_info")
           jobs=$(gh api "repos/$GH_REPO/actions/runs/$WINDOWS_RUN/jobs")
           jq -e '[.jobs[] | select(.conclusion == "success") | .name]
-            | contains(["windows", "Reprise de extração com Toxiproxy e OBS Portátil"])' <<< "$jobs" > /dev/null
+            | contains(["windows", "Atualização direta no Windows", "Reprise de extração com Toxiproxy e OBS Portátil"])' <<< "$jobs" > /dev/null
           ancestry=$(gh api "repos/$GH_REPO/compare/$revision...main" --jq .status)
           [[ "$ancestry" == ahead || "$ancestry" == identical ]]
           version=$(gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GH_REPO/contents/studio.go?ref=$revision" \
             | sed -n 's/^const version = "\([0-9]*\.[0-9]*\.[0-9]*\)"$/\1/p')
           [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          printf 'revision=%s\nversion=%s\n' "$revision" "$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v8
+        with:
+          name: Kyara-Studio-3.exe
+          path: build/aprovado
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.publicar }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: SHA512.txt
+          path: build/aprovado
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.publicar }}
+      - name: Publicar o executável e seu SHA-512
+        shell: bash
+        working-directory: build/aprovado
+        env:
+          REVISION: ${{ steps.aprovado.outputs.revision }}
+          VERSION: ${{ steps.aprovado.outputs.version }}
+        run: |
+          set -euo pipefail
+          revision=$REVISION
+          version=$VERSION
           tag=v$version
           releases=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[]' | jq -sc '.')
           latest=$(jq -r '.[] | select(.draft == false and .prerelease == false)
@@ -266,18 +267,10 @@ jobs:
             [[ "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" == "$revision" ]]
           fi
 
-          stage=$(mktemp -d)
-          cd "$stage"
-          gh run download "$WINDOWS_RUN" --name "kyara-windows-$revision"
           read -r expected filename extra < <(tr -d '\r' < SHA512.txt)
           [[ "$expected" =~ ^[0-9a-f]{128}$ && "$filename" == Kyara-Studio-3.exe && -z "$extra" ]]
           printf '%s  %s\n' "$expected" "$filename" | sha512sum --check --strict
           [[ "$(head -c 2 "$filename")" == MZ ]]
-          export TZ=UTC
-          touch -t 198001010000 "$filename" SHA512.txt
-          package=Kyara-Studio-3-Windows.zip
-          zip -X -q "$package" "$filename" SHA512.txt
-          digest=sha256:$(sha256sum "$package" | cut -d ' ' -f 1)
 
           release_id=$(jq -r --arg tag "$tag" '.[] | select(.tag_name == $tag) | .id' <<< "$releases")
           if [[ -z "$release_id" ]]; then
@@ -297,14 +290,20 @@ jobs:
             }
           fi
           release=$(gh api "repos/$GH_REPO/releases/$release_id")
-          jq -e --arg revision "$revision" '.target_commitish == $revision and .prerelease == false and (.assets | length <= 1)' <<< "$release" > /dev/null
-          if jq -e '.draft and (.assets | length == 0)' <<< "$release" > /dev/null; then
-            gh release upload "$tag" "$package"
-            release=$(gh api "repos/$GH_REPO/releases/$release_id")
-          fi
-          jq -e --arg name "$package" --arg digest "$digest" \
-            '.assets | length == 1 and (.[0].name == $name and .[0].digest == $digest and .[0].state == "uploaded")' \
-            <<< "$release" > /dev/null
+          jq -e --arg revision "$revision" '
+            .target_commitish == $revision and .prerelease == false
+            and (.assets | length <= 2 and all(.name == "Kyara-Studio-3.exe" or .name == "SHA512.txt"))
+          ' <<< "$release" > /dev/null
+          for file in "$filename" SHA512.txt; do
+            if jq -e --arg name "$file" '.draft and all(.assets[]; .name != $name)' <<< "$release" > /dev/null; then
+              gh release upload "$tag" "$file"
+              release=$(gh api "repos/$GH_REPO/releases/$release_id")
+            fi
+            digest=sha256:$(sha256sum "$file" | cut -d ' ' -f 1)
+            jq -e --arg name "$file" --arg digest "$digest" \
+              'any(.assets[]; .name == $name and .digest == $digest and .state == "uploaded")' \
+              <<< "$release" > /dev/null
+          done
           if jq -e '.draft' <<< "$release" > /dev/null; then
             gh release edit "$tag" --draft=false --latest
           fi
