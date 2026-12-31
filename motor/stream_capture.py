@@ -58,7 +58,7 @@ class VerificacaoYouTubeNecessaria(ConsultaYouTubeRestrita):
 
 
 class EntregaVideoRestrita(ErroCaptura):
-    """A consulta retornou um endereço, mas a captura recebeu HTTP 403 ou 429."""
+    """O Leitor tem um vídeo, mas a fonte não entregou quadros."""
 
 
 class SinalDeVideoPerdido(ErroCaptura):
@@ -131,6 +131,7 @@ class Midia:
     local: bool = False
     title: str = ""
     announced: bool = False
+    browser: bool = False
 
 
 def url_da_live(url):
@@ -327,7 +328,12 @@ class FluxoAoVivo:
 
 
 def capturar(midia, parada, *, apenas_video=False, com_audio=True, tempo_real=False, previa_hls=False):
-    """Entrega quadros do PyAV. Fechar o iterador encerra também o FFmpeg."""
+    """Entrega quadros do PyAV e encerra a fonte quando o iterador fecha."""
+    if midia.browser:
+        from chrome_player import capturar_chrome
+        yield from capturar_chrome(midia.id, parada)
+        return
+
     import av
 
     try:

@@ -4,6 +4,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass,replace
 from math import ceil
 from pathlib import Path
+from subprocess import SubprocessError
 from urllib.request import Request,build_opener,ProxyHandler
 from urllib.error import HTTPError
 from uuid import uuid4
@@ -494,7 +495,7 @@ def uses_isolated_capture():
     return os.name=='nt' and getattr(config,'CAPTURA_ISOLADA',True)
 
 def feed(media,video,audio,stop,*,com_audio=True,finished=None,notify=None,preview=None,preview_file=None):
-    if uses_isolated_capture():
+    if uses_isolated_capture() and not (media and media.browser):
         try:
             from capture_worker import feed as independent
             return independent(media,video,audio,stop,com_audio=com_audio,
@@ -632,6 +633,20 @@ def catalog_live_video(reader,snapshot,current_ids,excluded,now):
         return candidates[0]
 
 
+def browser_playback_enabled(reader,snapshot):
+    prefs=snapshot['prefs']
+    return (os.name=='nt' and not config.MODO_PLACAR and prefs.get('BrowserPlayback')
+            and reader==prefs['Channel'])
+
+
+def browser_slot(reader,video,snapshot):
+    # Aceitar somente o anúncio do canal selecionado para a rodada próxima.
+    now=time.time()
+    return next((slot for slot in snapshot['slots']
+                 if slot.get('Source')=='Canal · '+reader and slot['Day']==snapshot['day']
+                 and slot.get('Video')==video and -1800<=slot_time(slot)-now<=900),None)
+
+
 def live_complete(confirmed):
     if not confirmed or not all(complete(slot) for slot in confirmed):
         return False
@@ -693,7 +708,10 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
     audit=OcrAudit()
     audit_text=''
     active.set()
-    enabled=state['prefs']['Voice']
+    browser=bool(media and media.browser)
+    voice=state['prefs']['Voice']
+    enabled=voice and not browser
+    voice_status='Leitura pela imagem · Chrome' if browser else 'Desativada'
     strict=bool(slot and slot.get('OCRHeader'))
     label='Placar' if generic else 'Identificando quadro' if strict else slot['Name']
     registered=not preview_id
@@ -703,7 +721,7 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
     tasks=[]
     try:
         capture_options={'com_audio':enabled,'finished':finished,'notify':notify}
-        if uses_isolated_capture():
+        if uses_isolated_capture() and not browser:
             capture_options['preview_file']=preview_file.resolve()
         else:
             preview=Previa(lambda frame:save_preview(frame,capture_id,preview_id))
@@ -713,9 +731,10 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
                 tasks.append(threading.Thread(target=preview.acompanhar_hls,args=(media,stop),daemon=True))
         tasks.append(threading.Thread(target=feed,args=(media,video,audio,stop),kwargs=capture_options,daemon=True))
         if enabled:tasks.append(threading.Thread(target=speak,args=(audio,words,stop),kwargs={'notify':notify},daemon=True))
-        else:notify('voice','Desativada')
+        else:notify('voice',voice_status)
         for t in tasks:t.start()
-        while (watching(channel,capture_id) and state['prefs']['Voice']==enabled
+        while (watching(channel,capture_id) and state['prefs']['Voice']==voice
+               and (not browser or browser_playback_enabled(reader,state))
                and (first_frame is not None or not finished.is_set() or not video.empty())):
             progress()
             if not registered:
@@ -726,7 +745,7 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
                     # depois de o produtor encerrar.
                     first_frame=None
                     continue
-                if can_switch and first_frame is None:
+                if (can_switch or browser) and first_frame is None:
                     try:first_frame=video.get(timeout=.4)
                     except queue.Empty:continue
                     if time.monotonic()-first_frame[2]>8:
@@ -737,7 +756,7 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
                     stop.wait(min(.25,remaining))
                     continue
                 if can_switch and not can_switch():return
-                route=' · vídeo anunciado' if media.announced else ''
+                route=' · Chrome' if browser else ' · vídeo anunciado' if media.announced else ''
                 video_id=media.id if media is not None and url_do_video(media.id) and not media.local else ''
                 registered=notify('youtube','Ao vivo · '+label+' · '+reader+route,
                                   Reader=reader,LiveVideo=video_id) is not None
@@ -747,7 +766,7 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
                 # Se o quadro vencer sem confirmação, a retomada ainda pertence
                 # ao vídeo anterior. Até o aviso de reconexão abriria nova sessão.
                 if accept_video:accept_video()
-                if not enabled:notify('voice','Desativada')
+                if not enabled:notify('voice',voice_status)
             if first_frame is not None:
                 frame,pts,at=first_frame
                 first_frame=None
@@ -822,7 +841,7 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
         if entrega_restrita is not None:
             raise EntregaVideoRestrita(entrega_restrita)
         if (on_no_frame is not None and finished.is_set()
-                and watching(channel,capture_id) and state['prefs']['Voice']==enabled):
+                and watching(channel,capture_id) and state['prefs']['Voice']==voice):
             on_no_frame()
     finally:
         stop.set()
@@ -849,10 +868,27 @@ def live(espera_youtube=None):
             return None,None,False
 
         route='canal'
-        def consult(address,**options):
+        def consult(address,browser_video=None,**options):
             nonlocal route
             route='vídeo' if address.startswith('https://www.youtube.com/watch?') else 'canal'
-            return resolver(address,parada=stop,**options)
+            try:
+                return resolver(address,parada=stop,**options)
+            except VerificacaoYouTubeNecessaria:
+                if stop.is_set() or not browser_playback_enabled(c,state):
+                    raise
+                if not browser_video and route=='canal' and reconnect is None and live_priority():
+                    # A live pode começar entre duas consultas regulares da agenda.
+                    try:
+                        live_ids=catalog_live_ids(catalog(c,parada=stop,max_entries=8))
+                    except (OSError,ValueError,SubprocessError):
+                        live_ids=()
+                    now=time.monotonic()
+                    available=[video for video in live_ids if video!=exclude and retry_at.get((c,video),0)<=now]
+                    if len(available)==1:
+                        browser_video=available[0]
+                if url_do_video(browser_video) and not stop.is_set() and browser_playback_enabled(c,state):
+                    return Midia(browser_video,(),browser=True)
+                raise
 
         def accepted(media,slot):
             if not stop.is_set():
@@ -863,24 +899,31 @@ def live(espera_youtube=None):
             if not media or media.id==exclude or stop.is_set():return None
             if config.MODO_PLACAR:return accepted(media,None)
             if retry_at.get((c,media.id),0)>time.monotonic():return None
-            slot=identify_live(media,state)
+            announced=browser_slot(c,media.id,state) if media.browser else None
+            slot=announced or identify_live(media,state)
             if slot and (not unfinished or not slot.get('OCRHeader') and not complete(slot)):
                 return accepted(media,slot)
 
         try:
             if reconnect is not None:
                 media,slot,target=reconnect
+                video=target or media.id
+                browser_video=video if (browser_playback_enabled(c,state) and (
+                    (media.browser or bool(slot and not slot.get('OCRHeader'))) and video==media.id
+                    or browser_slot(c,video,state)
+                    or video==catalog_live_video(c,state,set(),{exclude},time.monotonic())
+                )) else None
                 if target==media.id:
-                    refreshed=consult(url_do_video(target),confirmar_fim=True)
+                    refreshed=consult(url_do_video(target),browser_video,confirmar_fim=True)
                 else:
                     address=url_do_video(target) if target else 'https://www.youtube.com/'+c+'/live'
-                    refreshed=consult(address)
+                    refreshed=consult(address,browser_video)
                 if (stop.is_set() or not refreshed or refreshed.local or not url_do_video(refreshed.id)
                         or target and refreshed.id!=target):
                     return None,None,False
                 if refreshed.id==media.id:
                     if slot is None and not config.MODO_PLACAR:
-                        slot=identify_live(refreshed,state)
+                        slot=(browser_slot(c,refreshed.id,state) if refreshed.browser else None) or identify_live(refreshed,state)
                     if slot is not None or config.MODO_PLACAR:
                         return accepted(replace(refreshed,announced=media.announced),slot)
                 elif unfinished:
@@ -904,6 +947,8 @@ def live(espera_youtube=None):
             direct=url_do_video(hint)
             if hint==exclude or direct==url or retry_at.get((c,hint),0)>now:
                 direct=None
+            browser_video=hint if (direct and browser_playback_enabled(c,snapshot)
+                                  and (hint==active_id or browser_slot(c,hint,snapshot))) else None
             # O catálogo e a agenda ordenam a consulta ao mesmo canal. O vídeo
             # precisa responder como ativo e o OCR continua validando o quadro.
             first=bool(direct and hint not in recent and (hint==active_id or hint in current_ids or hint==known_live.get(c)))
@@ -916,7 +961,7 @@ def live(espera_youtube=None):
                     if channel_media and channel_media.id==hint:continue
                     checked[hint]=time.monotonic()
                 try:
-                    media=consult(address)
+                    media=consult(address,browser_video)
                 except ConsultaYouTubeRestrita:
                     raise
                 except ErroCaptura as exc:
@@ -1125,11 +1170,20 @@ def live(espera_youtube=None):
                         delay=INTERVALOS_RESTRICAO_YOUTUBE[index]
                         video_restrictions[video_key]=min(index+1,len(INTERVALOS_RESTRICAO_YOUTUBE)-1)
                         retry_after=time.monotonic()+delay
+                        if media.browser and resume is None:
+                            retry_at[video_key]=retry_after
+                            known_live.pop(reader,None)
+                            capture_status(channel,capture_id,'youtube',
+                                           f'Aguardando a live no Chrome · próxima tentativa em {delay} s',
+                                           ReleaseLive=True)
+                            playing=False
+                            break
                         if not candidate:
                             resume=(reader,media,slot)
                         resume_reader,resume_media,_=resume
+                        reason='Aguardando a live no Chrome' if media.browser else 'Entrega de vídeo recusada'
                         capture_status(channel,capture_id,'youtube',
-                                       f'Entrega de vídeo recusada · próxima tentativa em {delay} s',
+                                       f'{reason} · próxima tentativa em {delay} s',
                                        Reader=resume_reader,LiveVideo=resume_media.id)
                         break
                     except Exception as exc:
