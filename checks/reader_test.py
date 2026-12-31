@@ -778,3 +778,34 @@ def testar_retomada_da_gravacao():
 
 testar_retomada_da_gravacao()
 print('Gravação interrompida na preparação volta à fila sozinha e mantém sua origem.')
+
+
+def testar_agenda_leve_durante_live():
+    from unittest.mock import Mock
+    import channel
+    current=dict(day=day,slots=[],prefs={'Running':True,'Channel':CHANNELS[0]})
+    calls=[]
+    def listing(name, *, parada, max_entries):
+        calls.append((name,max_entries))
+        return []
+    def notify(*args, **kwargs):
+        return {'slots':[]}
+    with patch.object(main,'state',current),patch.object(main,'watching',return_value=True), \
+         patch.object(main,'capture_status',side_effect=notify), \
+         patch.object(main,'catalog',side_effect=listing), \
+         patch.object(main,'active',threading.Event()):
+        assert main.refresh_catalogs(CHANNELS[0],day,'capture')==300
+        assert len(calls)==6 and all(limit==45 for _,limit in calls)
+        calls.clear()
+        main.active.set()
+        assert main.refresh_catalogs(CHANNELS[0],day,'capture')==300
+        assert len(calls)==6 and all(limit==12 for _,limit in calls)
+    result=Mock(returncode=0,stdout='{"entries":[]}')
+    with patch('stream_capture.executar_consulta',return_value=result) as query:
+        assert channel.catalog(CHANNELS[0],max_entries=12)==[]
+    argv=query.call_args.args[0]
+    assert argv[argv.index('--playlist-end')+1]=='12'
+
+
+testar_agenda_leve_durante_live()
+print('Agenda consulta os seis canais com lista curta durante a live.')

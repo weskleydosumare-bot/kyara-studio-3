@@ -98,10 +98,13 @@ def ocr_complete(slot):
 def refresh_catalogs(channel,today,capture_id):
     catalogs={}
     stop=threading.Event()
+    # Durante a leitura ao vivo, consultar menos vídeos recentes libera rede e CPU
+    # para os quadros e para a troca de canal. A agenda anterior segue preservada.
+    max_entries=12 if active.is_set() else 45
     def current():
         return watching(channel,capture_id) and state['day']==today
     with ThreadPoolExecutor(max_workers=2) as pool:
-        futures={pool.submit(catalog,c,parada=stop):c for c in ordered(channel)}
+        futures={pool.submit(catalog,c,parada=stop,max_entries=max_entries):c for c in ordered(channel)}
         pending=set(futures)
         try:
             while pending and current():

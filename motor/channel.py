@@ -89,11 +89,11 @@ def background_flags():
     return subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS
 
 
-def catalog(channel, *, parada=None):
+def catalog(channel, *, parada=None, max_entries=45):
     from stream_capture import executar_consulta
     # A agenda consulta só os vídeos recentes para não disputar tempo com o leitor ao vivo.
     result=executar_consulta([sys.executable,'-m','yt_dlp','--ignore-config','--no-warnings','--flat-playlist',
-        '--playlist-end','45','--dump-single-json','--socket-timeout','6','--extractor-retries','0','--retries','0',
+        '--playlist-end',str(max_entries),'--dump-single-json','--socket-timeout','6','--extractor-retries','0','--retries','0',
         '--extractor-args','youtube:lang=pt','--','https://www.youtube.com/'+channel+'/streams'],
         parada=parada,creationflags=background_flags(),timeout=40)
     if result is None:return []
