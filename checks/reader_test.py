@@ -879,6 +879,75 @@ testar_recuperacao_no_canal_da_captura()
 print('A queda preserva o vídeo da dupla incompleta e a preferência. A dupla concluída libera a próxima live do mesmo canal.')
 
 
+def testar_url_do_mesmo_video_sem_quadro():
+    from copy import deepcopy
+    from types import SimpleNamespace
+    from stream_capture import Entrada, TEMPO_PRIMEIRO_QUADRO, url_do_video
+
+    class EndTest(BaseException):pass
+
+    preferred,reader=CHANNELS[5],CHANNELS[4]
+    video_id='JB_0123-xyz'
+    direct=url_do_video(video_id)
+    route='https://www.youtube.com/'+reader+'/live'
+    slot=dict(Day=day,Name='PTN',Time='18:20',Source='Canal · '+reader,Video=video_id)
+    first=Midia(video_id,(Entrada('http://127.0.0.1/primeira'),),title='PTN 18:20 23/12/2026')
+    restored=Midia(video_id,(Entrada('http://127.0.0.1/renovada'),),title=first.title)
+    for case in ('sem quadro','quadro vencido','quadro recente'):
+        recent=case=='quadro recente'
+        saved=dict(Video=video_id,Reader=reader,Day=day)
+        snapshot=dict(day=day,slots=[slot],captureID='cap',focus=slot,pair=None,results=[],resumeLive=saved,
+                      prefs=dict(Running=True,Channel=preferred,Voice=False,Crop=None))
+        original=deepcopy(snapshot)
+        clock=SimpleNamespace(now=0,time=time.time)
+        def advance(seconds):
+            clock.now+=seconds
+            if clock.now>60:raise EndTest
+        clock.sleep=advance
+        clock.monotonic=lambda:clock.now
+        queries,reports,read=[],[],[]
+        first_frame,next_frame=object(),object()
+
+        def resolve(address,*,parada,confirmar_fim=False):
+            queries.append((address,confirmar_fim,clock.now))
+            if address==direct and (not recent or len(queries)==1):return first
+            return restored
+
+        def feed(media,video,audio,stop,*,finished,**kwargs):
+            if media.entradas==first.entradas:
+                clock.now+=TEMPO_PRIMEIRO_QUADRO
+                if case!='sem quadro':video.put((first_frame,0,clock.now-(0 if recent else 9)))
+            else:
+                video.put((next_frame,0,clock.now))
+            finished.set()
+
+        def report(key,value,**data):
+            if key=='youtube':reports.append(data)
+            return True
+
+        def examine(image,*args,**kwargs):
+            read.append((image,clock.now))
+            if image is next_frame:raise EndTest
+            return []
+
+        with patch.object(main,'state',snapshot),patch.object(main,'resolver',resolve), \
+             patch.object(main,'report',report),patch.object(main,'time',clock), \
+             patch.object(main,'uses_isolated_capture',return_value=True),patch('capture_worker.feed',feed), \
+             patch.object(main,'board',SimpleNamespace(read_all=examine),create=True):
+            try:main.live()
+            except EndTest:pass
+        retry=TEMPO_PRIMEIRO_QUADRO+1
+        assert queries==[(direct,True,0),(direct if recent else route,recent,retry)],(case,queries)
+        assert read==([(first_frame,TEMPO_PRIMEIRO_QUADRO)] if recent else [])+[(next_frame,retry)],(case,read)
+        assert reports and all((r['Channel'],r['CaptureID'],r['Reader'],r['LiveVideo'])==
+                               (preferred,'cap',reader,video_id) and not r.get('ReleaseLive') for r in reports),reports
+        assert snapshot==original
+
+
+testar_url_do_mesmo_video_sem_quadro()
+print('A URL do mesmo vídeo sem quadro recente libera /live após a primeira falha de captura.')
+
+
 def testar_troca_sem_primeiro_quadro():
     from copy import deepcopy
     from types import SimpleNamespace
