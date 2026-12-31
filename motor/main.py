@@ -568,7 +568,7 @@ def save_preview(frame,capture_id,preview_id='',*,target=None):
     return False
 
 def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,preview_id='',
-            can_switch=None,accept_video=None):
+            can_switch=None,accept_video=None,on_no_frame=None):
     import detector
     global placar
     if capture_id is None:capture_id=state.get('captureID','')
@@ -654,6 +654,7 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
                 except queue.Empty:continue
             if not watching(channel,capture_id):break
             if time.monotonic()-at>8:continue
+            on_no_frame=None
             heard=[]
             while not words.empty():
                 vals,t=words.get()
@@ -710,6 +711,9 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
             summary=audit.summary(state['results'])
             if summary and summary!=audit_text:
                 if notify('ocrCheck',summary) is not None:audit_text=summary
+        if (on_no_frame is not None and finished.is_set()
+                and watching(channel,capture_id) and state['prefs']['Voice']==enabled):
+            on_no_frame()
     finally:
         stop.set()
         active.clear()
@@ -834,8 +838,8 @@ def live():
                 if recovering:
                     reader,media,slot=resume
                     can_advance=recovery_complete(reader,media,snapshot)
-                    # Duas tentativas diretas, depois /live, anúncio e vídeo
-                    # original em rodízio, mesmo se o FFmpeg abrir sem vídeo.
+                    # Até duas tentativas diretas, depois /live, anúncio e
+                    # vídeo original em rodízio.
                     target=media.id
                     if attempts>=2 and not config.MODO_PLACAR:
                         routes=[None,media.id]
@@ -949,6 +953,13 @@ def live():
                                 return source,item,c
                     try:
                         options={'can_switch':can_switch,'accept_video':accept_video} if candidate else {}
+                        if recovering and not config.MODO_PLACAR and target==media.id and attempts==1:
+                            # A consulta direta respondeu, mas sem quadro vale
+                            # tentar /live antes de abrir outro endereço do watch.
+                            def try_channel_next():
+                                nonlocal attempts
+                                attempts=2
+                            options['on_no_frame']=try_channel_next
                         current=monitor(media,channel,slot,reader,
                             find_replacement if slot else None,capture_id=capture_id,preview_id=preview_id,**options)
                     except Exception as exc:
