@@ -66,6 +66,7 @@ async function test(){
     null,{timeout:12000})
   assert.ok(videoRequests>=2)
   await waitingTab.close()
+  await require('./mobile.cjs')(context, base)
   const page=await context.newPage()
   const errors=[]
   page.on('pageerror',e=>errors.push(e.message))

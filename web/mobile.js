@@ -1,16 +1,17 @@
 import {$, esc, html} from './core.js'
 
 let active = false
-let busy = false
+let pending
 let current
 let visualDirty = false
 const fields = ['Paused', 'HidePrizes', 'Animate', 'OriginalMedia', 'Ambient']
 const option = value => '<option value="' + esc(value) + '">' + esc(value) + '</option>'
 
 async function mobileRequest(action) {
- const response = await fetch('/api/mobile', action ? {
+ const options = action ? {
   method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(action)
- } : {cache: 'no-store'})
+ } : {cache: 'no-store'}
+ const response = await fetch('/api/mobile', {...options, signal: AbortSignal.timeout(action ? 10000 : 5000)})
  const data = await response.json()
  if (!response.ok) throw Error(data.error || 'Falha na conexão Android.')
  return data
@@ -19,8 +20,7 @@ async function mobileRequest(action) {
 function showConnection(data) {
  current = data
  $('#mobile-status').textContent = data.problem || (data.enabled ? 'Conexão ativa' : 'Conexão desativada')
- $('#mobile-enable').textContent = data.enabled ? 'Desativar conexão' : 'Ativar conexão'
- $('#mobile-pair').disabled = !data.enabled || !data.addresses.length
+ $('#mobile-enable').textContent = (data.enabled || data.configured) ? 'Desativar conexão' : 'Ativar conexão'
  const select = $('#mobile-address')
  const previous = select.value
  html(select, data.addresses.map(option).join(''))
@@ -32,12 +32,33 @@ function showConnection(data) {
   esc(device.ID) + '">Revogar acesso</button></div>').join('') || '<p>Nenhum aparelho conectado.</p>')
 }
 
+function updateButtons() {
+ const saving = !!pending?.action
+ $('#mobile-enable').disabled = saving
+ $('#mobile-pair').disabled = saving || !current?.enabled || !current.addresses.length
+ for (const button of document.querySelectorAll('#mobile-devices [data-revoke]')) button.disabled = saving
+}
+
 async function refresh(action) {
- if (busy || (!active && !action)) return
- busy = true
- try { showConnection(await mobileRequest(action)) }
- catch (error) { $('#mobile-status').textContent = error.message }
- finally { busy = false }
+ if (pending?.action || (!action && (!active || pending))) return
+ // Um comando tem prioridade sobre a consulta periódica ainda em andamento.
+ const request = {action}
+ pending = request
+ if (action) updateButtons()
+ try {
+  const data = await mobileRequest(action)
+  if (pending === request) showConnection(data)
+ } catch (error) {
+  if (pending === request) {
+   $('#mobile-status').textContent = error.name === 'TimeoutError'
+    ? 'Tempo esgotado. Aguarde a próxima consulta à central.' : error.message
+  }
+ } finally {
+  if (pending === request) {
+   pending = undefined
+   updateButtons()
+  }
+ }
 }
 
 export function enterMobile(yes) {
@@ -47,7 +68,9 @@ export function enterMobile(yes) {
 }
 
 export function attachMobile(render) {
- $('#mobile-enable').onclick = () => refresh({Op: current?.enabled ? 'disable' : 'enable'})
+ $('#mobile-enable').onclick = () => refresh({
+  Op: current?.enabled || current?.configured ? 'disable' : 'enable'
+ })
  $('#mobile-pair').onclick = () => refresh({Op: 'pair', Address: $('#mobile-address').value})
  $('#mobile-copy').onclick = async () => {
   try {
