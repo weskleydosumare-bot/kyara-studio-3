@@ -31,4 +31,24 @@ Os cenários do Chromium em [conferencia.cjs](../checks/conferencia.cjs) usam re
 
 Execute `python3 checks/homologar_cloud.py` na raiz do ambiente preparado. Abra `homologacao.html` na nova pasta de `build/homologacao-*/` para ver resultados, capturas, falhas e etapas ignoradas. Os registros completos ficam na mesma pasta.
 
-Antes da distribuição, execute a homologação nativa de Windows x64 com instalação, reabertura, encerramento da árvore de processos, OBS Portátil, Toxiproxy, voz, PaddleOCR e mídias do operador. Repita o fluxo Android com o servidor de teste e um emulador ou aparelho. A compilação cruzada e os testes Java do contrato do Render cobrem apenas parte dessas integrações.
+## Ensaios no Windows e no Android
+
+| Ocorrência | Correção e repetição |
+|---|---|
+| A queda do WebSocket aparecia como problema nas fontes do OBS. | A central informa a interrupção da conexão e tenta reconectar. A reprise no Windows usa Toxiproxy e confere as duas rodadas no Programa contra o gabarito. |
+| O Whisper transcrevia quatro dígitos como `4-3-2-1` e a central descartava a leitura. Uma fala atrasada podia confirmar um número que já tinha mudado de posição ou saído da tela. | A leitura separa a posição dos dígitos. A voz só confirma o número que permanece na mesma posição. A fala sintética em português confirma `4321` e rejeita `4320`. Os testes também cobrem silêncio, datas e horários. |
+| O Android podia exibir uma cópia antiga de uma rodada retirada. A checagem da tela podia aceitar um número igual de outro dia. | O aplicativo descarta a rodada retirada pelas chaves da coleta. O ensaio confere o título, a data e a posição do prêmio no mesmo cartão. |
+
+O primeiro ensaio de Windows da branch completou 14 publicações OCR sem duplicação. O OBS Portátil 33.0.1 exibiu os 14 prêmios e a prévia voltou em 12,33 segundos. A segunda execução, da revisão `bcf409e`, aprovou a reprise no OBS e o fluxo Android, com pareamento, reconexão, histórico e retirada de acesso. A etapa antiga de desinstalação retornou código 1 no Windows. O fluxo de atualização passou a testar a troca do executável dentro da central. [Primeira execução Windows](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/runs/52967871557) · [Falha da desinstalação](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/runs/52968616995) · [Android](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/runs/52968617168)
+
+## Atualização direta da central
+
+No Windows Server 2025 do GitHub Actions, a Kyara 3.0.9 foi iniciada com um perfil de ensaio na estrutura do SentinelX. A apuração estava pausada. O teste conferiu o processo e a porta da central, recusou um SHA-512 divergente e provocou uma falha de abertura. O aplicador restaurou a 3.0.9 na mesma pasta e porta.
+
+O segundo envio aplicou a 3.0.10 pela API da central. A nova versão reabriu com o mesmo perfil, as mesmas preferências de OBS e o prêmio de teste `0078`. O executável anterior ficou disponível para recuperação. A versão ativa foi confirmada pelo PID dono da porta local. [Execução no Windows](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/runs/53012952226)
+
+Na revisão `d545b80`, a troca e a recuperação passaram novamente. A reprise com OBS Portátil 33.0.1 e Toxiproxy 2.13.0 recuperou a prévia em 10,22 segundos e publicou os 14 prêmios sem duplicação. Uma nova leitura com PaddleOCR conferiu os 14 números no PNG do Programa. Os ensaios de voz com fala em português e silêncio e de OCR nos seis canais também passaram. [Repetição no Windows](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/runs/53013728717)
+
+Na branch de homologação, as próximas entregas usam `Kyara-Studio-3.exe` avulso e `SHA512.txt`. O fluxo confere os resumos antes de trocar o executável e conserva a leitura de publicações antigas para a transição. Para repetir apenas a atualização no GitHub, execute o fluxo **Homologação da Kyara no Windows** com a opção **Testar a troca direta do executável e a preservação do perfil no Windows**.
+
+O ensaio cobre um perfil descartável com o leitor em pausa. A versão em execução no PC de operação depende de uma consulta no próprio Windows, pelo SentinelX. O diagnóstico `checks/localizar_kyara.ps1` consulta apenas a central local e informa a versão, a porta, o PID, o tipo de perfil e o resultado da consulta.
