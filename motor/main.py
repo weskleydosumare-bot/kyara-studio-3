@@ -378,22 +378,32 @@ def voice():
 
 def spoken_prizes(text):
     text=EXTENSO.sub(lambda m:NUMEROS_PT[m.group()],text)
-    # Datas e horários não podem fornecer o ano ou a hora como prêmio.
-    text=re.sub(r'\b\d{1,4}(?:\s*[/\.]\s*\d{1,4}){2}\b',';',text)
-    text=re.sub(r'\b\d{1,2}\s*[:h]\s*\d{2}(?::\d{2})?h?\b',';',text)
+    # "Prêmio 1: 12 34" anuncia uma posição, não o horário 1:12.
+    text=re.sub(r'\bpremio\s+[1-7]\s*(?::|[-–—](?=\s*\d{3,5}\b))',';',text)
+    # Separar datas e horas antes de agrupar os algarismos de cada leitura.
+    text=re.sub(r'\b\d{1,4}(?:\s*[/.]\s*\d{1,4}){2}\b|\b\d{1,2}\s*/\s*\d{1,2}\b',';',text)
+    text=re.sub(r'\b\d{1,2}(?: de [a-z]+ de | (?:de )?\d{1,2} (?:de )?)(?:19|20)\d{2}\b',';',text)
+    text=re.sub(r'\b\d{1,2}\s*[:h]\s*\d{1,2}(?::\d{2})?h?\b',';',text)
+    text=re.sub(r'\b(?:as|das|horario) (?:[01]?\d|2[0-3]) [0-5]\d\b',';',text)
     text=re.sub(r'(?<=\d)[.,](?=\d{3}\b)','',text)
     text=re.sub(r'(?<=\d)\s*[-‐‑–—]\s*(?=\d)','-',text)
-    # O Whisper pode escrever "4-3-2-1" ou "um dois 3-4". Juntar somente
-    # algarismos isolados, sem aproveitar pedaços de intervalos ou datas.
-    text=re.sub(r'(?<!-)\b\d(?:-\d){3,4}\b(?!-)',lambda m:m[0].replace('-',''),text)
-    def join_mixed(match):
+    # Preservar milhares e centenas já completas, inclusive em uma lista.
+    values=set(re.findall(r'(?<!-)\b[0-9]{3,5}\b(?!-)',text))
+    # Examinar a sequência inteira evita aceitar o prefixo de uma enumeração.
+    for match in re.finditer(r'\b[0-9]+(?:(?:-|[\s,]+)[0-9]+)*\b',text):
         seq=match[0]
-        return re.sub(r'\D','',seq) if seq.count('-')==1 else seq
-    text=re.sub(r'(?<!-)\b\d(?:(?:-|[\s,]+)\d){3}\b(?!-)',join_mixed,text)
-    text=re.sub(r'\b\d+(?:-\d+)+\b',';',text)
-    values=set(re.findall(r'\b[0-9]{3,5}\b',text))
-    for seq in re.findall(r'\b\d{1,2}(?:[\s,]+\d{1,2}){1,3}\b',text):
-        values.add(re.sub('[^0-9]','',seq))
+        if re.search(r'\d{3}',seq):continue
+        before=text[:match.start()]
+        if re.search(r'\b(?:grupos?|premios|datas?|dias?)(?: de)?\s*$',before):continue
+        digits=re.sub(r'\D','',seq)
+        if len(digits)>4 and re.search(r'\bpremio\s*$',before) and re.match(r'[1-7],',seq):
+            seq=seq[2:].lstrip()
+            digits=digits[1:]
+        # O Whisper pode escrever "4-3-2-1" ou "um dois 3-4". Intervalos
+        # misturados com vírgulas e datas com hífen não confirmam prêmios.
+        if '-' in seq and not (re.fullmatch(r'\d(?:-\d){3,4}',seq) or
+                seq.count('-')==1 and re.fullmatch(r'\d(?:[ -]\d){3}',seq)):continue
+        if 3<=len(digits)<=5:values.add(digits)
     return values
 
 def speak(inp,out,stop,*,notify=None):

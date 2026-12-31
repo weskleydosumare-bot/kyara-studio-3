@@ -590,13 +590,10 @@ class Verify:
             rows={i:row for i,row in rows.items() if i!=6}
         if self.check_seventh and 7 in rows and not seventh_matches(rows):
             rows={i:row for i,row in rows.items() if i!=7}
-        if not rows:
-            self.waiting.clear()
-        elif self.waiting:
-            # A voz atrasada só confirma a soma e a centena ainda válidas neste quadro.
-            checked=(6,7) if self.check_seventh else (6,)
+        if self.waiting:
+            # Uma fala atrasada só confirma o número ainda visível na mesma posição.
             self.waiting=deque(((t,i,n) for t,i,n in self.waiting
-                                if i not in checked or (i in rows and n==rows[i][0])),
+                                if i in rows and n==rows[i][0]),
                                maxlen=self.waiting.maxlen)
         for prize in self.visual.keys()-rows.keys():
             del self.visual[prize]

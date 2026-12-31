@@ -45,6 +45,13 @@ def run():
         ('4-3-2-1',{'4321'}),
         ('prêmio 1, 4-3-2-1',{'4321'}),
         ('prêmio 1: 4321',{'4321'}),
+        ('prêmio 1 - 4321',{'4321'}),
+        ('prêmio 1: 12 34',{'1234'}),
+        ('prêmio 1, quatro três dois um',{'4321'}),
+        ('prêmio 1, 4-3 2 1',{'4321'}),
+        ('prêmio 2, 0, 1, 9, 4',{'0194'}),
+        ('prêmio 4, 3, 2, 1',{'4321'}),
+        ('prêmios 1234, 4321',{'1234','4321'}),
         ('um dois 3-4',{'1234'}),
         ('0 - 1 - 9 - 4',{'0194'}),
         ('0, 0, 0, 7',{'0007'}),
@@ -53,9 +60,20 @@ def run():
         ('23/12/2026 às 14:20',set()),
         ('23.12.2026 e 23 / 12 / 2026',set()),
         ('2026-12-23 e 23-12-2026',set()),
+        ('23-12-2026, 4321',{'4321'}),
+        ('23 de dezembro de 2026 às 14:20',set()),
+        ('23 12 2026',set()),
+        ('datas 12/01, 15/02',set()),
+        ('2/3, 4-5 6 7',{'4567'}),
+        ('dia 1-2, 3, 4',set()),
+        ('às quatorze vinte',set()),
+        ('às 14:5, 6-7 8',set()),
         ('12h30, 15:40 e 21:35:10',set()),
         ('12-34, 1234–5678 e 1-2',set()),
         ('1-2, 3-4',set()),
+        ('prêmios 1-2, 3, 4',set()),
+        ('grupo 1, 2, 3-4',set()),
+        ('1, 2, 3, 4, 5, 6, 7',set()),
         ('1-2-3-4-5-6',set()),
         ('23/12/2026 às 14:20, prêmio 4-3-2-1',{'4321'}),
     ):
@@ -64,6 +82,10 @@ def run():
         main.speak(q,out,end)
         actual=out.get_nowait()
         assert actual==(expected,1.5),(transcript,actual)
+        if transcript=='prêmio 1, 4-3 2 1':
+            uncertain=Verify('PPT')
+            assert not list(uncertain.video({1:('4321',.84),2:('1432',.84)},2))
+            assert list(uncertain.speech(*actual))==[(1,'4321','OCR + voz')]
     print('OK · OCR, voz simulada, zeros, janela, agenda, pipe e deduplicação')
 
 if __name__=='__main__':
