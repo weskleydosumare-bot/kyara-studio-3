@@ -169,6 +169,8 @@ Para uma entrega do GitHub Actions, selecione `Kyara-Studio-3.exe` e o `SHA512.t
 
 Na nuvem Linux preparada para o projeto, execute `python3 checks/homologar_cloud.py` na raiz. O script compila a central, verifica Go e HTTP e roda a interface no Chromium e as suítes Python com OCR sintético e OBS simulado. Também usa FFmpeg para decodificar as 25 ilustrações, o alerta e o recorte de reprise, confere o gabarito e verifica o SHA-256 do recorte. O ensaio de interface usa a porta local 18876 e um perfil descartável. Cada execução cria `relatorio.txt`, `homologacao.html`, capturas e logs em `build/homologacao-*/`. O HTML abre offline e identifica etapas com falha e testes ignorados. O script retorna código 1 se alguma etapa falhar. A captura simulada inclui parada do produtor, quadro incompleto e cancelamento. O encerramento de processos filhos é testado no Windows.
 
+Para incluir os modelos do leitor no mesmo relatório, execute `python3 checks/homologar_cloud.py --modelos-reais`. Na primeira execução, o ambiente precisa das dependências de `motor/requirements.txt` e de acesso aos pesos do PaddleOCR e do Whisper. O ensaio usa áudio de teste em português, silêncio e tabelas dos seis canais. O resultado aparece nos registros **voz** e **ocr**. O teste de OBS desta rotina usa um servidor simulado. O ensaio de Windows abaixo usa o OBS Portátil.
+
 Para os testes Python em desenvolvimento, use um ambiente virtual separado com Python 3.11. O servidor de ensaio do OBS usa o pacote de desenvolvimento websockets.
 
 ```powershell

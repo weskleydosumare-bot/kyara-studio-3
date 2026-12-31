@@ -6,6 +6,7 @@ KYARA_PYTHON, CHROMIUM_BIN e NODE_PATH. O ensaio de interface requer a porta
 em build/. KYARA_SHOTS pode redirecionar as capturas para outro diretório.
 """
 
+import argparse
 from base64 import b64encode
 from datetime import datetime
 import hashlib
@@ -30,9 +31,9 @@ GO_HOME = ROOT.parent / ".kyara-studio-3-go"
 REPLAY_SHA256 = "b03637e7c7fe25929f56a53d2d216abcc3ec968267cfb42fa8cd30219521d93c"
 
 
-def run(command, env, log):
+def run(command, env, log, cwd=ROOT):
     with log.open("w", encoding="utf-8") as output, subprocess.Popen(
-            command, cwd=ROOT, env=env, stdout=output,
+            command, cwd=cwd, env=env, stdout=output,
             stderr=subprocess.STDOUT, start_new_session=True) as child:
         try:
             return child.wait(timeout=300)
@@ -224,6 +225,10 @@ def write_html(results):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--modelos-reais", action="store_true",
+                        help="Executar também PaddleOCR e Whisper com fala em português e silêncio.")
+    args = parser.parse_args()
     build = ROOT / "build"
     build.mkdir(exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -240,6 +245,12 @@ def main():
     version = re.search(r"^go (\S+)", (ROOT / "go.mod").read_text(), re.MULTILINE)[1]
     go = env.get("KYARA_GO", GO_HOME / "toolchains" / f"go{version}/bin/go")
     python = env.get("KYARA_PYTHON", CLOUD / "venv/bin/python")
+    if args.modelos_reais:
+        # A central usa um cache descartável. O Whisper reaproveita os pesos já baixados.
+        cache = Path(env.get("XDG_CACHE_HOME", Path.home() / ".cache"))
+        env.setdefault("HF_HOME", str(cache / "huggingface"))
+        env.update(PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK="True", OMP_NUM_THREADS="1",
+                   OPENBLAS_NUM_THREADS="1")
     env.setdefault("GOPATH", str(GO_HOME / "work"))
     env.setdefault("GOCACHE", str(GO_HOME / "cache"))
     env.setdefault("NODE_PATH", str(CLOUD / "ui/node_modules"))
@@ -252,7 +263,7 @@ def main():
 
     failed = []
 
-    def check(name, command=None):
+    def check(name, command=None, cwd=ROOT):
         log = results / f"{name}.log"
         print(f"Executando {name}…", flush=True)
         try:
@@ -261,7 +272,7 @@ def main():
             elif name == "midias":
                 check_media(ROOT, log, record)
             else:
-                code = run(command, env, log)
+                code = run(command, env, log, cwd)
                 if name == "go-test" and not summarize_go(log, record) and not code:
                     raise RuntimeError("nenhum teste Go passou")
                 if name in ("ocr", "render_daily"):
@@ -288,9 +299,18 @@ def main():
             check("http")
             check("interface", ["node", "checks/ui.cjs"])
         for suite in ("look", "archive_look", "rio", "history", "process", "reader", "ocr", "obs", "render_daily"):
-            check(suite, [python, f"checks/{suite}_test.py"])
+            command = [python, f"checks/{suite}_test.py"]
+            if suite == "ocr" and args.modelos_reais:
+                command.append("--real")
+            check(suite, command)
+        if args.modelos_reais:
+            # O validador também atende ao perfil instalado no Windows e importa o motor do diretório atual.
+            interpreter = shutil.which(python) or python
+            check("voz", [os.path.abspath(interpreter), ROOT / "checks/validar_windows.py", "voz"],
+                  cwd=ROOT / "motor")
 
-    record("Escopo · perfil manual, OCR sintético e OBS simulado")
+    modelos = "PaddleOCR e Whisper com fala sintética e silêncio" if args.modelos_reais else "OCR sintético"
+    record(f"Escopo · perfil manual, {modelos} e OBS simulado")
     record("Não executados · encerramento da árvore de processos no Windows e transmissão com OBS real")
     record("Falhas · " + (", ".join(failed) if failed else "nenhuma"))
     print(f"Relatório HTML em {write_html(results)}", flush=True)

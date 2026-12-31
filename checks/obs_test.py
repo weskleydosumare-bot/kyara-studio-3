@@ -311,9 +311,13 @@ def contrato_da_reprise():
         for i, number in enumerate(row['Numbers'], 1):
             prizes.append(dict(Prize=i, Number=number, Origin='OCR', Reader=recording['channel']))
             expected[row['Name'], i] = number
-        rounds.append(dict(Name=row['Name'], Day=recording['day'], Prizes=prizes))
-    proof = dict(Rounds=rounds, Streaming=False, Recording=False)
+        rounds.append(dict(Name=row['Name'], Time=row['Time'], Day=recording['day'], Prizes=prizes))
+    proof = dict(Scene=SCENES['resultados'], Rounds=rounds, Streaming=False, Recording=False)
     verify_capture(proof, recording, expected)
+    with TestCase().assertRaisesRegex(RuntimeError, 'cena'):
+        verify_capture(dict(proof, Scene=SCENES['espera']), recording, expected)
+    with TestCase().assertRaisesRegex(RuntimeError, 'horários'):
+        verify_capture(dict(proof, Rounds=[rounds[0], dict(rounds[1], Time='17:20')]), recording, expected)
     with TestCase().assertRaisesRegex(RuntimeError, 'gravando'):
         verify_capture(dict(proof, Recording=True), recording, expected)
     # A contagem continua em 14 com o mesmo canal, mas o último prêmio se repete.

@@ -244,6 +244,11 @@ def confirm_outage(url, token):
 
 
 def verify_capture(proof, recording, expected):
+    if proof["Scene"] != PROGRAM:
+        raise RuntimeError("O Guardian capturou uma cena diferente do Programa de resultados.")
+    slots = Counter((slot["Name"], slot["Time"]) for slot in proof["Rounds"])
+    if slots != Counter((slot["Name"], slot["Time"]) for slot in recording["rounds"]):
+        raise RuntimeError("As rodadas ou horários da captura divergem do gabarito.")
     prizes = [(slot, prize) for slot in proof["Rounds"] for prize in slot["Prizes"]]
     actual = Counter((slot["Day"], slot["Name"], p["Prize"], p["Number"]) for slot, p in prizes)
     wanted = Counter((recording["day"], name, i, n) for (name, i), n in expected.items())
@@ -398,6 +403,8 @@ def run(manifest, report):
                     cut = await_value("prévia indisponível e OBS desconectado", lost, 60, processes)
                     report["durante_a_queda"] = {"previa_disponivel": False, "obs": cut.get("obs"),
                                                 "leitor": cut.get("youtube")}
+                    if cut.get("obs", "").startswith("Verifique as fontes"):
+                        raise RuntimeError("A interrupção do WebSocket foi atribuída às fontes do OBS.")
                     proxy.enable("central", False)
                     confirm_outage(motor.url, token)
                     report["etapas"].append("central inacessível pelo proxy")
