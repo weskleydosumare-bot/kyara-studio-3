@@ -12,10 +12,11 @@ import tempfile
 import time
 from urllib.request import Request, urlopen
 import xml.etree.ElementTree as ET
+from zoneinfo import ZoneInfo
 
 
 PACKAGE = "br.com.kyara.studio3"
-BRASILIA = dt.timezone(dt.timedelta(hours=-3))
+BRASILIA = ZoneInfo("America/Sao_Paulo")
 RENDER_STATE = "https://kiara-android-online.onrender.com/v1/state"
 
 
@@ -85,17 +86,72 @@ def render_connected():
              seconds=42)
 
 
-def render_prize_visible(prizes):
-    # Cada cartão de showRender contém o título, a data e as duplas posição/número.
-    # Exija que rótulo, posição e valor pertençam à mesma rodada da resposta.
+def render_time(stamp):
+    if not isinstance(stamp, str):
+        return None
+    try:
+        at = dt.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return at.astimezone(BRASILIA) if at.tzinfo else None
+
+
+def render_cards(source):
+    """Selecione os cartões de showRender antes de consultar a tela do aparelho."""
+    # O ensaio roda fora do ambiente do coletor, sem lxml.
+    def identity(game, at):
+        if at is None:
+            raise ValueError("Retirada do Render sem horário válido.")
+        return (game, at.date(), at.hour) if game in ("rio", "look") else (game, at)
+
+    blocked = {identity(game, render_time(stamp)) for game, stamp in source.get("withdrawals") or []}
+    live, history = [], []
+    for rows, cards in ((source["live"], live), (source["history"], history)):
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            game = row.get("game")
+            at = render_time(row.get("draw_at"))
+            if not at or game not in ("rio", "look", "federal"):
+                continue
+            key = identity(game, at)
+            status = (row.get("status") or "").lower()
+            if (row.get("withdrawn") or row.get("canceled") or row.get("canceled_at")
+                    or row.get("position_state") == "conflict"
+                    or (row.get("verification") or {}).get("status") == "conflito"
+                    or (row.get("publication") or {}).get("action") in ("withdraw", "retirado")
+                    or any(tag in status for tag in ("conflito", "cancelad", "retirad"))):
+                blocked.add(key)
+                continue
+            label = (row.get("label") or "").strip()
+            numbers = row.get("prizes")
+            if not label or not isinstance(numbers, list) or len(numbers) > (5 if game == "federal" else 7):
+                continue
+            prizes = [str(n) if re.fullmatch(r"[0-9]{3,5}", str(n)) else "" for n in numbers]
+            if any(prizes):
+                date = row.get("date", at.strftime("%d/%m/%Y %H:%M"))
+                cards.append((key, [label, date] if date else [label], prizes))
+
+    # Uma retirada no histórico também pode invalidar uma cópia em live.
+    def allowed(cards):
+        return [(header, prizes) for key, header, prizes in cards if key not in blocked]
+
+    return allowed(live) or allowed(history)[:1]
+
+
+def render_prize_visible(cards):
     texts = [node.get("text") for node in screen() if node.get("text")]
-    for offset, label in enumerate(texts):
-        if label not in prizes:
-            continue
-        for position, number in prizes[label]:
-            index = offset + 2 * position
-            if texts[index:index + 2] == [f"{position}º", number]:
-                return True
+    for header, prizes in cards:
+        for offset in range(len(texts)):
+            index = offset + len(header)
+            if texts[offset:index] != header:
+                continue
+            for position, number in enumerate(prizes, 1):
+                if index + 1 >= len(texts) or texts[index] != f"{position}º":
+                    break
+                if number and texts[index + 1] == number:
+                    return True
+                index += 2
     return False
 
 
@@ -115,15 +171,11 @@ def smoke(info, evidence):
     with urlopen(Request(RENDER_STATE, headers={"Accept": "application/json"}), timeout=22) as response:
         source = json.load(response)
     assert source["ready"] and source["service"] == "kiara-online"
-    rounds = source["live"] or source["history"][:1]
-    prizes = {}
-    for draw in rounds:
-        label = (draw.get("label") or "").strip()
-        for position, number in enumerate(draw.get("prizes") or [], 1):
-            if label and re.fullmatch(r"[0-9]{3,5}", str(number)):
-                prizes.setdefault(label, []).append((position, str(number)))
-    if prizes:
-        wait_for(lambda: render_prize_visible(prizes))
+    cards = render_cards(source)
+    if cards:
+        wait_for(lambda: render_prize_visible(cards))
+    else:
+        visible("Nenhum resultado disponível no Render.")
     (evidence / "android-render-sem-pc.png").write_bytes(adb("exec-out", "screencap", "-p"))
     tap("Agenda")
     visible("Agenda do Render")
@@ -224,7 +276,7 @@ def smoke(info, evidence):
                     "renderDuranteQueda": True, "reconexaoAutomatica": True, "comandosOBS": True,
                     "pareou": True, "posicoesOCR": 2, "antesDoHorario": True, "persistiu": True,
                     "historicoPC": True, "revogacao": True,
-                    "prêmiosNaTelaRender": bool(prizes)}, indent=2),
+                    "prêmiosNaTelaRender": bool(cards)}, indent=2),
         encoding="utf-8",
     )
 

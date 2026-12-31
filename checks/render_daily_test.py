@@ -5,9 +5,13 @@ import json
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
+from xml.etree.ElementTree import Element
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "motor"))
 
+import homologar_android as android
 from look import group
 from render_daily import BRASILIA, DailyResults, confirm_day, merge_state
 
@@ -46,6 +50,47 @@ def state():
     return {"schema": 1, "service": "kiara-online", "ready": True, "feed_mode": "public_readonly",
             "checked_at": "2026-12-29T23:54:30-03:00", "live": [federal], "history": [federal],
             "agenda": [agenda], "withdrawals": []}
+
+
+class AndroidScreenTest(unittest.TestCase):
+    def visible(self, source, *texts):
+        nodes = [Element("node", text=text) for text in texts]
+        with patch.object(android, "screen", return_value=nodes):
+            return android.render_prize_visible(android.render_cards(source))
+
+    def test_matches_date_and_position_in_one_card(self):
+        draw = {"game": "rio", "label": "Rio 21:20", "draw_at": "2026-12-30T00:20:00Z",
+                "prizes": ["", "0078"]}
+        source = {**state(), "live": [draw]}
+        header = ("Rio 21:20", "29/12/2026 21:20")
+        prizes = ("1º", "–––", "2º", "0078")
+        self.assertTrue(self.visible(source, *header, *prizes))
+        self.assertFalse(self.visible(source, "Rio 21:20", "28/12/2026 21:20", *prizes))
+        self.assertFalse(self.visible(source, *header, "1º", "0078"))
+        self.assertFalse(self.visible(source, *header, "Look 21:20", header[1], *prizes))
+        draw["date"] = ""
+        self.assertTrue(self.visible(source, "Rio 21:20", "", *prizes))
+
+    def test_first_visible_history_after_withdrawal(self):
+        rio = next(row for row in observed() if row["game"] == "rio")
+        original = state()
+        original["history"].append({**rio, "publication": {"action": "withdraw"}})
+        source = merge_state(original, [rio], DAY)
+        self.assertEqual(source["live"], [])
+        self.assertEqual(source["history"][0]["game"], "rio")
+        federal = original["history"][0]
+        self.assertTrue(self.visible(source, federal["label"], federal["date"], "1º", "33701"))
+        self.assertFalse(self.visible(source, rio["label"], rio["date"], "1º", RIO[0]))
+        source["live"] = [rio]
+        self.assertTrue(self.visible(source, federal["label"], federal["date"], "1º", "33701"))
+
+    def test_withdrawal_by_brasilia_hour_preserves_other_games(self):
+        rio = {"game": "rio", "label": "Rio 21:20", "draw_at": "2026-12-29T21:20:00-03:00",
+               "prizes": ["0123"]}
+        look = {**rio, "game": "look", "label": "Look 21:20"}
+        source = {**state(), "live": [rio, look], "withdrawals": [["rio", "2026-12-30T00:30:00Z"]]}
+        self.assertFalse(self.visible(source, "Rio 21:20", "29/12/2026 21:20", "1º", "0123"))
+        self.assertTrue(self.visible(source, "Look 21:20", "29/12/2026 21:20", "1º", "0123"))
 
 
 class RenderDailyTest(unittest.TestCase):
