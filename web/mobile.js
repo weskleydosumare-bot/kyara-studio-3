@@ -1,9 +1,10 @@
-import {$, esc, html} from './core.js'
+import {$, esc, html, originalMediaURL} from './core.js'
 
 let active = false
 let busy = false
 let current
 let visualDirty = false
+let bundle
 const fields = ['Paused', 'HidePrizes', 'Animate', 'OriginalMedia', 'Ambient']
 const option = value => '<option value="' + esc(value) + '">' + esc(value) + '</option>'
 
@@ -93,7 +94,7 @@ export function attachMobile(render) {
   const file = $('#original-clip').value
   video.pause()
   video.hidden = !file
-  if (file) video.src = '/media/original/' + file
+  if (file) video.src = originalMediaURL(file, bundle)
   else { video.removeAttribute('src'); video.load() }
  }
 }
@@ -106,10 +107,15 @@ export function renderMobile(state) {
   'abertura.mp4': 'Vinheta de abertura', 'encerramento.mp4': 'Vinheta de encerramento'}
  const select = $('#original-clip')
  const previous = select.value
+ const changedBundle = bundle !== visual.Bundle
+ bundle = visual.Bundle
  html(select, '<option value="">Escolha um vídeo</option>' + Object.entries(labels)
   .filter(([file]) => present.includes(file)).map(([file, title]) =>
    '<option value="' + file + '">' + title + '</option>').join(''))
- if (present.includes(previous)) select.value = previous
+ if (previous) {
+  select.value = present.includes(previous) ? previous : ''
+  if (changedBundle || !select.value) select.onchange()
+ }
  $('#original-ready').textContent = present.length ? present.length + ' mídias disponíveis neste perfil.' : 'Nenhuma mídia importada.'
 }
 

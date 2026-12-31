@@ -1,16 +1,26 @@
 <!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Kyara Studio • Central</title><link rel="stylesheet" href="/app.css"><link rel="icon" href="data:,"></head>
-<body><aside><div id="mark"></div><div class="subtitle">STUDIO 3.0</div><nav></nav>
-<div class="asidefoot"><a id="channel" target="_blank" rel="noreferrer">Abrir canal</a><button id="quit">Encerrar central</button></div></aside>
-<main><header><div><small id="date"></small><h1 id="title">Mesa de transmissão</h1></div><div class="right"><div id="clock"></div><button id="power" class="line">Pausar leitor</button></div></header>
-<div id="error" hidden></div>
+<body>
+<aside>
+ <div class="identity">
+  <div id="mark"></div><span class="subtitle">Studio <span id="version"></span></span>
+  <button type="button" id="menu" aria-expanded="false" aria-controls="navigation">Menu</button>
+ </div>
+ <div id="navigation">
+  <nav aria-label="Navegação principal"></nav>
+  <div class="asidefoot"><a id="channel" target="_blank" rel="noreferrer">Abrir canal</a><button id="quit">Encerrar central</button></div>
+ </div>
+</aside>
+<main><header><div><small id="date"></small><h1 id="title" tabindex="-1">Mesa de transmissão</h1></div>
+<div class="right"><div class="clock"><time id="clock"></time><small>Brasília</small></div><button id="power" class="line" disabled>Pausar leitor</button></div></header>
+<div id="error" role="alert" hidden></div>
 <section id="mesa">
 <div class="layout">
-<article class="preview"><div class="row"><h2><i></i> Prévia da saída</h2><a href="/tv" target="_blank">Tela cheia</a></div>
+<article class="preview"><div class="row"><h2>Prévia da saída</h2><a href="/tv" target="_blank" rel="noopener">Abrir saída</a></div>
 <div class="viewport"><iframe title="Prévia da transmissão" src="/tv"></iframe></div>
-<div class="row switch"><span id="scene-label"></span><div id="modes"><button data-scene="auto">Automático</button><button data-scene="espera">Espera</button><button data-scene="resultados">Resultados</button></div></div></article>
-<article class="schedule"><div class="row"><h2>Agenda de hoje</h2><button data-go="agenda" class="link">Editar</button></div><div id="schedule"></div><div class="schedfoot" id="agendanote"></div></article>
+<div class="row switch"><span id="scene-label"></span><div id="modes" role="group" aria-label="Cena da saída"><button data-scene="auto">Automático</button><button data-scene="espera">Espera</button><button data-scene="resultados">Resultados</button></div></div></article>
+<article class="schedule"><div class="row"><h2>Agenda de hoje</h2><button data-go="agenda" class="link">Editar agenda</button></div><div id="schedule"></div><div class="schedfoot" id="agendanote"></div></article>
 </div>
 <div class="statuses" id="status"></div>
 <article class="try"><div><h2>Ensaio local</h2><p>Veja um exemplo sem enviar dados ao OBS ou ao histórico.</p></div><div class="buttons"><button data-try="espera">Espera</button><button data-try="resultados">Resultados</button><button data-try="bingo" class="gold">★ BINGO</button></div></article>
@@ -28,7 +38,7 @@
 <p id="pick-save-status" role="status" data-state="normal">Carregando a lista de hoje…</p>
 <div class="buttons"><button id="pick-undo" type="button" disabled>Desfazer última alteração</button>
 <button id="pick-reload" type="button" hidden>Usar lista salva</button>
-<a class="pick-open" href="/tv" target="_blank" rel="noopener">Abrir transmissão ↗</a></div>
+<a class="pick-open" href="/tv" target="_blank" rel="noopener">Abrir transmissão</a></div>
 <details class="pick-details"><summary>Formatos reconhecidos</summary>
 <p>Um valor por linha ou vários separados por espaços e vírgulas. Um cabeçalho define a seção seguinte; uma linha em branco encerra a seção.</p>
 <dl class="pick-formats"><dt>Milhar, centena e dezena</dt><dd><code>0784, 087, 22</code></dd><dt>Grupo ou animal</dt><dd><code>G22</code> ou <code>Tigre</code></dd><dt>Dupla ou terno de dezenas</dt><dd><code>05 + 22</code> ou <code>02 + 04 + 25</code></dd><dt>Dupla de passe</dt><dd><code>Dupla de passe 02-22</code></dd><dt>Terno de grupos</dt><dd><code>TG 02-07-25</code></dd><dt>Milhar e centena</dt><dd><code>Milhar e centena 0784</code></dd><dt>Destino</dt><dd><code>RIO</code>, <code>LOOK 09:20</code>, <code>FEDERAL</code> ou <code>PT</code></dd></dl>
@@ -56,9 +66,25 @@
 <label>Rodada<select id="pick-round-filter"></select></label></div><div id="picks"></div></details></article>
 <details class="pick-details pick-history"><summary>Histórico de alterações</summary><div id="pick-history"></div></details>
 </div></div></section>
-<section id="agenda" hidden><div class="layout"><article><h2>Horários de divulgação</h2><p>A tela muda dez minutos antes do primeiro horário da dupla e volta à espera trinta minutos depois do último. Quando a live segue em apuração, o placar continua visível. O Rio segue os horários dos seis canais. A LOOK usa a grade de Goiás e os horários indicados nos títulos. Os horários sem anúncio aparecem como estimativa.</p><div id="list"></div></article>
-<article><h2>Ajustar uma rodada</h2><p>Use a mesma sigla do canal para substituir um horário. Ajustes manuais têm prioridade.</p>
-<form id="plan"><label>Dia<select id="which"></select></label><label>Sigla<input required maxlength="16" id="name" placeholder="Ex. PPT"></label><label>Divulgação<input id="hour" type="time" required></label><button class="primary">Salvar horário</button></form></article></div></section>
+<section id="agenda" hidden><div class="layout">
+ <article>
+  <div class="row"><h2>Horários de divulgação</h2>
+   <div class="segmented" role="group" aria-label="Dia da agenda">
+    <button data-day="today" aria-pressed="true">Hoje</button><button data-day="tomorrow" aria-pressed="false">Amanhã</button>
+   </div>
+  </div>
+  <p id="agenda-date"></p>
+  <div id="list"></div>
+  <details><summary>Como funcionam os horários</summary>
+   <p>A tela muda dez minutos antes do primeiro horário da dupla e volta à espera trinta minutos depois do último. Quando a live segue em apuração, o placar continua visível. O Rio segue os horários dos seis canais. A LOOK usa a grade de Goiás e os horários indicados nos títulos. Os horários sem anúncio aparecem como estimativa.</p>
+  </details>
+ </article>
+ <article class="plan-card"><h2 id="plan-title">Ajustar uma rodada</h2><p>Escolha uma rodada da lista ou digite uma sigla. Os horários manuais têm prioridade.</p>
+  <form id="plan"><label>Dia<select id="which" required></select></label><label>Sigla<input required maxlength="16" id="name" placeholder="Ex. PPT"></label><label>Divulgação<input id="hour" type="time" required></label>
+   <div class="buttons"><button class="primary">Salvar horário</button><button id="cancel-plan" type="button" hidden>Cancelar</button></div>
+  </form>
+ </article>
+</div></section>
 <section id="resultados" hidden><div class="layout"><article><h2>Resultados do dia</h2><div id="review"></div><div id="history"></div></article><article>
 <h2>Conferência manual</h2><p>Publique uma posição que faltou ou corrija um número depois de conferir a fonte.</p>
 <form id="publish"><label>Rodada<select id="round" required></select></label>
@@ -144,7 +170,7 @@
 </div>
 </section>
 <section id="atualizacao" hidden><div class="guardian-columns">
- <article><h2>Atualizações oficiais</h2><p>Versão instalada <strong id="atualizacao-instalada">3.0.4</strong></p>
+ <article><h2>Atualizações oficiais</h2><p>Versão instalada <strong id="atualizacao-instalada">…</strong></p>
   <div class="buttons"><button type="button" class="primary" id="atualizacao-verificar">Verificar atualizações</button><button type="button" id="atualizacao-instalar" hidden>Baixar e instalar</button><a id="atualizacao-github" href="https://github.com/weskleydosumare-bot/kyara-studio-3/releases" target="_blank" rel="noreferrer">Abrir versões no GitHub</a></div>
   <p id="atualizacao-status" role="status"></p></article>
  <article><h2>Conferir uma atualização recebida</h2><p>Use o executável e o arquivo SHA512.txt da mesma entrega. O perfil mantém seus resultados e ajustes.</p>
@@ -170,7 +196,8 @@
 <label class="check"><input type="checkbox" id="Switch">Alternar cenas da Kyara automaticamente</label>
 <label class="check"><input type="checkbox" id="Startup">Iniciar a Kyara com o Windows</label>
 <p>Ative o WebSocket no OBS. Ao conectar, a Kyara prepara e seleciona a cena adequada quando a troca automática está ligada. A Kyara não inicia a transmissão.</p><div id="obsstatus"></div><p id="media-status"></p>
-</article></div><button class="primary">Salvar configurações</button></form>
+</article></div>
+<div class="buttons"><button class="primary">Salvar configurações</button><button type="button" id="discard-prefs" hidden>Descartar alterações</button><span id="prefs-status" role="status"></span></div></form>
 <article id="music-card"><h2>Música da espera</h2>
 <p>Adicione uma faixa do seu computador. Quando ativada, ela toca em repetição na espera do OBS e pausa durante os resultados.</p>
 <div class="music-controls">
@@ -181,6 +208,28 @@
 <div class="buttons"><button class="primary" id="music-save" disabled>Salvar áudio</button><button type="button" id="music-listen" disabled>Ouvir aqui</button><button type="button" id="music-remove" disabled>Remover faixa</button></div>
 <audio id="music-preview" controls preload="none" hidden></audio>
 </form></div></article></section>
+<section id="midias" hidden>
+ <div class="layout">
+  <article class="media-panel">
+   <div class="row"><h2>Prévia local</h2><button class="link" id="clear-media" hidden>Limpar</button></div>
+   <div id="media-stage"></div>
+   <p id="media-message" role="status"></p>
+   <dl id="media-info" hidden></dl>
+  </article>
+  <article>
+   <h2>Escolher mídia</h2>
+   <label for="media-library">Mídias da central</label>
+   <select id="media-library"><option value="">Selecione uma mídia</option></select>
+   <label id="media-drop">
+    <input id="media-file" type="file" accept=".png,.jpg,.jpeg,.webp,.wav,.mp3,.mp4,.webm" aria-label="Escolher arquivo">
+    <span>Escolher arquivo</span>
+    ou solte um arquivo aqui
+    <small>PNG, JPG, WebP, WAV, MP3, MP4 ou WebM</small>
+   </label>
+   <p>Arquivos locais são analisados apenas neste navegador.</p>
+  </article>
+ </div>
+</section>
 <section id="mobile" hidden>
 <div class="twocol">
  <article><h2>Conectar Android</h2>

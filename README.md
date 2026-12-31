@@ -45,6 +45,10 @@ ISCC.exe /DReserveOCR=1 installer\Kyara-Studio-3.iss
 | http://127.0.0.1:18863/espera | Espera |
 | http://127.0.0.1:18863/resultados | Resultados |
 
+Em telas pequenas, abra **Menu** para escolher uma seção. Em **Agenda**, escolha **Hoje** ou **Amanhã** e use **Ajustar** na rodada desejada. **Remover** desfaz o horário manual e libera a programação automática. Em **OBS e ajustes**, as edições pendentes permanecem durante a troca de seção até salvar ou descartar. A escolha de canal continua imediata.
+
+Em **Analisar mídias**, escolha um item da central ou solte um arquivo PNG, JPG, WebP, WAV, MP3, MP4 ou WebM. A prévia mostra dimensões, orientação ou duração conforme o tipo. Arquivos selecionados no computador ficam no navegador. Para colocar uma faixa na transmissão, use **OBS e ajustes → Música da espera**.
+
 O OBS recebe a saída gráfica em fontes Navegador. A fonte de texto GDI+ `Texto_Resultado` recebe o prêmio mais recente. Ao criar essa fonte, a Kyara a mantém oculta para evitar sobreposição ao placar. A central não inicia uma transmissão pública.
 
 A faixa inferior do Programa exibe os primeiros prêmios publicados no dia, com horário, rodada, número e bicho. A faixa começa pelos registros mais recentes e passa pelos demais quando a lista excede a largura disponível. Durante a apuração, o Programa consulta os resultados em intervalos mais curtos.
@@ -154,6 +158,8 @@ Em **Atualização**, a Kyara consulta as versões estáveis do GitHub. **Baixar
 Para uma entrega do GitHub Actions, selecione `Kyara-Studio-3.exe` e o `SHA512.txt` do mesmo ZIP. A tela confere o executável no navegador e libera **Instalar e reabrir**. A conferência antiga por SHA-256 continua disponível para entregas em formato legado.
 
 ## Testes
+
+Na nuvem Linux preparada para o projeto, execute `python3 checks/homologar_cloud.py` na raiz. O script compila a central, verifica Go e HTTP e roda a interface no Chromium e as suítes Python com OCR sintético e OBS simulado. O ensaio de interface usa a porta local 18876 e um perfil descartável. Cada execução registra o resultado e os logs em `build/homologacao-*/` e retorna código 1 se alguma etapa falhar.
 
 Para os testes Python em desenvolvimento, use um ambiente virtual separado com Python 3.11. O servidor de ensaio do OBS usa o pacote de desenvolvimento websockets.
 

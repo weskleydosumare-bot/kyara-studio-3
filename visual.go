@@ -104,13 +104,42 @@ func importOriginalAPK(dir string, data []byte) (string, []string, error) {
 	digest := sha256.Sum256(data)
 	bundle := hex.EncodeToString(digest[:])
 	target := filepath.Join(media, bundle)
-	if _, err = os.Stat(target); errors.Is(err, os.ErrNotExist) {
+	info, err := os.Lstat(target)
+	if errors.Is(err, os.ErrNotExist) {
 		err = os.Rename(staged, target)
+	} else if err == nil {
+		if !info.IsDir() {
+			return "", nil, errors.New("Pasta de mídia do APK inválida")
+		}
+		err = repairOriginalMedia(staged, target, present)
 	}
 	if err != nil {
 		return "", nil, err
 	}
 	return bundle, present, nil
+}
+
+// A pasta identifica o APK, mas arquivos locais podem ter sido apagados ou
+// danificados. Preserve os arquivos íntegros que já estejam em reprodução.
+func repairOriginalMedia(staged, target string, present []string) error {
+	for _, name := range present {
+		source := filepath.Join(staged, name)
+		destination := filepath.Join(target, name)
+		expected, err := os.ReadFile(source)
+		if err != nil {
+			return err
+		}
+		info, err := os.Lstat(destination)
+		if err == nil && info.Mode().IsRegular() && info.Size() == int64(len(expected)) {
+			if data, err := os.ReadFile(destination); err == nil && bytes.Equal(data, expected) {
+				continue
+			}
+		}
+		if err := os.Rename(source, destination); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Studio) visualAPI(w http.ResponseWriter, r *http.Request) {
@@ -183,7 +212,8 @@ func (s *Studio) serveOriginal(w http.ResponseWriter, r *http.Request) {
 	bundle := s.Visual.Bundle
 	present := slices.Contains(s.Visual.Present, name)
 	s.Unlock()
-	if !known || !present || !validDigest(bundle, 32) {
+	version := r.URL.Query().Get("v")
+	if !known || !present || !validDigest(bundle, 32) || (version != "" && version != bundle) {
 		http.NotFound(w, r)
 		return
 	}

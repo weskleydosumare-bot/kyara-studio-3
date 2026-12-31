@@ -79,6 +79,29 @@ class RenderDailyTest(unittest.TestCase):
         self.assertEqual(patched["live"][0]["prizes"], ["1234", *RIO[1:]])
         self.assertEqual(patched["withdrawals"], original["withdrawals"])
 
+    def test_history_withdrawal_overrides_stale_live_and_daily_results(self):
+        rows = observed()
+        rio = next(row for row in rows if row["game"] == "rio")
+        original = state()
+        withdrawn = {**rio, "publication": {"action": "withdraw"}}
+        original["history"].append(withdrawn)
+        original["live"].append(rio)
+        snapshot = merge_state(original, rows, DAY)
+        self.assertEqual([row["game"] for row in snapshot["live"]], ["look"])
+        self.assertEqual([row for row in snapshot["history"] if row["game"] == "rio"], [withdrawn])
+        self.assertEqual(merge_state(snapshot, rows, DAY), snapshot)
+
+    def test_withdrawal_blocks_existing_coruja_even_if_minutes_differ(self):
+        rio = next(row for row in observed() if row["game"] == "rio")
+        coruja = {**rio, "draw_at": "2026-12-29T21:20:00-03:00"}
+        original = state()
+        original["history"].append(coruja)
+        original["live"].append(coruja)
+        original["withdrawals"] = [["rio", "2026-12-30T00:30:00Z"]]
+        snapshot = merge_state(original, [coruja, rio], DAY)
+        self.assertEqual(snapshot["live"], [rio])
+        self.assertNotIn(coruja, snapshot["history"])
+
     def test_keeps_consensus_through_an_outage_and_rolls_over_in_brasilia(self):
         instant = datetime(2026, 12, 30, 1, 25, tzinfo=timezone.utc)
         polls = iter([observed(), [], []])

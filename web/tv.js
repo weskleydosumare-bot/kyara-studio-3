@@ -1,4 +1,4 @@
-import {$,brand,state,animals,esc,pad,date,face as defaultFace,key,time,guess,count,html,cycle,picksPage,partner} from './core.js'
+import {$,brand,state,animals,esc,pad,date,face as defaultFace,key,time,guess,count,html,cycle,picksPage,partner,originalMediaURL} from './core.js'
 const demo=new URLSearchParams(location.search).get('ensaio');
 const path=location.pathname;
 const requested=new URLSearchParams(location.search).get('rodada');
@@ -47,7 +47,7 @@ player.addEventListener('error',()=>{
 player.addEventListener('playing',()=>{$('#portrait').hidden=false})
 const waitingAudio=$('#wait-music'), obsOutput=!!window.obsstudio&&!demo&&!requested
 let original = {}
-const originalURL = name => '/media/original/' + name + '?v=' + encodeURIComponent(original.Bundle || '')
+const originalURL = name => originalMediaURL(name, original.Bundle)
 function face(group) {
  const file = 'animal-' + pad(group) + '.png'
  if (!original.OriginalMedia || !original.Present?.includes(file)) return defaultFace(group)

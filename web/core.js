@@ -2,6 +2,7 @@ export const $=s=>document.querySelector(s);
 export const animals=['','Avestruz','Águia','Burro','Borboleta','Cachorro','Cabra','Carneiro','Camelo','Cobra','Coelho','Cavalo','Elefante','Galo','Gato','Jacaré','Leão','Macaco','Porco','Pavão','Peru','Touro','Tigre','Urso','Veado','Vaca'];
 export const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const pad=n=>String(n).padStart(2,'0');
+export const originalMediaURL=(name,bundle)=>'/media/original/'+encodeURIComponent(name)+'?v='+encodeURIComponent(bundle||'')
 export const face=g=>`<img class="face" src="/bichos/${pad(g)}.png" alt="${animals[+g]}">`;
 export const date=d=>d.split('-').reverse().join('/');
 export const key=a=>a.Day+'/'+a.Name;
