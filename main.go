@@ -46,6 +46,8 @@ type Action struct {
 	Schedule                                              []Slot
 	LiveRounds                                            []Slot
 	Result                                                Result
+	ExpectedNumber                                        *string
+	ExpectedPending                                       *string
 	Archive                                               []Result
 }
 
@@ -114,6 +116,10 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 		http.Error(w, "Identificação da live inválida.", 400)
 		return
 	}
+	// Guarde o perfil até a gravação terminar. Alterações no meio de uma lista
+	// usam uma cópia para que a versão anterior possa ser restaurada.
+	previous := s.Data
+	previousLast, previousConflict := s.last, s.conflict
 	persist := false
 	var err error
 	if worker {
@@ -131,7 +137,6 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 				http.Error(w, "Rodadas da live inválidas.", 409)
 				return
 			}
-			s.liveRounds = a.LiveRounds
 		}
 		if a.Rank != nil {
 			if a.Key != "rank"+a.Rank.Region || !s.acceptRanking(*a.Rank, now) {
@@ -191,6 +196,10 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 			s.last = a.Last
 		}
 		if a.Archive != nil {
+			if s.previewID != "" {
+				http.Error(w, "Aguarde o fim da captura para recuperar o arquivo.", http.StatusConflict)
+				return
+			}
 			if a.Key != "archiveLook" || a.Result.Prize != 0 || len(a.Schedule) != 0 || len(a.Archive) != 7 || !s.Settings.Running {
 				http.Error(w, "Arquivo de resultados inválido.", http.StatusConflict)
 				return
@@ -198,11 +207,6 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 			if _, err = s.archiveLook(a.Archive, now); err != nil {
 				http.Error(w, err.Error(), http.StatusConflict)
 				return
-			}
-		}
-		for _, slot := range a.Schedule {
-			if slot.Day >= day(now) && slot.Day <= day(now.AddDate(0, 0, 1)) {
-				persist = s.slot(slot) || persist
 			}
 		}
 		if a.Result.Prize > 0 && s.Settings.Running {
@@ -245,12 +249,20 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 				ok, err = s.recordPrize(a.Result, now, repair, live && ocr)
 				persist = persist || ok
 				if ok && repair {
-					s.Pending = slices.DeleteFunc(s.Pending, func(v Review) bool {
+					s.Pending = slices.DeleteFunc(slices.Clone(s.Pending), func(v Review) bool {
 						return v.Result.key() == a.Result.key() && v.Result.Prize == a.Result.Prize
 					})
 				}
 				if ok && a.Result.Origin != "Arquivo do canal" {
 					s.last = fmt.Sprintf("%s · %dº · %s", a.Result.Name, a.Result.Prize, a.Result.Number)
+				}
+			}
+		}
+		if err == nil && len(a.Schedule) > 0 {
+			s.Schedule = slices.Clone(s.Schedule)
+			for _, slot := range a.Schedule {
+				if slot.Day >= day(now) && slot.Day <= day(now.AddDate(0, 0, 1)) {
+					persist = s.slot(slot) || persist
 				}
 			}
 		}
@@ -284,7 +296,7 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 		case "remove":
 			for i, g := range s.Guesses {
 				if g.ID == a.ID {
-					s.Guesses = append(s.Guesses[:i], s.Guesses[i+1:]...)
+					s.Guesses = slices.Delete(slices.Clone(s.Guesses), i, i+1)
 					persist = true
 					break
 				}
@@ -296,56 +308,19 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 			if !a.Slot.valid() || a.Slot.Day < day(now) || a.Slot.Day > day(now.AddDate(0, 0, 1)) {
 				err = errors.New("Escolha hoje ou amanhã e um horário válido.")
 			} else {
+				s.Schedule = slices.Clone(s.Schedule)
 				persist = s.slot(a.Slot)
 			}
 		case "unslot":
 			for i, x := range s.Schedule {
 				if x.key() == a.Focus && x.Source == "Manual" {
-					s.Schedule = append(s.Schedule[:i], s.Schedule[i+1:]...)
+					s.Schedule = slices.Delete(slices.Clone(s.Schedule), i, i+1)
 					persist = true
 					break
 				}
 			}
-		case "accept", "discard":
-			for i, q := range s.Pending {
-				if q.Result.key() != a.Focus || q.Result.Prize != a.Result.Prize {
-					continue
-				}
-				if a.Op == "accept" {
-					v := q.Result
-					v.Origin = "Conferência manual"
-					_, err = s.record(v, now, true)
-					if err != nil {
-						break
-					}
-				}
-				s.Pending = append(s.Pending[:i], s.Pending[i+1:]...)
-				persist = true
-				break
-			}
-		case "result":
-			a.Result.Origin = "Operador"
-			var found bool
-			for _, x := range s.agenda(now) {
-				if x.key() == a.Focus {
-					a.Result.Slot = x
-					found = true
-				}
-			}
-			if !found {
-				err = errors.New("Selecione uma rodada de hoje.")
-			} else {
-				persist, err = s.record(a.Result, now, a.Replace)
-				if err == nil {
-					for i, q := range s.Pending {
-						if q.Result.key() == a.Focus && q.Result.Prize == a.Result.Prize {
-							s.Pending = append(s.Pending[:i], s.Pending[i+1:]...)
-							persist = true
-							break
-						}
-					}
-				}
-			}
+		case "accept", "discard", "result":
+			persist, err = s.manualResult(a, now)
 		case "scene":
 			switch a.Scene {
 			case "auto", "espera", "resultados":
@@ -427,11 +402,6 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 			err = s.savePreferences(v)
 		case "power":
 			s.Settings.Running = !s.Settings.Running
-			s.liveRounds = nil
-			s.liveCapture = liveCapture{}
-			if s.workerReady != 0 {
-				s.workerReady = now.UnixMilli()
-			}
 			persist = true
 		case "retry":
 			select {
@@ -450,6 +420,8 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 	}
 	if persist {
 		if e := s.save(); e != nil {
+			s.Data = previous
+			s.last, s.conflict = previousLast, previousConflict
 			err = errors.New("Não foi possível gravar os dados no perfil do Windows.")
 		}
 	}
@@ -458,6 +430,9 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 		return
 	}
 	if worker {
+		if a.LiveRounds != nil {
+			s.liveRounds = a.LiveRounds
+		}
 		if a.Ack {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -476,13 +451,75 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 			text = ""
 		}
 		resume, completed := s.liveRecovery(now, z.Schedule)
-		json.NewEncoder(&body).Encode(map[string]any{"prefs": s.Settings, "captureID": s.captureID, "password": s.password,
+		json.NewEncoder(&body).Encode(map[string]any{"prefs": s.Settings, "captureID": s.captureID, "previewID": s.previewID, "password": s.password,
 			"scene": z.Scene, "stage": z.Stage, "mode": z.Mode, "proofEnabled": !s.manual && !suppressed, "focus": z.Focus, "pair": z.Pair, "latest": latest, "text": text, "textSuppressed": suppressed,
 			"day": z.Day, "slots": z.Schedule, "results": z.Results, "now": z.Now, "resumeLive": resume, "completedLive": completed})
 	} else {
+		if a.Op == "power" {
+			s.liveRounds = nil
+			s.liveCapture = liveCapture{}
+			if s.workerReady != 0 {
+				s.workerReady = now.UnixMilli()
+			}
+		}
 		json.NewEncoder(&body).Encode(s.state(now))
 	}
 }
+
+func (s *Studio) manualResult(a Action, now time.Time) (bool, error) {
+	if a.ExpectedNumber != nil {
+		current := ""
+		for _, saved := range s.Results {
+			if saved.key() == a.Focus && saved.Prize == a.Result.Prize {
+				current = saved.Number
+				break
+			}
+		}
+		if current != *a.ExpectedNumber {
+			return false, errors.New("O resultado mudou. Confira o número publicado antes de continuar.")
+		}
+	}
+	pending := slices.IndexFunc(s.Pending, func(q Review) bool {
+		return q.Result.key() == a.Focus && q.Result.Prize == a.Result.Prize
+	})
+	proposed := ""
+	if pending >= 0 {
+		proposed = s.Pending[pending].Result.Number
+	}
+	if a.Op == "result" {
+		if a.ExpectedPending != nil && proposed != *a.ExpectedPending {
+			return false, errors.New("A pendência mudou. Confira a proposta antes de publicar.")
+		}
+		schedule := s.agenda(now)
+		index := slices.IndexFunc(schedule, func(slot Slot) bool { return slot.key() == a.Focus })
+		if index < 0 {
+			return false, errors.New("Selecione uma rodada de hoje.")
+		}
+		a.Result.Slot = schedule[index]
+		a.Result.Origin = "Operador"
+	} else {
+		if pending < 0 || a.Result.Number != "" && a.Result.Number != proposed {
+			return false, errors.New("A pendência mudou ou já foi resolvida. Confira a lista de resultados.")
+		}
+		a.Result = s.Pending[pending].Result
+		a.Result.Origin = "Conferência manual"
+		a.Replace = true
+	}
+	changed := false
+	if a.Op != "discard" {
+		var err error
+		changed, err = s.record(a.Result, now, a.Replace)
+		if err != nil {
+			return false, err
+		}
+	}
+	if pending >= 0 {
+		s.Pending = slices.Delete(slices.Clone(s.Pending), pending, pending+1)
+		changed = true
+	}
+	return changed, nil
+}
+
 func validCrop(c [4]float64) bool {
 	return c == [4]float64{} || c[0] >= 0 && c[1] >= 0 && c[2] >= 0.03 && c[3] >= 0.03 && c[0]+c[2] <= 1.00001 && c[1]+c[3] <= 1.00001
 }

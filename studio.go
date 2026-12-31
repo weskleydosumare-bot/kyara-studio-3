@@ -16,7 +16,7 @@ import (
 	_ "time/tzdata"
 )
 
-const version = "3.0.6"
+const version = "3.0.7"
 const handle = "@BomPalpiteOficial"
 
 const (
@@ -574,6 +574,7 @@ func (s *Studio) recordPrize(r Result, now time.Time, replace, live bool) (bool,
 			if r.FirstAt == 0 {
 				r.FirstAt = v.At
 			}
+			s.Results = slices.Clone(s.Results)
 			s.Results[i] = r
 			s.conflict = ""
 			return true, nil

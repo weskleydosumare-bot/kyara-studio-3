@@ -74,11 +74,15 @@ async function checkPanel(page,waitingClip){
  const info=page.locator('#media-info')
  await page.selectOption('#media-library','/bingo.wav')
  await info.getByText('WAV',{exact:true}).waitFor()
+ for(const detail of ['00:01,6','2 · Estéreo','48.000 Hz','16 bits','300,04 KB']){
+  assert.ok(await info.getByText(detail,{exact:true}).isVisible(),detail)
+ }
  assert.ok(await page.locator('#media-stage audio').evaluate(el=>el.duration>0))
  await page.selectOption('#media-library','/bichos/01.png')
  await info.getByText('Dimensões').waitFor()
  await page.setInputFiles('#media-file',{name:'ensaio.webm',mimeType:'video/webm',buffer:waitingClip})
  await info.getByText('32 × 40 px').waitFor()
+ assert.ok(await info.getByText('4:5',{exact:true}).isVisible())
  await page.locator('#media-stage video').evaluate(el=>{el.muted=true;el.loop=true;return el.play()})
  await page.click('#menu')
  await page.click('nav [data-go="mesa"]')
@@ -88,11 +92,115 @@ async function checkPanel(page,waitingClip){
  await page.setInputFiles('#media-file',{name:'danificado.png',mimeType:'image/png',buffer:Buffer.from('falha')})
  await page.waitForSelector('#media-message[data-error]')
  assert.equal(await info.isVisible(),false)
+ assert.equal(await page.locator('#media-stage > *').count(),0)
+ assert.equal(await page.inputValue('#media-file'),'')
+ await page.click('#clear-media')
+ const header=fs.readFileSync(path.join(__dirname,'../web/bingo.wav')).subarray(0,44)
+ await page.setInputFiles('#media-file',{name:'cortado.wav',mimeType:'audio/wav',buffer:header})
+ await page.waitForSelector('#media-message[data-error]')
+ assert.equal(await info.isVisible(),false)
+ assert.equal(await page.locator('#media-stage > *').count(),0)
  await page.click('#clear-media')
  assert.equal(await page.locator('#media-stage video,#media-stage img,#media-stage audio').count(),0)
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390)
  await page.setViewportSize({width:1366,height:768})
  console.log('Menu compacto, edição de ajustes e agenda, prévias locais e mídia inválida OK')
+}
+async function checkResults(context,initial){
+ const page=await context.newPage()
+ const failures=[]
+ page.on('pageerror',error=>failures.push(error.message))
+ page.setDefaultTimeout(6000)
+ const {Day,Schedule}=initial
+ const today=Schedule.filter(slot=>slot.Day===Day)
+ const tomorrow=Schedule.find(slot=>slot.Day!==Day).Day
+ const pt=today.find(slot=>slot.Name==='PT')
+ const look=today.find(slot=>slot.Name==='LOOK 14')
+ const focus=Day+'/LOOK 14'
+ const saved={...look,Prize:2,Number:'0289',Group:23,Origin:'LOOK'}
+ const incoming={...look,Prize:2,Number:'0259',Origin:'OCR'}
+ const mock={...initial,Results:[{...pt,Prize:1,Number:'0013',Group:4,Origin:'Operador'},saved],
+  Pending:[{Result:incoming,Note:'Verificar leitura'}]}
+ const actions=[]
+ await page.route('**/api/state',route=>route.fulfill({json:mock}))
+ await page.route('**/api/action',route=>{
+  actions.push(route.request().postDataJSON())
+  return route.fulfill({json:mock})
+ })
+ try{
+  await page.goto(base+'/#mesa')
+  await page.click('#error [data-go="resultados"]')
+  await page.waitForSelector('[data-decision=accept]')
+  assert.ok(await page.isHidden('#error'))
+  assert.match(await page.innerText('#review'),/0289[\s\S]*0259/)
+  assert.equal(await page.locator('#history .result-group').count(),2)
+  await page.selectOption('#result-filter',focus)
+  assert.equal(await page.locator('#history .result-line').count(),1)
+  assert.equal(await page.getAttribute('#history a','href'),'/tv?rodada=LOOK%2014')
+  const download=page.waitForEvent('download')
+  await page.click('#result-export')
+  const file=await download
+  assert.equal(file.suggestedFilename(),'kyara-resultados-'+Day+'.txt')
+  const report=fs.readFileSync(await file.path(),'utf8')
+  assert.match(report,/2º · 0289 · 23 Urso/)
+  assert.doesNotMatch(report,/0013|0259/)
+  for(const Op of ['accept','discard']){
+   await page.click('[data-decision='+Op+']')
+   await page.waitForSelector('[data-decision='+Op+']:enabled')
+   assert.deepEqual(actions.pop(),{Op,Focus:focus,Result:{Prize:2,Number:'0259'},ExpectedNumber:'0289'})
+  }
+  await page.setViewportSize({width:320,height:720})
+  await page.click('#history [data-place="2"]')
+  assert.equal(await page.inputValue('#round'),focus)
+  assert.equal(await page.inputValue('#prize'),'2')
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320)
+  assert.equal(await page.isChecked('#replace'),false)
+  await page.fill('#value','0123')
+  await page.click('#publish .primary')
+  assert.equal(actions.length,0)
+  await page.check('#replace')
+  await page.selectOption('#round',Day+'/PT')
+  assert.equal(await page.inputValue('#value'),'')
+  assert.equal(await page.isChecked('#replace'),false)
+  await page.selectOption('#round',focus)
+  await page.fill('#value','0123')
+  await page.check('#replace')
+  await page.selectOption('#prize','1')
+  assert.equal(await page.inputValue('#value'),'')
+  assert.equal(await page.isChecked('#replace'),false)
+  await page.selectOption('#prize','2')
+  await page.fill('#value','0012')
+  await page.check('#replace')
+  await page.click('#publish .primary')
+  await page.waitForSelector('#publish .primary:enabled')
+  assert.deepEqual(actions.pop(),{Op:'result',Focus:focus,Result:{Prize:2,Number:'0012'},
+   Replace:true,ExpectedNumber:'0289',ExpectedPending:'0259'})
+  // Uma mudança na central invalida a autorização anterior, mesmo na mesma posição.
+  for(const item of [incoming,saved]){
+   await page.fill('#value','0123')
+   await page.check('#replace')
+   item.Number=item===incoming?'0329':'0777'
+   await page.waitForFunction(n=>document.querySelector('#published').textContent.includes(n),item.Number)
+   assert.equal(await page.inputValue('#value'),'')
+   assert.equal(await page.isChecked('#replace'),false)
+   assert.equal(await page.isVisible('#result-change'),true)
+  }
+  await page.fill('#value','0123')
+  await page.check('#replace')
+  mock.Day=tomorrow
+  mock.Results=[]
+  mock.Pending=[]
+  await page.waitForSelector('#review-card',{state:'hidden'})
+  assert.equal(await page.inputValue('#round'),'')
+  assert.equal(await page.inputValue('#value'),'')
+  assert.equal(await page.isChecked('#replace'),false)
+  assert.ok(await page.isDisabled('#result-export'))
+  assert.ok(await page.isDisabled('#publish .primary'))
+  assert.deepEqual(failures,[])
+  console.log('Resultados, TXT filtrado, proposta identificada, troca de posição e virada de dia OK')
+ }finally{
+  await page.close()
+ }
 }
 async function test(){
  if(clip){
@@ -144,6 +252,7 @@ async function test(){
   page.setDefaultTimeout(6000)
   page.setDefaultNavigationTimeout(30000)
   await checkPanel(page,waitingClip)
+  await checkResults(context,initial)
   await page.goto(base+'/#leitor')
   await page.locator('#health').getByText('Modo manual').waitFor()
   assert.equal(await page.locator('#noframe').isVisible(),true)

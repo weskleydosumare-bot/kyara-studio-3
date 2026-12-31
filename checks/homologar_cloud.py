@@ -6,6 +6,7 @@ KYARA_PYTHON, CHROMIUM_BIN e NODE_PATH. O ensaio de interface requer a porta
 """
 
 from datetime import datetime
+import hashlib
 from http.client import HTTPConnection, HTTPException
 import json
 import os
@@ -22,6 +23,8 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 CLOUD = ROOT / "build/cloud"
 GO_HOME = ROOT.parent / ".kyara-studio-3-go"
+# O gabarito identifica o quadro de origem. Este hash é do recorte usado no ensaio.
+REPLAY_SHA256 = "b03637e7c7fe25929f56a53d2d216abcc3ec968267cfb42fa8cd30219521d93c"
 
 
 def run(command, env, log):
@@ -43,6 +46,56 @@ def summarize_go(log, record):
         if line.lstrip().startswith(("--- SKIP:", "--- FAIL:")):
             record(line.strip())
     return passed
+
+
+def summarize_python(name, log, record):
+    text = log.read_text(encoding="utf-8", errors="replace")
+    match = re.search(r"^Ran (\d+) tests? in .+?\n\s*(OK|FAILED)(.*)$", text, re.MULTILINE)
+    if not match or int(match[1]) == 0:
+        raise RuntimeError("sem resultado de testes do unittest")
+    label = "OCR" if name == "ocr" else "Render"
+    record(f"{label} · {match[1]} testes · {match[2]}{match[3]}")
+
+
+def check_media(root, log, record):
+    frame = Path("checks/fixtures/reprise/federal-look-20261223.png")
+    images = [Path(f"web/bichos/{n:02}.png") for n in range(1, 26)]
+    errors = []
+    with log.open("w", encoding="utf-8") as output:
+        for path in [*images, Path("web/bingo.wav"), frame]:
+            print(path, file=output, flush=True)
+            format_name = "wav" if path.suffix == ".wav" else "png_pipe"
+            result = subprocess.run([
+                "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-abort_on", "empty_output",
+                "-err_detect", "crccheck+explode", "-f", format_name, "-i", root / path,
+                "-f", "null", "-"
+            ], stderr=output, timeout=15)
+            if result.returncode:
+                errors.append(str(path))
+
+        manifest = frame.with_suffix(".json")
+        try:
+            data = json.loads((root / manifest).read_text(encoding="utf-8"))
+            if data["frame"] != frame.name or not re.fullmatch("[0-9a-f]{64}", data["original_sha256"]):
+                raise ValueError("referência ao quadro de origem inválida")
+            if sorted(row["Name"] for row in data["rounds"]) != ["FEDERAL", "LOOK 18"]:
+                raise ValueError("rodadas incorretas no gabarito")
+            for row in data["rounds"]:
+                numbers = row["Numbers"]
+                if not isinstance(numbers, list) or len(numbers) != 7:
+                    raise ValueError("gabarito incompleto")
+                if not re.fullmatch(r"(?:[0-9]{4},){6}[0-9]{3}", ",".join(numbers)):
+                    raise ValueError("prêmios inválidos no gabarito")
+            print("SHA-256 de origem informado", data["original_sha256"], file=output)
+            digest = hashlib.sha256((root / frame).read_bytes()).hexdigest()
+            print("SHA-256 do recorte calculado", digest, file=output)
+            if digest != REPLAY_SHA256:
+                errors.append("SHA-256 do recorte divergente")
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            errors.append(f"{manifest} · {error}")
+    if errors:
+        raise RuntimeError(", ".join(errors))
+    record("Mídias · 25 ilustrações PNG, alerta WAV, recorte e gabarito da reprise")
 
 
 def check_http(binary, profile, log):
@@ -119,10 +172,14 @@ def main():
         try:
             if name == "http":
                 check_http(binary, temp / "perfil", log)
+            elif name == "midias":
+                check_media(ROOT, log, record)
             else:
                 code = run(command, env, log)
                 if name == "go-test" and not summarize_go(log, record) and not code:
                     raise RuntimeError("nenhum teste Go passou")
+                if name in ("ocr", "render_daily"):
+                    summarize_python(name, log, record)
                 if code:
                     raise RuntimeError(f"código de saída {code}")
             record(f"OK · {name}")
@@ -137,13 +194,14 @@ def main():
                    XDG_CONFIG_HOME=str(temp / "config"), XDG_CACHE_HOME=str(temp / "cache"))
         check("go-test", [go, "test", "-mod=readonly", "-count=1", "-v", "./..."])
         check("go-vet", [go, "vet", "-mod=readonly", "./..."])
+        check("midias")
         check("build", [go, "build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-o", binary, "."])
         if "build" in failed:
             record("Não executados · http e interface dependem da compilação")
         else:
             check("http")
             check("interface", ["node", "checks/ui.cjs"])
-        for suite in ("look", "rio", "history", "reader", "ocr", "obs", "render_daily"):
+        for suite in ("look", "archive_look", "rio", "history", "reader", "ocr", "obs", "render_daily"):
             check(suite, [python, f"checks/{suite}_test.py"])
 
     record("Escopo · perfil manual, OCR sintético e OBS simulado")

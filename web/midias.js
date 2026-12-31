@@ -8,16 +8,18 @@ const message = $('#media-message')
 const info = $('#media-info')
 const clear = $('#clear-media')
 const formats = {png:'img', jpg:'img', jpeg:'img', webp:'img', wav:'audio', mp3:'audio', mp4:'video', webm:'video'}
-let libraryKey, localURL
+const wavHeaderLimit = 64 * 1024
+let libraryKey, localURL, inspection
 
 function resetPreview() {
- const player = stage.querySelector('audio,video')
- if (player) {
-  player.pause()
-  player.removeAttribute('src')
-  player.load()
- }
+ inspection?.abort()
+ const previous = stage.firstElementChild
  stage.replaceChildren()
+ if (previous) {
+  previous.pause?.()
+  previous.removeAttribute('src')
+  previous.load?.()
+ }
  if (localURL) URL.revokeObjectURL(localURL)
  localURL = undefined
  info.replaceChildren()
@@ -42,11 +44,99 @@ function field(label, value) {
  info.append(row)
 }
 
+function formatSize(size) {
+ if (size === 1) return '1 byte'
+ const units = ['bytes', 'KB', 'MB', 'GB']
+ let unit = 0
+ while (size >= 1024 && unit < units.length - 1) {
+  size /= 1024
+  unit++
+ }
+ return size.toLocaleString('pt-BR', {maximumFractionDigits:2}) + ' ' + units[unit]
+}
+
+function formatDuration(seconds) {
+ const ms = Math.round(seconds * 1000)
+ const hours = Math.floor(ms / 3600000)
+ const minutes = Math.floor(ms / 60000) % 60
+ const fraction = String(ms % 1000).padStart(3, '0').replace(/0+$/, '')
+ return (hours ? pad(hours) + ':' : '') + pad(minutes) + ':' + pad(Math.floor(ms / 1000) % 60)
+  + (fraction ? ',' + fraction : '')
+}
+
+function aspectRatio(width, height) {
+ let a = width, b = height
+ while (b) [a, b] = [b, a % b]
+ return width / a + ':' + height / a
+}
+
+function pcmDetails(data, start, length) {
+ const format = data.getUint16(start, true)
+ // WAVE_FORMAT_EXTENSIBLE identifica PCM pelo GUID do subformato.
+ const extendedPCM = format === 0xfffe && length >= 40 &&
+  data.getUint32(start + 24, true) === 1 && data.getUint32(start + 28) === 0x00001000 &&
+  data.getUint32(start + 32) === 0x800000aa && data.getUint32(start + 36) === 0x00389b71
+ if (format !== 1 && !extendedPCM) return
+ const channels = data.getUint16(start + 2, true)
+ const rate = data.getUint32(start + 4, true)
+ const validBits = extendedPCM ? data.getUint16(start + 18, true) : 0
+ const bits = validBits || data.getUint16(start + 14, true)
+ if (channels && rate && bits) return {channels, rate, bits}
+}
+
+function inspectWav(buffer, size) {
+ const data = new DataView(buffer)
+ const tag = offset => String.fromCharCode(...new Uint8Array(buffer, offset, 4))
+ if (data.byteLength < 12 || tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return {size}
+ // Em WAV gravado por streaming, 0xffffffff indica tamanho desconhecido.
+ const truncated = (start, length) => size > 0 && length !== 0xffffffff && start + length > size
+ if (truncated(8, data.getUint32(4, true))) return {invalid:true}
+ let pcm
+ // Blocos adicionais podem preceder "fmt " e usam alinhamento de dois bytes.
+ for (let pos = 12; pos + 8 <= data.byteLength;) {
+  const length = data.getUint32(pos + 4, true)
+  const start = pos + 8
+  if (truncated(start, length)) return {invalid:true}
+  if (tag(pos) === 'data') {
+   if (!length || start === size) return {invalid:true}
+   break
+  }
+  if (tag(pos) === 'fmt ' && length >= 16 && start + length <= data.byteLength) {
+   pcm = pcmDetails(data, start, length)
+  }
+  pos = start + length + length % 2
+ }
+ return {size, pcm}
+}
+
+async function inspectMedia(file, source, wav, signal) {
+ if (!source) {
+  if (wav) return inspectWav(await file.slice(0, wavHeaderLimit).arrayBuffer(), file.size)
+  return {size:file.size}
+ }
+ const response = await fetch(source, {
+  method: wav ? 'GET' : 'HEAD',
+  headers: wav ? {Range:'bytes=0-' + (wavHeaderLimit - 1)} : {},
+  signal:AbortSignal.any([signal, AbortSignal.timeout(4000)])
+ })
+ if (!response.ok) return {}
+ const length = Number(response.headers.get('Content-Length'))
+ const range = response.headers.get('Content-Range')
+ const size = response.status === 206 ? Number(range?.split('/')[1]) : length
+ // Se o servidor ignorar o Range, não baixe uma segunda cópia da faixa.
+ if (wav && length > 0 && length <= wavHeaderLimit && !response.headers.has('Content-Encoding')) {
+  return inspectWav(await response.arrayBuffer(), size)
+ }
+ await response.body?.cancel()
+ return {size}
+}
+
 function showMedia(file, source) {
  resetPreview()
  clear.hidden = false
  const extension = file.name.split('.').pop().toLowerCase()
  if (!Object.hasOwn(formats, extension) || !file.name.includes('.')) {
+  input.value = ''
   message.dataset.error = 'true'
   message.textContent = 'Formato não suportado. Escolha um dos tipos indicados.'
   return
@@ -61,31 +151,41 @@ function showMedia(file, source) {
   preview.preload = 'metadata'
   preview.playsInline = true
  }
- preview.onerror = () => {
+ function fail(reason) {
   if (!stage.contains(preview)) return
-  info.hidden = true
-  preview.hidden = true
+  resetPreview()
+  input.value = library.value = ''
+  clear.hidden = false
   message.dataset.error = 'true'
-  message.textContent = 'O navegador não conseguiu abrir a mídia. Confira o arquivo e o formato.'
+  message.textContent = reason
  }
- const ready = () => {
-  if (!stage.contains(preview) || preview.hidden) return
+ preview.onerror = () => fail('O navegador não conseguiu abrir a mídia. Confira o arquivo e o formato.')
+ inspection = new AbortController()
+ const details = inspectMedia(file, source, extension === 'wav', inspection.signal)
+  .catch(() => ({size:file.size}))
+ const ready = async () => {
+  const {size, pcm, invalid} = await details
+  if (!stage.contains(preview)) return
+  if (invalid) return fail('O WAV está incompleto ou sem áudio. Confira o arquivo de origem.')
   const width = preview.naturalWidth || preview.videoWidth
   const height = preview.naturalHeight || preview.videoHeight
   info.replaceChildren()
   field('Arquivo', file.name)
   field('Formato', extension.toUpperCase())
-  if (file.size != null) {
-   const mb = file.size >= 1048576
-   const value = file.size / (mb ? 1048576 : 1024)
-   field('Tamanho', value.toLocaleString('pt-BR', {maximumFractionDigits:2}) + (mb ? ' MB' : ' KB'))
-  }
+  if (size > 0 && Number.isSafeInteger(size)) field('Tamanho', formatSize(size))
   if (width && height) {
    field('Dimensões', width + ' × ' + height + ' px')
+   field('Proporção', aspectRatio(width, height))
    field('Orientação', width === height ? 'Quadrada' : width > height ? 'Horizontal' : 'Vertical')
   }
   if (Number.isFinite(preview.duration)) {
-   field('Duração', preview.duration.toLocaleString('pt-BR', {maximumFractionDigits:2}) + ' s')
+   field('Duração', formatDuration(preview.duration))
+  }
+  if (pcm) {
+   const label = {1:' · Mono', 2:' · Estéreo'}[pcm.channels] || ''
+   field('Canais', pcm.channels + label)
+   field('Taxa de amostragem', pcm.rate.toLocaleString('pt-BR') + ' Hz')
+   field('Profundidade', pcm.bits + ' bits')
   }
   info.hidden = false
   message.textContent = type === 'audio' && file.size > 48 * 1024 * 1024
@@ -93,7 +193,12 @@ function showMedia(file, source) {
    : ''
  }
  if (type === 'img') preview.onload = ready
- else preview.onloadedmetadata = ready
+ else {
+  preview.onloadedmetadata = ready
+  preview.ondurationchange = () => {
+   if (preview.readyState >= HTMLMediaElement.HAVE_METADATA) ready()
+  }
+ }
  if (!source) localURL = URL.createObjectURL(file)
  preview.src = source || localURL
 }

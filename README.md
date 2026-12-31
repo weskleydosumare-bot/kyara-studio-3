@@ -47,7 +47,11 @@ ISCC.exe /DReserveOCR=1 installer\Kyara-Studio-3.iss
 
 Em telas pequenas, abra **Menu** para escolher uma seção. Em **Agenda**, escolha **Hoje** ou **Amanhã** e use **Ajustar** na rodada desejada. **Remover** desfaz o horário manual e libera a programação automática. Em **OBS e ajustes**, as edições pendentes permanecem durante a troca de seção até salvar ou descartar. A escolha de canal continua imediata.
 
-Em **Analisar mídias**, escolha um item da central ou solte um arquivo PNG, JPG, WebP, WAV, MP3, MP4 ou WebM. A prévia mostra dimensões, orientação ou duração conforme o tipo. Arquivos selecionados no computador ficam no navegador. Para colocar uma faixa na transmissão, use **OBS e ajustes → Música da espera**.
+Em **Resultados**, filtre as rodadas do dia e use **Baixar TXT** para salvar as posições publicadas do filtro atual. O texto inclui horário, prêmio, número, grupo, bicho e origem. Propostas pendentes ficam fora do arquivo. **Ver placar** abre a revisão da rodada em outra aba e mantém a cena do OBS.
+
+Para resolver uma divergência, compare **Publicado** e **Recebido**. **Confirmar** aceita a proposta e **Descartar** mantém o que estava publicado. Para digitar outro valor, use **Conferir** na linha, informe o novo número e marque a opção de correção. Um lançamento manual também resolve a pendência dessa posição. A troca de rodada ou prêmio limpa a edição. Se outra janela mudar o resultado ou a proposta, confira os dados novamente antes de salvar.
+
+Em **Analisar mídias**, escolha um item da central ou solte um arquivo PNG, JPG, WebP, WAV, MP3, MP4 ou WebM. A prévia exibe tamanho, dimensões, proporção, orientação e duração conforme o formato. Em WAV PCM, também pode mostrar canais, taxa de amostragem e profundidade. A leitura auxiliar do cabeçalho WAV usa os primeiros 64 KiB. Arquivos selecionados no computador ficam no navegador. Para colocar uma faixa na transmissão, use **OBS e ajustes → Música da espera**.
 
 O OBS recebe a saída gráfica em fontes Navegador. A fonte de texto GDI+ `Texto_Resultado` recebe o prêmio mais recente. Ao criar essa fonte, a Kyara a mantém oculta para evitar sobreposição ao placar. A central não inicia uma transmissão pública.
 
@@ -159,7 +163,7 @@ Para uma entrega do GitHub Actions, selecione `Kyara-Studio-3.exe` e o `SHA512.t
 
 ## Testes
 
-Na nuvem Linux preparada para o projeto, execute `python3 checks/homologar_cloud.py` na raiz. O script compila a central, verifica Go e HTTP e roda a interface no Chromium e as suítes Python com OCR sintético e OBS simulado. O ensaio de interface usa a porta local 18876 e um perfil descartável. Cada execução registra o resultado e os logs em `build/homologacao-*/` e retorna código 1 se alguma etapa falhar.
+Na nuvem Linux preparada para o projeto, execute `python3 checks/homologar_cloud.py` na raiz. O script compila a central, verifica Go e HTTP e roda a interface no Chromium e as suítes Python com OCR sintético e OBS simulado. Também usa FFmpeg para decodificar as 25 ilustrações, o alerta e o recorte de reprise, confere o gabarito e verifica o SHA-256 do recorte. O ensaio de interface usa a porta local 18876 e um perfil descartável. Cada execução registra o resultado e os logs em `build/homologacao-*/` e retorna código 1 se alguma etapa falhar.
 
 Para os testes Python em desenvolvimento, use um ambiente virtual separado com Python 3.11. O servidor de ensaio do OBS usa o pacote de desenvolvimento websockets.
 
