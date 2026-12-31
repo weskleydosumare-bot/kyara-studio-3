@@ -30,6 +30,7 @@ def feed(media,video,audio,stop,*,com_audio,finished,notify,preview_file=None,pr
         text=True,encoding='utf8',creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     memory=None;frame_bytes=0;last_video=last_audio=0
     opened=threading.Event()
+    restricted=threading.Event()
     def messages():
         nonlocal memory,frame_bytes
         try:
@@ -40,7 +41,9 @@ def feed(media,video,audio,stop,*,com_audio,finished,notify,preview_file=None,pr
                     frame_bytes=item['frame_bytes']
                     process.stdin.write('ready\n');process.stdin.flush()
                     opened.set()
-                elif 'key' in item and not stop.is_set():notify(item['key'],item['value'])
+                elif 'key' in item and not stop.is_set():
+                    if item['key']=='videoRestricted':restricted.set()
+                    notify(item['key'],item['value'])
         except (OSError,ValueError):pass
         finally:opened.set()
     reader=threading.Thread(target=messages,daemon=True)
@@ -52,7 +55,8 @@ def feed(media,video,audio,stop,*,com_audio,finished,notify,preview_file=None,pr
         deadline=time.monotonic()+30
         while not stop.is_set() and not opened.wait(.05) and time.monotonic()<deadline:pass
         if memory is None:
-            if not stop.is_set():notify('youtube','Captura indisponível · nova tentativa')
+            if not stop.is_set() and not restricted.is_set():
+                notify('youtube','Captura indisponível · nova tentativa')
             return
         # A vigilância do FFmpeg fica no filho. Se o próprio filho travar,
         # só o avanço do vídeo na memória compartilhada comprova progresso.

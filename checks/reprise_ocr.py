@@ -115,6 +115,9 @@ class ReplayHandler(BaseHTTPRequestHandler):
         if self.path != "/extracao.ts":
             self.send_error(404)
             return
+        if self.server.refuse_delivery.is_set():
+            self.send_error(403)
+            return
         filename = self.server.frame
         self.server.connections.append(filename.name)
         self.send_response(200)
@@ -155,6 +158,7 @@ def stream_replay(profile, image, ffmpeg):
     with ThreadingHTTPServer(("127.0.0.1", 0), ReplayHandler) as server:
         server.ffmpeg, server.frame = ffmpeg, partial
         server.connections, server.finished = [], Event()
+        server.refuse_delivery = Event()
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -344,8 +348,21 @@ def run(manifest, report):
                             return media
 
                     motor.resolver = resolve
+                    video.refuse_delivery.set()
                     Thread(target=motor.control_obs, args=(StudioOBS(backend),), daemon=True).start()
                     Thread(target=motor.live, daemon=True).start()
+
+                    def delivery_refused():
+                        current = state()
+                        status = current["Status"].get("youtube", "")
+                        if status == "Entrega de vídeo recusada · próxima tentativa em 15 s":
+                            if results_from(current):
+                                raise RuntimeError("A entrega recusada não pode produzir resultado.")
+                            return status
+
+                    refusal = await_value("recusa HTTP 403 na entrega do vídeo", delivery_refused, 35, processes)
+                    report["recusa_entrega"] = {"http": 403, "leitor": refusal}
+                    video.refuse_delivery.clear()
 
                     def first_session():
                         current = state()

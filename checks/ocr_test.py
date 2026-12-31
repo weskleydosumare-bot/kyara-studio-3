@@ -853,7 +853,7 @@ class OCRTests(unittest.TestCase):
         import stream_capture
 
         killed,stopped=threading.Event(),threading.Event()
-        process=Mock(stdout=BytesIO())
+        process=Mock(stdout=BytesIO(),stderr=BytesIO())
         process.poll.side_effect=lambda:1 if killed.is_set() else None
         process.wait.return_value=1
         process.kill.side_effect=killed.set
