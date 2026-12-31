@@ -66,6 +66,7 @@ async function test(){
     null,{timeout:12000})
   assert.ok(videoRequests>=2)
   await waitingTab.close()
+  await require('./mobile.cjs')(context, base)
   const page=await context.newPage()
   await require('./media_switch.cjs')(context, base, waitingClip)
   await require('./tv_recovery.cjs')(context, base, waitingClip)

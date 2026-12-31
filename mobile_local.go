@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -8,18 +9,20 @@ import (
 	"time"
 )
 
+const mobileDevicesUnavailable = "Não foi possível ler os pareamentos no PC"
+
 func (s *Studio) mobileLocal(w http.ResponseWriter, r *http.Request) {
 	if r.Host != s.address {
 		mobileJSON(w, 403, map[string]string{"error": "Endereço local inválido"})
 		return
 	}
+	if r.Method != "GET" && r.Header.Get("Origin") != "http://"+s.address {
+		mobileJSON(w, 403, map[string]string{"error": "Origem inválida"})
+		return
+	}
 	if r.Method != "GET" {
 		s.mobileSettings.Lock()
 		defer s.mobileSettings.Unlock()
-		if r.Header.Get("Origin") != "http://"+s.address {
-			mobileJSON(w, 403, map[string]string{"error": "Origem inválida"})
-			return
-		}
 		var input struct{ Op, Address, ID string }
 		if !mobileRead(w, r, &input, 2048) {
 			return
@@ -58,7 +61,7 @@ func (s *Studio) mobileLocal(w http.ResponseWriter, r *http.Request) {
 			}
 			s.stopMobile()
 		case "pair":
-			if !slices.Contains(mobileAddresses(), input.Address) {
+			if !slices.Contains(s.mobile.addresses(), input.Address) {
 				mobileJSON(w, 400, map[string]string{"error": "Escolha um endereço deste PC"})
 				return
 			}
@@ -72,6 +75,11 @@ func (s *Studio) mobileLocal(w http.ResponseWriter, r *http.Request) {
 			s.mobile.Unlock()
 		case "revoke":
 			s.mobile.Lock()
+			if s.mobile.devices == nil && s.loadMobileDevices() != nil {
+				s.mobile.Unlock()
+				mobileJSON(w, 500, map[string]string{"error": mobileDevicesUnavailable})
+				return
+			}
 			before := s.mobile.devices
 			next := map[string]mobileDevice{}
 			for key, device := range before {
@@ -98,16 +106,34 @@ func (s *Studio) mobileLocal(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	s.Lock()
+	configured := s.MobileEnabled
+	s.Unlock()
 	s.mobile.Lock()
+	problem := ""
+	if configured {
+		problem = s.mobile.problem
+	}
+	if s.mobile.devices == nil && s.loadMobileDevices() != nil {
+		problem = mobileDevicesUnavailable
+	}
 	devices := []mobileDevice{}
 	for _, device := range s.mobile.devices {
 		devices = append(devices, device)
 	}
+	// A consulta periódica não deve mudar a ordem dos botões de revogação.
+	slices.SortFunc(devices, func(a, b mobileDevice) int {
+		return cmp.Or(cmp.Compare(a.At, b.At), cmp.Compare(a.ID, b.ID))
+	})
 	code := ""
 	if s.mobile.code != "" && time.Now().Before(s.mobile.until) {
-		code = fmt.Sprintf("KIARA2|%s|%d|%s|%s", s.mobile.address, mobilePort, s.mobile.fingerprint, s.mobile.code)
+		code = fmt.Sprintf("KIARA2|%s|%d|%s|%s", s.mobile.address, s.mobile.port, s.mobile.fingerprint, s.mobile.code)
 	}
-	value := map[string]any{"enabled": s.mobile.server != nil, "addresses": mobileAddresses(), "devices": devices, "code": code, "expires": s.mobile.until.UnixMilli(), "problem": s.mobile.problem}
+	value := map[string]any{
+		"enabled": s.mobile.server != nil, "configured": configured,
+		"addresses": s.mobile.addresses(), "devices": devices, "code": code,
+		"expires": s.mobile.until.UnixMilli(), "problem": problem,
+	}
 	s.mobile.Unlock()
 	mobileJSON(w, 200, value)
 }
