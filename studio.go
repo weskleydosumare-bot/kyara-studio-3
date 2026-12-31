@@ -403,7 +403,7 @@ func (s *Studio) fillDisplay(z *State, now time.Time) {
 				if placed >= firstPublished[r.Name] {
 					z.LateHits = append(z.LateHits, Hit{g, r, false})
 				} else {
-					z.Hits = append(z.Hits, Hit{g, r, bingo})
+					z.Hits = append(z.Hits, Hit{g, r, bingo && !strings.HasSuffix(r.Origin, " · arquivo")})
 				}
 			}
 		}

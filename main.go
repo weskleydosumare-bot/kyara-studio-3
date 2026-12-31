@@ -46,6 +46,7 @@ type Action struct {
 	Schedule                                              []Slot
 	LiveRounds                                            []Slot
 	Result                                                Result
+	Archive                                               []Result
 }
 
 func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
@@ -188,6 +189,16 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 		}
 		if a.Last != "" {
 			s.last = a.Last
+		}
+		if a.Archive != nil {
+			if a.Key != "archiveLook" || a.Result.Prize != 0 || len(a.Schedule) != 0 || len(a.Archive) != 7 || !s.Settings.Running {
+				http.Error(w, "Arquivo de resultados inválido.", http.StatusConflict)
+				return
+			}
+			if _, err = s.archiveLook(a.Archive, now); err != nil {
+				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
 		}
 		for _, slot := range a.Schedule {
 			if slot.Day >= day(now) && slot.Day <= day(now.AddDate(0, 0, 1)) {
