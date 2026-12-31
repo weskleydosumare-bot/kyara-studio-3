@@ -8,9 +8,9 @@ from urllib.request import Request,build_opener,ProxyHandler
 from urllib.error import HTTPError
 from uuid import uuid4
 import config
-from channel import catalog,merge_catalogs,parse,live_slot,archived_frame,CHANNELS,DATE,ZONE
+from channel import catalog,catalog_live_ids,merge_catalogs,parse,live_slot,archived_frame,CHANNELS,DATE,ZONE
 from stream_capture import (
-    ConsultaYouTubeRestrita, ErroCaptura, Midia, SinalDeVideoPerdido, TempoConsultaYouTube,
+    ConsultaYouTubeRestrita, EntregaVideoRestrita, ErroCaptura, Midia, SinalDeVideoPerdido, TempoConsultaYouTube,
     TransmissaoEncerrada, capturar, encerrar_consultas, resolver, suporta_previa_hls,
     url_da_live, url_do_video,
 )
@@ -32,7 +32,9 @@ whisper=None
 active=threading.Event()
 historical=queue.Queue(maxsize=12)
 proof=ProgramProof(config.PASTA.parent/'guardian-programa')
-INTERVALOS_CONSULTA_RESTRITA = (15, 30, 60)
+INTERVALOS_RESTRICAO_YOUTUBE = (15, 30, 60)
+VALIDADE_LIVES_CATALOGO = 330
+live_catalog=None
 
 def send(**data):
     req=Request(url+'/api/worker',json.dumps(data,ensure_ascii=False).encode(),
@@ -102,6 +104,7 @@ def ocr_complete(slot):
                 and r['Day']==slot['Day'] and r.get('Origin','').startswith(('OCR','Arquivo do canal'))})==7
 
 def refresh_catalogs(channel,today,capture_id):
+    global live_catalog
     catalogs={}
     stop=threading.Event()
     # Durante a leitura ao vivo, consultar menos vídeos recentes libera rede e CPU
@@ -135,6 +138,8 @@ def refresh_catalogs(channel,today,capture_id):
     result=merge_catalogs({c:catalogs[c] for c in ordered(channel) if c in catalogs},today)
     response=capture_status(channel,capture_id,'agenda',f'{len(catalogs)}/{len(CHANNELS)} canais consultados',Schedule=result)
     if not response:return 15
+    live_catalog=((channel,today,capture_id),time.monotonic()+VALIDADE_LIVES_CATALOGO,
+                  {c:catalog_live_ids(entries) for c,entries in catalogs.items()})
     for slot in sorted(response['slots'],key=complete):
         if (slot['Day']==today and slot['Video'] and not ocr_complete(slot)
             and slot_time(slot)<time.time()-1200 and not historical.full()):
@@ -496,6 +501,9 @@ def feed_local(media,video,audio,stop,*,com_audio=True,finished=None,notify=None
             except Exception as ex:
                 log.warning("Fim da captura %s",str(ex) if isinstance(ex,ErroCaptura) else type(ex).__name__)
                 if stop.is_set():return
+                if isinstance(ex,EntregaVideoRestrita) and (not use_audio or len(media.entradas)==1):
+                    notify('videoRestricted',str(ex))
+                    return
                 if (received_video and isinstance(ex,SinalDeVideoPerdido) and not media.local
                         and len(media.entradas)==1 and url_do_video(media.id)):
                     # A faixa de áudio usa a mesma entrada que perdeu o vídeo.
@@ -563,6 +571,19 @@ def announced_video(channel,snapshot,recent=(),*,exclude='',unfinished=False):
     closest=min(slots,key=lambda slot:(slot['Video'] in recent,abs(slot_time(slot)-now)),default=None)
     if closest:return closest['Video']
 
+
+def catalog_live_video(reader,snapshot,current_ids,excluded,now):
+    cached=live_catalog
+    key=(snapshot['prefs']['Channel'],snapshot['day'],snapshot.get('captureID',''))
+    if cached is None or cached[0]!=key or now>=cached[1]:
+        return None
+    choices=[video for video in cached[2].get(reader,()) if video not in excluded]
+    announced=[video for video in choices if video in current_ids]
+    candidates=announced or choices
+    if len(candidates)==1:
+        return candidates[0]
+
+
 def live_complete(confirmed):
     if not confirmed or not all(complete(slot) for slot in confirmed):
         return False
@@ -599,12 +620,17 @@ def save_preview(frame,capture_id,preview_id='',*,target=None):
     return False
 
 def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,preview_id='',
-            can_switch=None,accept_video=None,on_no_frame=None):
+            can_switch=None,accept_video=None,on_no_frame=None,on_first_frame=None):
     import detector
     global placar
     if capture_id is None:capture_id=state.get('captureID','')
     stop,finished=threading.Event(),threading.Event()
+    entrega_restrita=None
     def notify(key,value,**data):
+        nonlocal entrega_restrita
+        if key=='videoRestricted':
+            entrega_restrita=value
+            return
         if not stop.is_set():return capture_status(channel,capture_id,key,value,PreviewID=preview_id,**data)
     preview_file=preview_path(capture_id,preview_id)
     progress=heartbeat(notify,'readerPulse')
@@ -685,6 +711,9 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
                 except queue.Empty:continue
             if not watching(channel,capture_id):break
             if time.monotonic()-at>8:continue
+            if on_first_frame is not None:
+                on_first_frame()
+                on_first_frame=None
             on_no_frame=None
             heard=[]
             while not words.empty():
@@ -742,6 +771,8 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
             summary=audit.summary(state['results'])
             if summary and summary!=audit_text:
                 if notify('ocrCheck',summary) is not None:audit_text=summary
+        if entrega_restrita is not None:
+            raise EntregaVideoRestrita(entrega_restrita)
         if (on_no_frame is not None and finished.is_set()
                 and watching(channel,capture_id) and state['prefs']['Voice']==enabled):
             on_no_frame()
@@ -762,6 +793,7 @@ def live():
     known_live={}
     checked_announcements={}
     restrictions={}
+    video_restrictions={}
     restriction_lock=threading.Lock()
     previous_capture=None
     resume=None
@@ -770,7 +802,10 @@ def live():
             if time.monotonic()<restrictions.get(c,(0,0))[1]:
                 return None,None,False
 
+        route='canal'
         def consult(address,**options):
+            nonlocal route
+            route='vídeo' if address.startswith('https://www.youtube.com/watch?') else 'canal'
             result=resolver(address,parada=stop,**options)
             if not stop.is_set():
                 with restriction_lock:
@@ -805,19 +840,26 @@ def live():
                     return usable(replace(refreshed,announced=bool(target))) or (None,None,False)
                 return None,None,False
             url=url_da_live(config.URL_LIVE) if config.MODO_PLACAR else 'https://www.youtube.com/'+c+'/live'
+            snapshot=state
             now=time.monotonic()
             checked=checked_announcements.setdefault(c,{})
             recent={video for video,at in checked.items() if now-at<25}
-            announced=None if config.MODO_PLACAR else announced_video(c,state,recent,exclude=exclude,unfinished=unfinished)
-            hint=announced or known_live.get(c)
+            current_ids={s.get('Video') for s in (snapshot.get('focus'),snapshot.get('pair'))
+                         if s and s.get('Source')=='Canal · '+c}
+            announced=None
+            active_id=None
+            if not config.MODO_PLACAR:
+                announced=announced_video(c,snapshot,recent,exclude=exclude,unfinished=unfinished)
+                excluded={video for (reader,video),due in retry_at.items() if reader==c and due>now}
+                excluded.add(exclude)
+                active_id=catalog_live_video(c,snapshot,current_ids,excluded,now)
+            hint=active_id or announced or known_live.get(c)
             direct=url_do_video(hint)
             if hint==exclude or direct==url or retry_at.get((c,hint),0)>now:
                 direct=None
-            # Se já temos o vídeo desta apuração, não gastar o primeiro prazo
-            # com /live. O horário só ordena as tentativas, nunca autoriza OCR.
-            current_ids={s.get('Video') for s in (state.get('focus'),state.get('pair'))
-                         if s and s.get('Source')=='Canal · '+c}
-            first=bool(direct and hint not in recent and (hint in current_ids or hint==known_live.get(c)))
+            # O catálogo e a agenda ordenam a consulta ao mesmo canal. O vídeo
+            # precisa responder como ativo e o OCR continua validando o quadro.
+            first=bool(direct and hint not in recent and (hint==active_id or hint in current_ids or hint==known_live.get(c)))
             last_error=None
             channel_media=None
             for address in ([direct,url] if first else [url,direct]):
@@ -837,7 +879,7 @@ def live():
                     continue
                 if address==direct:
                     if not media or media.id!=hint:continue
-                    media=replace(media,announced=bool(announced))
+                    media=replace(media,announced=media.id==announced)
                 else:
                     channel_media=media
                 current=usable(media)
@@ -854,9 +896,9 @@ def live():
                     index,due=restrictions.get(c,(0,0))
                     now=time.monotonic()
                     if now>=due:
-                        delay=INTERVALOS_CONSULTA_RESTRITA[index]
-                        restrictions[c]=(min(index+1,len(INTERVALOS_CONSULTA_RESTRITA)-1),now+delay)
-            log.warning('Consulta %s · %s',c,str(exc) if isinstance(exc,ErroCaptura) else type(exc).__name__)
+                        delay=INTERVALOS_RESTRICAO_YOUTUBE[index]
+                        restrictions[c]=(min(index+1,len(INTERVALOS_RESTRICAO_YOUTUBE)-1),now+delay)
+            log.warning('Consulta %s · %s · %s',c,route,str(exc) if isinstance(exc,ErroCaptura) else type(exc).__name__)
             return None,None,True
     with ThreadPoolExecutor(max_workers=3) as pool:
         while True:
@@ -876,6 +918,7 @@ def live():
                 retry_at.clear()
                 known_live.clear()
                 checked_announcements.clear()
+                video_restrictions.clear()
                 previous_capture=capture
                 attempts=0
                 saved=snapshot.get('resumeLive') or (not config.MODO_PLACAR and snapshot.get('completedLive')) or {}
@@ -1019,6 +1062,9 @@ def live():
                                 return source,item,c
                     try:
                         options={'can_switch':can_switch,'accept_video':accept_video} if candidate else {}
+                        video_key=(reader,media.id)
+                        if video_key in video_restrictions:
+                            options['on_first_frame']=lambda:video_restrictions.pop(video_key,None)
                         if recovering and not config.MODO_PLACAR and target==media.id and attempts==1:
                             # A consulta direta respondeu, mas sem quadro vale
                             # tentar /live antes de abrir outro endereço do watch.
@@ -1028,6 +1074,20 @@ def live():
                             options['on_no_frame']=try_channel_next
                         current=monitor(media,channel,slot,reader,
                             find_replacement if slot else None,capture_id=capture_id,preview_id=preview_id,**options)
+                    except EntregaVideoRestrita as exc:
+                        if not current_capture():break
+                        log.warning('Captura %s · %s',reader,exc)
+                        index=video_restrictions.get(video_key,0)
+                        delay=INTERVALOS_RESTRICAO_YOUTUBE[index]
+                        video_restrictions[video_key]=min(index+1,len(INTERVALOS_RESTRICAO_YOUTUBE)-1)
+                        retry_after=time.monotonic()+delay
+                        if not candidate:
+                            resume=(reader,media,slot)
+                        resume_reader,resume_media,_=resume
+                        capture_status(channel,capture_id,'youtube',
+                                       f'Entrega de vídeo recusada · próxima tentativa em {delay} s',
+                                       Reader=resume_reader,LiveVideo=resume_media.id)
+                        break
                     except Exception as exc:
                         log.warning('Leitor interrompido · %s',type(exc).__name__)
                         current=None

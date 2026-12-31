@@ -28,9 +28,17 @@ FIM_LIVE = re.compile(
     r"(?:evento|transmiss[aã]o) ao vivo (?:terminou|foi encerrad[oa])",
     re.IGNORECASE,
 )
+HTTP_RESTRITO = re.compile(
+    r"\b(?:http(?:/\d(?:\.\d+)?)?(?:\s+(?:error|status(?:\s+code)?))?|"
+    r"server returned)[\s:]+(403|429)\b",
+    re.IGNORECASE,
+)
+TUNEL_RESTRITO = re.compile(
+    r"\btunnel connection failed(?::|,\s*response)\s*(403|429)\b",
+    re.IGNORECASE,
+)
 ACESSO_RESTRITO = re.compile(
-    r"\b(?:http(?:\s+(?:error|status(?:\s+code)?))?[\s:]+(?:403|429)|"
-    r"too many requests|sign in|not a bot|fa[çc]a login)\b",
+    r"\b(?:(?P<limite>too many requests)|sign in|not a bot|fa[çc]a login)\b",
     re.IGNORECASE,
 )
 
@@ -45,6 +53,10 @@ class TempoConsultaYouTube(ErroCaptura):
 
 class ConsultaYouTubeRestrita(ErroCaptura):
     """A fonte recusou acesso ao vídeo."""
+
+
+class EntregaVideoRestrita(ErroCaptura):
+    """A consulta retornou um endereço, mas a captura recebeu HTTP 403 ou 429."""
 
 
 class SinalDeVideoPerdido(ErroCaptura):
@@ -186,8 +198,13 @@ def resolver(url, *, so_live=True, parada=None, confirmar_fim=False):
         return None
     if proc.returncode:
         erro_texto = proc.stderr.lower()
-        if ACESSO_RESTRITO.search(erro_texto):
-            raise ConsultaYouTubeRestrita("O YouTube restringiu esta consulta. Confira se a live é pública e abre normalmente.")
+        if tunel := TUNEL_RESTRITO.search(erro_texto):
+            raise ConsultaYouTubeRestrita(f"O proxy restringiu a consulta ao YouTube (HTTP {tunel[1]}).")
+        if http := HTTP_RESTRITO.search(erro_texto):
+            raise ConsultaYouTubeRestrita(f"O YouTube restringiu esta consulta (HTTP {http[1]}).")
+        if recusa := ACESSO_RESTRITO.search(erro_texto):
+            motivo = 'limite de consultas' if recusa['limite'] else 'verificação de acesso'
+            raise ConsultaYouTubeRestrita(f"O YouTube restringiu esta consulta ({motivo}).")
         if so_live and confirmar_fim and FIM_LIVE.search(proc.stderr):
             raise TransmissaoEncerrada("A live foi encerrada na fonte.")
         if so_live and SEM_LIVE.search(proc.stderr):
@@ -309,7 +326,7 @@ def capturar(midia, parada, *, apenas_video=False, com_audio=True, tempo_real=Fa
         processo = iniciar_processo(
             comando_ffmpeg(midia, apenas_video=apenas_video, com_audio=com_audio,
                            tempo_real=tempo_real, previa_hls=previa_hls),
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
     except FileNotFoundError as erro:
@@ -318,6 +335,15 @@ def capturar(midia, parada, *, apenas_video=False, com_audio=True, tempo_real=Fa
     encerrado = Event()
     sem_video = Event()
     prazo_video = time.monotonic() + TEMPO_PRIMEIRO_QUADRO
+    ultima_recusa = None
+
+    def observar_erros():
+        nonlocal ultima_recusa
+        for trecho in iter(lambda: processo.stderr.readline(4096), b""):
+            if not midia.local:
+                recusa = HTTP_RESTRITO.search(trecho.decode("utf-8", errors="replace"))
+                if recusa:
+                    ultima_recusa = recusa[1], time.monotonic()
 
     def vigiar():
         while not encerrado.wait(0.25):
@@ -329,7 +355,11 @@ def capturar(midia, parada, *, apenas_video=False, com_audio=True, tempo_real=Fa
                 return
 
     vigia = Thread(target=vigiar, daemon=True)
+    erros = Thread(target=observar_erros, daemon=True)
     vigia.start()
+    erros.start()
+    falha = None
+    status = 0
     try:
         with av.open(FluxoAoVivo(processo.stdout), format="nut", options={"probesize": "65536", "analyzeduration": "1000000"}) as video:
             for quadro in video.decode():
@@ -339,15 +369,10 @@ def capturar(midia, parada, *, apenas_video=False, com_audio=True, tempo_real=Fa
                     if isinstance(quadro, av.VideoFrame):
                         prazo_video = time.monotonic() + TEMPO_SEM_VIDEO
                     yield quadro
-        if sem_video.is_set() and not parada.is_set():
-            raise SinalDeVideoPerdido("O YouTube parou de entregar quadros de vídeo.")
-        if not parada.is_set() and processo.wait(timeout=2):
-            raise ErroCaptura("O FFmpeg perdeu o sinal ou encontrou um formato indisponível.")
-    except (av.FFmpegError, subprocess.TimeoutExpired, OSError) as erro:
         if not parada.is_set():
-            if sem_video.is_set():
-                raise SinalDeVideoPerdido("O YouTube parou de entregar quadros de vídeo.") from erro
-            raise ErroCaptura("FFmpeg não recebeu vídeo e áudio legíveis. Confira a origem e a conexão.") from erro
+            status = processo.wait(timeout=2)
+    except (av.FFmpegError, subprocess.TimeoutExpired, OSError) as erro:
+        falha = erro
     finally:
         encerrado.set()
         encerrar_processo(processo)
@@ -355,3 +380,17 @@ def capturar(midia, parada, *, apenas_video=False, com_audio=True, tempo_real=Fa
         processo.wait()
         retirar_processo(processo)
         vigia.join()
+        erros.join()
+        processo.stderr.close()
+    if parada.is_set():
+        return
+    if ultima_recusa and (falha is not None or sem_video.is_set() or status):
+        codigo, recusado_em = ultima_recusa
+        if time.monotonic() - recusado_em <= max(TEMPO_PRIMEIRO_QUADRO, TEMPO_SEM_VIDEO) + 2:
+            raise EntregaVideoRestrita(f"A entrega do vídeo respondeu HTTP {codigo}.") from falha
+    if sem_video.is_set():
+        raise SinalDeVideoPerdido("O YouTube parou de entregar quadros de vídeo.") from falha
+    if falha is not None:
+        raise ErroCaptura("FFmpeg não recebeu vídeo e áudio legíveis. Confira a origem e a conexão.") from falha
+    if status:
+        raise ErroCaptura("O FFmpeg perdeu o sinal ou encontrou um formato indisponível.")

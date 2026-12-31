@@ -489,6 +489,16 @@ with patch('stream_capture.executar_consulta',return_value=reply):
         raise AssertionError('Uma restrição ficou escondida como ausência de live.')
 print('Avisos de live em português e inglês classificados sem ocultar restrições')
 
+for status in (403, 429):
+    reply = subprocess.CompletedProcess(['yt-dlp'], 1, '', f'Tunnel connection failed: {status} denied')
+    with patch('stream_capture.executar_consulta', return_value=reply):
+        try:
+            resolver('https://www.youtube.com/@PalpiteDoPeba/live')
+        except main.ConsultaYouTubeRestrita as error:
+            assert str(error) == f'O proxy restringiu a consulta ao YouTube (HTTP {status}).'
+        else:
+            raise AssertionError('A recusa do túnel precisa ser identificada como falha de acesso.')
+
 # O segundo recorte da faixa de 900 x 506 precisa incluir a última coluna do ano.
 import types
 def full_header():
@@ -930,10 +940,48 @@ testar_recuperacao_no_canal_da_captura()
 print('A queda preserva o vídeo da dupla incompleta e a preferência. A dupla concluída libera a próxima live do mesmo canal.')
 
 
+def testar_recusa_na_entrega_do_video():
+    from av import VideoFrame
+    from stream_capture import Entrada, EntregaVideoRestrita, capturar
+
+    media = Midia('JB_0123-xyz', (Entrada('http://127.0.0.1/placar.ts'),))
+    for status in (403, 429):
+        command = [sys.executable, '-c', 'import sys; sys.stderr.write(sys.argv[1]); sys.exit(1)',
+                   f'HTTP error {status} em http://127.0.0.1/placar.ts?assinatura=teste']
+        with patch('stream_capture.comando_ffmpeg', return_value=command):
+            try:
+                list(capturar(media, threading.Event(), com_audio=False))
+            except EntregaVideoRestrita as error:
+                assert str(error) == f'A entrega do vídeo respondeu HTTP {status}.'
+            else:
+                raise AssertionError('O FFmpeg perdeu a recusa de acesso.')
+
+    events = []
+    with patch.object(main, 'capturar', side_effect=EntregaVideoRestrita('HTTP 403')) as capture:
+        main.feed_local(media, queue.Queue(), queue.Queue(), threading.Event(),
+                        notify=lambda *item: events.append(item))
+        assert capture.call_count == 1
+    assert events == [('videoRestricted', 'HTTP 403')]
+
+    # Com faixas separadas, a recusa na primeira tentativa ainda permite ler só o vídeo.
+    split = Midia(media.id, media.entradas + (Entrada('http://127.0.0.1/voz'),))
+    frames = queue.Queue()
+    events.clear()
+    with patch.object(main, 'capturar', side_effect=[EntregaVideoRestrita('HTTP 403'), [VideoFrame(4, 4)]]):
+        main.feed_local(split, frames, queue.Queue(), threading.Event(),
+                        notify=lambda *item: events.append(item))
+    assert frames.qsize() == 1
+    assert events == [('voice', 'Áudio indisponível · leitura pela imagem')]
+
+
+testar_recusa_na_entrega_do_video()
+print('FFmpeg distingue recusas na entrega e mantém o endereço fora do diagnóstico.')
+
+
 def testar_cadencia_consulta_restrita():
     from copy import deepcopy
     from types import SimpleNamespace
-    from stream_capture import url_do_video
+    from stream_capture import EntregaVideoRestrita, url_do_video
 
     class EndTest(BaseException):
         pass
@@ -944,7 +992,8 @@ def testar_cadencia_consulta_restrita():
     live = dict(Day=day, Reader=reader, Video=video_id)
     payload = json.dumps(dict(live_status='is_live', id=video_id,
                               title='PTN 18:20 23/12/2026', url='http://127.0.0.1/test.ts'))
-    for restricted, times in ((True,[0,15,45,105,165]), (False,[0,5,10,15,20])):
+    for failure, times in (('consulta',[0,15,45,105,165]), ('entrega',[0,15,45,105,165,180]),
+                           ('tempo',[0,5,10,15,20])):
         snapshot = dict(day=day, slots=[slot], captureID='cap', focus=slot, pair=None, results=[],
                         prefs=dict(Running=True, Channel=preferred), resumeLive=live)
         original = deepcopy(snapshot)
@@ -954,16 +1003,16 @@ def testar_cadencia_consulta_restrita():
 
         def advance(seconds):
             clock.now += seconds
-            if clock.now > 170:
+            if clock.now > max(times)+5:
                 raise EndTest
 
         clock.sleep = advance
 
         def query(command, **_):
             queries.append((clock.now, command[-1]))
-            if len(queries) > 4:
+            if failure == 'entrega' or len(queries) > 4:
                 return subprocess.CompletedProcess(command, 0, payload, '')
-            if restricted:
+            if failure == 'consulta':
                 return subprocess.CompletedProcess(command, 1, '', 'ERROR: HTTP Error 403: Forbidden')
             raise subprocess.TimeoutExpired(command, 22)
 
@@ -972,8 +1021,14 @@ def testar_cadencia_consulta_restrita():
                 reports.append((label,data))
             return True
 
-        def play(media, channel, item, actual, *_args, **_kwargs):
+        def play(media, channel, item, actual, *_args, **options):
             played.append((media.id, channel, actual, item['Time']))
+            if failure == 'entrega':
+                if len(played) <= 4:
+                    raise EntregaVideoRestrita('A entrega do vídeo respondeu HTTP 403.')
+                if len(played) == 5:
+                    options['on_first_frame']()
+                    raise EntregaVideoRestrita('Outra recusa após um quadro recebido.')
             raise EndTest
 
         with patch.object(main,'state',snapshot), patch.object(main,'report',report), \
@@ -984,21 +1039,23 @@ def testar_cadencia_consulta_restrita():
                 main.live()
             except EndTest:
                 pass
-        assert [t for t,_ in queries]==times,(restricted,queries)
+        assert [t for t,_ in queries]==times,(failure,queries)
         assert {address for _,address in queries}=={url_do_video(video_id),'https://www.youtube.com/'+reader+'/live'}
-        expected = (
-            [f'Consulta ao YouTube restrita · próxima tentativa em {delay} s' for delay in (15,30,60,60)]
-            if restricted else ['Reconectando ao mesmo vídeo']*4
-        )
+        if failure == 'tempo':
+            expected = ['Reconectando ao mesmo vídeo'] * 4
+        else:
+            stage = 'Consulta ao YouTube restrita' if failure == 'consulta' else 'Entrega de vídeo recusada'
+            delays = (15,30,60,60,15) if failure == 'entrega' else (15,30,60,60)
+            expected = [f'{stage} · próxima tentativa em {delay} s' for delay in delays]
         assert [label for label,_ in reports]==expected,reports
         assert all((a['Channel'],a['Reader'],a['LiveVideo'])==(preferred,reader,video_id)
                    and not a.get('ReleaseLive') for _,a in reports)
-        assert played==[(video_id,preferred,reader,slot['Time'])]
+        assert played==[(video_id,preferred,reader,slot['Time'])] * (6 if failure == 'entrega' else 1)
         assert snapshot==original
 
 
 testar_cadencia_consulta_restrita()
-print('Restrição do YouTube tem aviso e pausa progressiva. Timeout comum preserva a retomada rápida.')
+print('Restrições na consulta ou na entrega têm avisos distintos e pausa progressiva. Timeout mantém a retomada rápida.')
 
 
 def testar_restricao_na_busca_inicial():
@@ -1068,6 +1125,74 @@ def testar_restricao_na_busca_inicial():
 
 testar_restricao_na_busca_inicial()
 print('Busca inicial distingue 403 e 429, espaça as consultas recusadas e mantém outro canal disponível.')
+
+
+def testar_entrada_ao_vivo_do_catalogo():
+    from copy import deepcopy
+    from types import SimpleNamespace
+    from stream_capture import ConsultaYouTubeRestrita, url_do_video
+
+    class EndTest(BaseException):
+        pass
+
+    preferred = CHANNELS[1]
+    video, upcoming, private = 'PTV0123-xyz', 'ABC0123-xyz', 'DEF0123-xyz'
+    public_watch = url_do_video(video)
+    channel_live = 'https://www.youtube.com/'+preferred+'/live'
+    slot = dict(Day=day,Name='PTV',Time='16:20',Source='Estimativa · histórico',Video='')
+    for case in ('ao vivo','programada','vencida','outro leitor','recusada'):
+        snapshot = dict(day=day,captureID='cap-atual',slots=[slot],focus=slot,pair=None,results=[],
+                        prefs=dict(Channel=preferred,Running=True))
+        original = deepcopy(snapshot)
+        entries = [dict(id=upcoming,live_status='is_upcoming'),
+                   dict(id=private,live_status='is_live',availability='private')]
+        if case!='programada':
+            entries.append(dict(id=video,live_status='is_live',title='Ao vivo'))
+        calls, playing, reports = [], [], []
+        clock = SimpleNamespace(now=0,time=time.time)
+        clock.monotonic = lambda: clock.now
+
+        def end_wait(_seconds):
+            raise EndTest
+
+        clock.sleep = end_wait
+
+        def listing(reader,*,parada,max_entries):
+            return entries if reader==preferred else []
+
+        def status(channel,capture_id,key,label,**data):
+            if key=='youtube':reports.append(label)
+            return dict(slots=[])
+
+        def resolve(address,*,parada):
+            calls.append(address)
+            if case=='recusada' or address==channel_live and case=='ao vivo':
+                raise ConsultaYouTubeRestrita('Acesso recusado no ensaio.')
+            return Midia(video,(),title='PTV 16:20 23/12/2026')
+
+        def monitor(media,channel,item,reader,*_args,**_kwargs):
+            playing.append((media.id,channel,reader,item['Time']))
+            raise EndTest
+
+        with patch.object(main,'state',snapshot), patch.object(main,'time',clock), \
+             patch.object(main,'catalog',side_effect=listing), patch.object(main,'resolver',resolve), \
+             patch.object(main,'capture_status',side_effect=status), patch.object(main,'monitor',monitor), \
+             patch.object(main,'live_order',return_value=[preferred]), patch.object(main.log,'warning'), \
+             patch.object(main,'live_catalog',None,create=True), patch.object(main.config,'MODO_PLACAR',False):
+            main.refresh_catalogs(preferred,day,snapshot['captureID'])
+            if case=='vencida':clock.now=400
+            if case=='outro leitor':snapshot['captureID']='cap-novo'
+            try:main.live()
+            except EndTest:pass
+        expected = public_watch if case in ('ao vivo','recusada') else channel_live
+        assert calls==[expected],(case,calls)
+        assert playing==([] if case=='recusada' else [(video,preferred,preferred,slot['Time'])]),(case,playing)
+        if case=='recusada':assert reports[-1].startswith('Consulta ao YouTube restrita'),reports
+        assert snapshot['slots']==original['slots'] and snapshot['prefs']==original['prefs']
+
+
+testar_entrada_ao_vivo_do_catalogo()
+print('O leitor reutiliza o vídeo público ao vivo do próprio canal. Agendas expiradas, vídeos privados e recusas são respeitados.')
 
 
 def testar_url_do_mesmo_video_sem_quadro():
