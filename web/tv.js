@@ -38,11 +38,11 @@ function trial(z){
  return z
 }
 const player=$('#kiara')
-const waitingVideoRetryMs = 5000
+const mediaRetryMs = 5000
 let retryWaitingVideoAt = 0
 player.addEventListener('error',()=>{
  $('#portrait').hidden=true
- retryWaitingVideoAt=performance.now()+waitingVideoRetryMs
+ retryWaitingVideoAt=performance.now()+mediaRetryMs
 })
 player.addEventListener('playing',()=>{$('#portrait').hidden=false})
 const waitingAudio=$('#wait-music'), obsOutput=!!window.obsstudio&&!demo&&!requested
@@ -64,7 +64,19 @@ function sourceVideo(video, src) {
  }
 }
 const resultsVideo = $('#kiara-resultados')
+let resultsRetries = 0, retryResultsVideoAt = 0
+resultsVideo.addEventListener('error', () => { retryResultsVideoAt = performance.now() + mediaRetryMs })
+resultsVideo.addEventListener('playing', () => { resultsRetries = 0 })
 let obsActive=true, audioAllowed=false, musicId='', track, startingAudio
+function showResultsVideo(src) {
+ if (resultsVideo.getAttribute('src') !== src) {
+  resultsRetries = 0
+ } else if (src && obsActive && resultsVideo.error && resultsRetries < 2 && performance.now() >= retryResultsVideoAt) {
+  resultsRetries++
+  resultsVideo.load()
+ }
+ sourceVideo(resultsVideo, src)
+}
 function syncWaitingAudio(){
  if(!obsOutput)return
  const builtin = !track?.ID && original.Ambient && original.OriginalMedia && original.Present?.includes('ambiente.wav')
@@ -99,7 +111,7 @@ function waiting(z){
  const source = original.OriginalMedia && original.Present?.includes('espera.mp4')
   ? originalURL('espera.mp4') : z.VideoReady ? '/media/kiara.webm' : ''
  if (source && obsActive && player.error && player.getAttribute('src') === source && performance.now() >= retryWaitingVideoAt) {
-  retryWaitingVideoAt=performance.now()+waitingVideoRetryMs
+  retryWaitingVideoAt=performance.now()+mediaRetryMs
   player.load()
  }
  sourceVideo(player, source)
@@ -137,6 +149,16 @@ function result(z){
  <strong>${r?r.Number:'––––'}</strong><b>${r?pad(r.Group)+' · '+animals[r.Group]:'Aguardando'}</b></article>
  <article class="table">${Array.from({length:6},(_,k)=>{let p=get(k+2);return `<div class="entry"><small>${k+2}º</small><b>${p?p.Number:'––––'}</b>${p?face(p.Group):'<i></i>'}<span>${p?pad(p.Group)+' · '+animals[p.Group]:'Aguardando'}</span></div>`}).join('')}</article></div>`
 }
+function playBingoSound() {
+ const src = original.OriginalMedia && original.Present?.includes('bingo.wav') ? originalURL('bingo.wav') : '/bingo.wav'
+ const audio = new Audio(src)
+ const expires = until
+ audio.play().catch(() => {
+  if (src !== '/bingo.wav' && audio.error && !audio.currentTime && until === expires && Date.now() < expires && !$('#win').hidden) {
+   new Audio('/bingo.wav').play().catch(() => {})
+  }
+ })
+}
 function bingo(z){
  let wins=z.Hits.filter(h=>h.Bingo&&(!z.Focus||key(h.Result)==key(z.Focus)||z.Pair&&key(h.Result)==key(z.Pair)))
  const fresh=wins.filter(h=>!seen.has([key(h.Result),h.Result.Prize,h.Result.At,h.Guess.Kind,h.Guess.Value].join('/'))&&z.Now-h.Result.At<10000&&h.Result.Origin!='Arquivo do canal')
@@ -144,7 +166,7 @@ function bingo(z){
  let h=fresh[0]||wins[0]
  $('#win').innerHTML=`<div class="burst"></div>${face(h.Result.Group)}<div><h3>${esc(h.Result.Name)} • ${h.Result.Prize}º prêmio • ${h.Result.Number}</h3><strong>BINGO!</strong><b>${h.Guess.Kind} · ${guess(h.Guess)}</b></div>`
  $('#win').hidden=false;until=Date.now()+6500
- if(z.Settings.Alert&&window.self==window.top)new Audio(original.OriginalMedia&&original.Present?.includes('bingo.wav')?originalURL('bingo.wav'):'/bingo.wav').play().catch(()=>{})
+ if(z.Settings.Alert&&window.self==window.top)playBingoSound()
  }
  for(let h of wins)seen.add([key(h.Result),h.Result.Prize,h.Result.At,h.Guess.Kind,h.Guess.Value].join('/'))
  if(Date.now()>until)$('#win').hidden=true
@@ -181,7 +203,7 @@ function render(z){
  $('#waiting').hidden=on || !!original.Paused
  const clip = on && !original.Paused && original.OriginalMedia && original.Present?.includes('resultados.mp4')
  resultsVideo.hidden = !clip
- sourceVideo(resultsVideo, clip ? originalURL('resultados.mp4') : '')
+ showResultsVideo(clip ? originalURL('resultados.mp4') : '')
  if(original.Paused){
   player.pause()
   html($('#board'),'<div class="title"><h1>Exibição pausada</h1></div>')
@@ -217,7 +239,7 @@ async function update(){
    $('#waiting').hidden=true
    html($('#board'),'Aguardando conexão com a central')
    player.pause()
-   sourceVideo(resultsVideo,'')
+   showResultsVideo('')
    resultsVideo.hidden=true
    audioAllowed=false
    syncWaitingAudio()

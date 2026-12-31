@@ -67,6 +67,8 @@ async function test(){
   assert.ok(videoRequests>=2)
   await waitingTab.close()
   const page=await context.newPage()
+  await require('./media_switch.cjs')(context, base, waitingClip)
+  await require('./tv_recovery.cjs')(context, base, waitingClip)
   const errors=[]
   page.on('pageerror',e=>errors.push(e.message))
   page.setDefaultTimeout(6000)
