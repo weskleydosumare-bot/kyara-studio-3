@@ -28,6 +28,11 @@ FIM_LIVE = re.compile(
     r"(?:evento|transmiss[aã]o) ao vivo (?:terminou|foi encerrad[oa])",
     re.IGNORECASE,
 )
+ACESSO_RESTRITO = re.compile(
+    r"\b(?:http(?:\s+(?:error|status(?:\s+code)?))?[\s:]+(?:403|429)|"
+    r"too many requests|sign in|not a bot|fa[çc]a login)\b",
+    re.IGNORECASE,
+)
 
 
 class ErroCaptura(RuntimeError):
@@ -181,9 +186,7 @@ def resolver(url, *, so_live=True, parada=None, confirmar_fim=False):
         return None
     if proc.returncode:
         erro_texto = proc.stderr.lower()
-        if re.search(r"(?<![\w-])403(?![\w-])", erro_texto) or any(
-            s in erro_texto for s in ("sign in", "not a bot", "faça login")
-        ):
+        if ACESSO_RESTRITO.search(erro_texto):
             raise ConsultaYouTubeRestrita("O YouTube restringiu esta consulta. Confira se a live é pública e abre normalmente.")
         if so_live and confirmar_fim and FIM_LIVE.search(proc.stderr):
             raise TransmissaoEncerrada("A live foi encerrada na fonte.")

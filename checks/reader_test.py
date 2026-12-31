@@ -950,6 +950,75 @@ testar_cadencia_consulta_restrita()
 print('Restrição do YouTube tem aviso e pausa progressiva. Timeout comum preserva a retomada rápida.')
 
 
+def testar_restricao_na_busca_inicial():
+    from copy import deepcopy
+    from types import SimpleNamespace
+
+    class EndTest(BaseException):
+        pass
+
+    preferred, alternate = CHANNELS[0], CHANNELS[1]
+    video = 'PT_0123-xyz'
+    payload = json.dumps(dict(live_status='is_live', id=video,
+                              title='PT 14:20 23/12/2026', url='http://127.0.0.1/test.ts'))
+    for other_available in (False, True):
+        readers = [preferred, alternate] if other_available else [preferred]
+        chosen = alternate if other_available else preferred
+        slot = dict(Day=day, Name='PT', Time='14:20', Video='', Source='Canal · '+chosen)
+        snapshot = dict(day=day, slots=[slot], captureID='cap', focus=slot, pair=None,
+                        results=[], prefs=dict(Running=True, Channel=preferred))
+        original = deepcopy(snapshot)
+        queries = {c: [] for c in readers}
+        reports, played = [], []
+        clock = SimpleNamespace(now=0, time=time.time)
+        clock.monotonic = lambda: clock.now
+
+        def advance(seconds):
+            clock.now += seconds
+            if clock.now > 120:
+                raise EndTest
+
+        clock.sleep = advance
+
+        def query(command, **_):
+            channel = command[-1].split('/')[-2]
+            calls = queries[channel]
+            calls.append(clock.now)
+            if channel==chosen and len(calls)>(2 if other_available else 3):
+                return subprocess.CompletedProcess(command,0,payload,'')
+            error = ('ERROR: HTTP Error 403: Forbidden' if len(calls)==1
+                     else 'ERROR: HTTP Error 429: Too Many Requests') if channel==preferred else 'ERROR: Not currently live'
+            return subprocess.CompletedProcess(command,1,'',error)
+
+        def report(key,label,**data):
+            if key=='youtube':reports.append((label,data))
+            return True
+
+        def play(media,channel,item,reader,*_args,**_kwargs):
+            played.append((media.id,channel,reader,item['Time']))
+            raise EndTest
+
+        with patch.object(main,'state',snapshot), patch.object(main,'report',report), \
+             patch.object(main,'monitor',play), patch.object(main,'time',clock), \
+             patch.object(main,'live_order',return_value=readers), patch.object(main.log,'warning'), \
+             patch.object(main.config,'INTERVALO_LIVE',15), patch.object(main.config,'MODO_PLACAR',False), \
+             patch('stream_capture.executar_consulta',query):
+            try:
+                main.live()
+            except EndTest:
+                pass
+        assert queries[preferred]==([0,15] if other_available else [0,15,45,105]),queries
+        if other_available:
+            assert queries[alternate]==[0,15,30],queries
+        assert reports and all(label.startswith('Consulta ao YouTube restrita') for label,_ in reports),reports
+        assert played==[(video,preferred,chosen,slot['Time'])]
+        assert snapshot==original
+
+
+testar_restricao_na_busca_inicial()
+print('Busca inicial distingue 403 e 429, espaça as consultas recusadas e mantém outro canal disponível.')
+
+
 def testar_url_do_mesmo_video_sem_quadro():
     from copy import deepcopy
     from types import SimpleNamespace
