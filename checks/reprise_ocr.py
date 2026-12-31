@@ -297,7 +297,23 @@ def run(manifest, report):
                     title = f"FEDERAL {rounds[0]['Time']} {date.fromisoformat(recording['day']):%d/%m/%Y}"
                     media = Midia(VIDEO_ID, (Entrada(f"http://127.0.0.1:{video_port}/extracao.ts"),), title=title)
                     announced_url = motor.url_do_video(VIDEO_ID)
-                    motor.resolver = lambda url, **_: media if url == announced_url else None
+                    channel_url = "https://www.youtube.com/" + recording["channel"] + "/live"
+                    expired, restored, cancelled = Event(), Event(), Event()
+
+                    def resolve(url, *, parada, confirmar_fim=False):
+                        if not expired.is_set():
+                            return media if url == announced_url else None
+                        if url == announced_url:
+                            # O endereço direto fica pendente mesmo com o sinal de volta.
+                            # A consulta de /live precisa resgatar o mesmo ID e cancelar esta.
+                            if parada.wait(22):
+                                cancelled.set()
+                                return None
+                            raise motor.TempoConsultaYouTube("Consulta direta sem resposta no ensaio")
+                        if url == channel_url and restored.wait(10) and not parada.is_set():
+                            return media
+
+                    motor.resolver = resolve
                     Thread(target=motor.control_obs, args=(StudioOBS(backend),), daemon=True).start()
                     Thread(target=motor.live, daemon=True).start()
 
@@ -333,6 +349,7 @@ def run(manifest, report):
                                                 "via": previous["Status"]["youtube"]}
                     print("Primeira rodada publicada. Interrompendo vídeo, central e OBS de ensaio.", flush=True)
                     interrupted = time.monotonic()
+                    expired.set()
                     proxy.enable("video", False)
                     proxy.enable("obs", False)
 
@@ -374,6 +391,23 @@ def run(manifest, report):
                     proxy.enable("central", True)
                     proxy.enable("video", True)
                     resumed = time.monotonic()
+                    restored.set()
+
+                    def new_frame():
+                        current = state()
+                        if (current["PreviewID"] and current["PreviewID"] != first_preview
+                                and len(video.connections) > count and preview_available(current)
+                                and current["Status"].get("youtube", "").startswith("Ao vivo")):
+                            return current
+
+                    await_value("primeiro quadro da nova sessão", new_frame, 60, processes)
+                    report["segundos_ate_previa"] = round(time.monotonic() - resumed, 2)
+                    session = request(backend + "/api/worker", {}, token=token)
+                    live = session.get("resumeLive") or session.get("completedLive")
+                    if (not live or live["Video"] != VIDEO_ID or live["Reader"] != recording["channel"]
+                            or not cancelled.wait(3)):
+                        raise RuntimeError("Retomada sem confirmação do vídeo, canal ou cancelamento da consulta.")
+                    report.update(video_retomado=live["Video"], consulta_lenta_cancelada=True)
 
                     def complete_session():
                         current = state()

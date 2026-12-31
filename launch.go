@@ -34,7 +34,7 @@ func (s *Studio) process(ctx context.Context, dir string, setup bool) error {
 		s.Unlock()
 		defer func() {
 			s.Lock()
-			if s.resumableLive(time.Now(), nil) == nil {
+			if resume, completed := s.liveRecovery(time.Now(), nil); resume == nil && completed == nil {
 				s.liveRounds = nil
 				s.liveCapture = liveCapture{}
 			}

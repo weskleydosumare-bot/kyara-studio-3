@@ -809,3 +809,71 @@ def testar_agenda_leve_durante_live():
 
 testar_agenda_leve_durante_live()
 print('Agenda consulta os seis canais com lista curta durante a live.')
+
+
+def testar_recuperacao_no_canal_da_captura():
+    """O canal em uso pode diferir da preferência. Nunca inferir fim pelo timeout."""
+    from copy import deepcopy
+    from types import SimpleNamespace
+    from stream_capture import TempoConsultaYouTube, url_do_video
+    class EndTest(BaseException):
+        pass
+
+    preferred,reader=CHANNELS[5],CHANNELS[4]
+    current,upcoming='JB_0123-xyz','JB_4567-xyz'
+    saved=dict(Video=current,Reader=reader,Day=day)
+    direct=url_do_video(current)
+    route='https://www.youtube.com/'+reader+'/live'
+    announced=url_do_video(upcoming)
+    slot=dict(Day=day,Name='COR',Time='21:30',Video=upcoming,Source='Canal · '+reader)
+    old=Midia(current,(),title='PTN 18:20 23/12/2026')
+    new=Midia(upcoming,(),title='COR 21:30 23/12/2026')
+    for case in ('mesmo vídeo','dupla incompleta','dupla concluída','anúncio','revisão','genérico'):
+        done=case in ('dupla concluída','anúncio','revisão','genérico')
+        snapshot=dict(day=day,slots=[slot],captureID='cap',focus=None,pair=None,
+                      prefs=dict(Running=True,Channel=preferred),results=[],
+                      completedLive=saved if done else None,resumeLive=None if done else saved)
+        original=deepcopy(snapshot)
+        queries=[]
+        played=[]
+        clock=SimpleNamespace(now=0,time=main.time.time)
+        def advance(seconds):
+            clock.now+=seconds
+            if clock.now>65:raise EndTest
+        clock.sleep=advance
+        clock.monotonic=lambda:clock.now
+
+        def resolve(address,*,parada,confirmar_fim=False):
+            queries.append((address,confirmar_fim))
+            if len(queries)>10:raise EndTest
+            if address==direct:raise TempoConsultaYouTube()
+            if address==route:
+                if case=='mesmo vídeo':return old
+                if case=='anúncio':return None
+                if case=='revisão':
+                    snapshot.update(completedLive=None,resumeLive=saved)
+                if case=='genérico':return Midia(upcoming,(),title='Ao vivo')
+                return new
+            if address==announced and case=='anúncio':return new
+
+        def play(media,channel,slot,source,*args,**kwargs):
+            played.append((media.id,channel,source))
+            raise EndTest
+
+        with patch.object(main,'state',snapshot), patch.object(main,'resolver',resolve), \
+             patch.object(main,'monitor',play), patch.object(main,'report',return_value=True), \
+             patch.object(main.log,'warning'), patch.object(main,'time',clock):
+            try:main.live()
+            except EndTest:pass
+        addresses={url for url,_ in queries}
+        assert queries[0]==(direct,True) and route in addresses,(case,queries)
+        assert addresses<={direct,route,announced} and all(end==(url==direct) for url,end in queries),queries
+        expected={'mesmo vídeo':current,'dupla concluída':upcoming,'anúncio':upcoming}.get(case)
+        assert played==([(expected,preferred,reader)] if expected else []),(case,played)
+        if not done:assert announced not in addresses,queries
+        if case=='anúncio':assert announced in addresses
+        for field in ('prefs','slots','results'):assert snapshot[field]==original[field]
+
+
+testar_recuperacao_no_canal_da_captura()
+print('A queda preserva o vídeo da dupla incompleta e a preferência. A dupla concluída libera a próxima live do mesmo canal.')

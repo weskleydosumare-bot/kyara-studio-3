@@ -71,7 +71,7 @@ jobs:
         run: |
           python -m pip install -r motor/requirements.txt "websockets>=14,<17"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          foreach ($test in "look","rio","history","reader","obs","process") {
+          foreach ($test in "look","rio","history","archive_look","reader","obs","process") {
             python "checks/${test}_test.py"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
