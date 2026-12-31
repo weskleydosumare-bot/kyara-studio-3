@@ -705,6 +705,7 @@ async function test(){
   await page.locator('#music-track').getByText('Nenhuma faixa adicionada').waitFor()
   assert.deepEqual(errors,[])
   console.log('Palpites em lote, filtros, faixa local, volume e pausa na apuração OK')
+  await require('./video_map.cjs')(context, base)
   console.log('Faixa do Programa: primeiros prêmios do dia, passagem contínua, correção e virada de data OK')
   console.log('Mesa automática, alternância, 1º prêmio, BINGO, 14 posições e três tamanhos OK')
   if(clip)console.log('WebM privado com reprodução contínua e repetição OK')
