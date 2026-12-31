@@ -120,6 +120,8 @@ class StudioOBS:
 
     def sync(self,info):
         from obsws_python import ReqClient
+        from obsws_python.error import OBSSDKTimeoutError
+        from websocket import WebSocketException
         cfg=info['prefs']
         if not cfg['Running']:
             self.close()
@@ -194,6 +196,11 @@ class StudioOBS:
             if failure!=self.last_problem:
                 LOG.warning('OBS · %s · código %s · %s',*failure)
                 self.last_problem=failure
-            problem='Verifique as fontes do OBS' if self.client else 'Aguardando OBS · confira porta e senha'
+            if not self.client:
+                problem='Aguardando OBS · confira porta e senha'
+            elif isinstance(ex,(ConnectionError,TimeoutError,WebSocketException,OBSSDKTimeoutError)):
+                problem='Conexão com o OBS interrompida · reconectando'
+            else:
+                problem='Verifique as fontes do OBS'
             self.close()
             return problem

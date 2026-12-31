@@ -267,3 +267,61 @@ def diagnostic_privacy():
         assert 'prepare:' in detail and 'RuntimeError' in detail
 
 diagnostic_privacy()
+
+
+def desconexao_websocket():
+    from websocket import WebSocketConnectionClosedException
+
+    adapter = StudioOBS('http://127.0.0.1:18863')
+    info = dict(prefs=dict(Running=True, Launch=False, Port=4455, Source='Texto_Resultado', Switch=True),
+                password='', scene='espera', text='')
+    with patch('obsws_python.ReqClient') as client, patch.object(adapter, 'prepare'), \
+         patch.object(obs_updater.LOG, 'warning'):
+        scene = client.return_value.get_current_program_scene
+        scene.side_effect = WebSocketConnectionClosedException()
+        assert adapter.sync(info) == 'Conexão com o OBS interrompida · reconectando'
+        assert adapter.client is None and adapter.program is None
+        scene.side_effect = None
+        scene.return_value = SimpleNamespace(scene_name=SCENES['espera'])
+        assert adapter.sync(info) == 'Conectado' and client.call_count == 2
+
+
+def contrato_da_reprise():
+    from unittest import TestCase
+    from urllib.error import HTTPError, URLError
+    from reprise_ocr import confirm_outage, program_image, verify_capture
+
+    for current in [dict(scene_name='Externa'), dict(current_program_scene_name='Externa')]:
+        ws = SimpleNamespace(get_current_program_scene=lambda: SimpleNamespace(**current))
+        assert program_image(ws, None, None, None) is None
+
+    url = 'http://127.0.0.1:18939'
+    with patch('reprise_ocr.request', side_effect=URLError('conexão recusada')):
+        confirm_outage(url, '')
+    with patch('reprise_ocr.request', side_effect=HTTPError(url, 403, 'Origem inválida', {}, None)):
+        with TestCase().assertRaisesRegex(RuntimeError, 'HTTP 403'):
+            confirm_outage(url, '')
+
+    manifest = Path(__file__).parent / 'fixtures/reprise/federal-look-20261223.json'
+    recording = json.loads(manifest.read_text(encoding='utf-8'))
+    rounds = []
+    expected = {}
+    for row in recording['rounds']:
+        prizes = []
+        for i, number in enumerate(row['Numbers'], 1):
+            prizes.append(dict(Prize=i, Number=number, Origin='OCR', Reader=recording['channel']))
+            expected[row['Name'], i] = number
+        rounds.append(dict(Name=row['Name'], Day=recording['day'], Prizes=prizes))
+    proof = dict(Rounds=rounds, Streaming=False, Recording=False)
+    verify_capture(proof, recording, expected)
+    with TestCase().assertRaisesRegex(RuntimeError, 'gravando'):
+        verify_capture(dict(proof, Recording=True), recording, expected)
+    # A contagem continua em 14 com o mesmo canal, mas o último prêmio se repete.
+    rounds[1]['Prizes'][-1] = rounds[1]['Prizes'][-2]
+    with TestCase().assertRaisesRegex(RuntimeError, 'gabarito'):
+        verify_capture(proof, recording, expected)
+
+
+desconexao_websocket()
+contrato_da_reprise()
+print('OBS v5 · queda do WebSocket, reconexão e identificação da cena na reprise OK')
