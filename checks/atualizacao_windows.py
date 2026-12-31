@@ -112,4 +112,4 @@ if __name__ == "__main__":
     executable = Path("Kyara-Studio-3.exe").resolve(strict=True)
     applied(executable, broken=False)
     applied(executable, broken=True)
-    print("Instalação, reabertura com o mesmo perfil e recuperação após falha conferidas no Windows.")
+    print("Troca do executável, reabertura com o mesmo perfil e recuperação após falha conferidas no Windows.")

@@ -83,6 +83,94 @@ func TestPalpitesConferemPrimeiraPublicacaoEDistinguemTardios(t *testing.T) {
 	}
 }
 
+func TestCorrecaoPreservaCorteDeResultadoSemTimestamp(t *testing.T) {
+	s := &Studio{Data: defaults(), dir: t.TempDir()}
+	slot := Slot{"PT", "14:20", "2026-12-29", "Manual", ""}
+	start := slot.start()
+	// Perfis antigos podem ter a posição publicada sem At nem FirstAt.
+	s.Results = []Result{{Slot: slot, Prize: 1, Number: "0001", Group: 1}}
+	if err := s.guess(Guess{Kind: "Dezena", Value: "02"}, start.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.guess(Guess{Kind: "Milhar", Value: "0002"}, start); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.guess(Guess{Kind: "Dupla de dezenas", Value: "02-04"}, start.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	updated := slot
+	updated.Time = "14:22"
+	if _, err := s.record(Result{Slot: updated, Prize: 1, Number: "0002"}, start.Add(3*time.Minute), true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.record(Result{Slot: updated, Prize: 2, Number: "0004"}, start.Add(4*time.Minute), false); err != nil {
+		t.Fatal(err)
+	}
+	z := s.state(start.Add(5 * time.Minute))
+	if len(z.Hits) != 1 || !z.Hits[0].Bingo || z.Hits[0].Guess.Kind != "Dezena" ||
+		len(z.LateHits) != 2 || z.LateHits[0].Bingo || z.LateHits[1].Bingo ||
+		s.Results[0].FirstAt != start.UnixMilli() {
+		t.Fatal("a correção mudou o horário limite dos palpites", z.Hits, z.LateHits)
+	}
+}
+
+func TestNovaPublicacaoUsaRelogioDaCentral(t *testing.T) {
+	s := &Studio{Data: defaults(), dir: t.TempDir(), address: "127.0.0.1:18863"}
+	slot := Slot{"PT", "14:20", "2026-12-29", "Manual", ""}
+	start := slot.start()
+	postAt(t, s, start, "action", Action{Op: "result", Focus: slot.key(),
+		Result: Result{Prize: 1, Number: "0001", FirstAt: start.Add(time.Hour).UnixMilli()}}, 200)
+	if err := s.guess(Guess{Kind: "Milhar", Value: "0001"}, start.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	z := s.state(start.Add(2 * time.Minute))
+	if len(z.Hits) != 0 || len(z.LateHits) != 1 || z.LateHits[0].Bingo {
+		t.Fatal("um horário do formulário adiou a primeira publicação", z.Hits, z.LateHits)
+	}
+}
+
+func TestConferenciaDeArquivoLookNaoGeraBingoRetroativo(t *testing.T) {
+	s := &Studio{Data: defaults(), dir: t.TempDir()}
+	now := time.Date(2026, 12, 31, 4, 0, 0, 0, zone)
+	batch := lookArchiveFixture(now)
+	start := batch[0].start()
+	if err := s.saveGuessSheet(day(start), "1234\nDupla 34-45", guessRevision(day(start), nil), start.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.archiveLook(batch, now); err != nil {
+		t.Fatal(err)
+	}
+	z := s.state(start.Add(time.Minute))
+	if len(z.Hits) != 2 || z.Hits[0].Bingo || z.Hits[1].Bingo || len(z.LateHits) != 0 {
+		t.Fatal("a conferência do arquivo deve mostrar apenas os acertos", z.Hits, z.LateHits)
+	}
+}
+
+func TestCombinacaoIndicaMenorPosicaoPorDezena(t *testing.T) {
+	s := &Studio{Data: defaults(), dir: t.TempDir()}
+	slot := Slot{"PT", "14:20", "2026-12-29", "Manual", ""}
+	start := slot.start()
+	if err := s.saveGuessSheet(slot.Day, "2702\nTerno 01-02-03", guessRevision(slot.Day, nil), start.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	// As dezenas 01 e 03 aparecem primeiro no 4º e 5º prêmios.
+	numbers := []string{"2702", "0001", "0003", "9901", "9803"}
+	for _, prize := range []int{4, 5, 2, 3, 1} {
+		if _, err := s.record(Result{Slot: slot, Prize: prize, Number: numbers[prize-1]}, start, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.guess(Guess{Kind: "Dupla de dezenas", Value: "01-03"}, start.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	z := s.state(start.Add(2 * time.Minute))
+	if len(z.Hits) != 2 || z.Hits[0].Prizes != nil || !z.Hits[1].Bingo || z.Hits[1].Result.Prize != 1 ||
+		!slices.Equal(z.Hits[1].Prizes, []int{1, 2, 3}) || len(z.LateHits) != 1 || z.LateHits[0].Bingo ||
+		z.LateHits[0].Result.Prize != 2 || !slices.Equal(z.LateHits[0].Prizes, []int{2, 3}) {
+		t.Fatal("posições escolhidas para os acertos", z.Hits, z.LateHits)
+	}
+}
+
 func TestArquivoTXTDePalpitesUsaAsMesmasRegrasDaLista(t *testing.T) {
 	s := &Studio{Data: defaults(), address: "127.0.0.1:18863"}
 	req := httptest.NewRequest("POST", "http://"+s.address+"/api/palpites/ler", strings.NewReader("Minha lista\n0784\nGrupo 22\n0784\n"))

@@ -1,7 +1,7 @@
 import {$} from './core.js'
 
 const player=$('#music-preview'), file=$('#music-file'), volume=$('#music-volume'), enabled=$('#music-enabled')
-let track,editing=false,busy=false
+let track,busy=false
 
 function setControls(){
  const hasTrack=!!track?.ID
@@ -12,16 +12,21 @@ function setControls(){
 export function renderMusic(data){
  const next=data.Music
  if(!next)return
- if(next.ID!==track?.ID){
-  editing=false
+ const changed=!track || next.ID!==track.ID
+ if(changed){
   player.pause()
   player.removeAttribute('src')
   player.load()
   player.hidden=true
  }
+ // Preserve só os campos editados aqui e acompanhe mudanças das outras janelas.
+ if(changed || enabled.checked===track.Enabled)enabled.checked=next.Enabled
+ if(changed || +volume.value===track.Volume){
+  volume.value=next.Volume
+  if(changed || next.Volume!==track.Volume)player.volume=+volume.value/100
+ }
  track=next
  $('#music-track').textContent=next.ID?next.Name:'Nenhuma faixa adicionada'
- if(!editing){enabled.checked=next.Enabled;volume.value=next.Volume}
  $('#music-volume-label').textContent=`${volume.value}%`
  setControls()
 }
@@ -32,8 +37,7 @@ export function attachMusic(send,request,toast){
   busy=true;setControls()
   return action().finally(()=>{busy=false;setControls()})
  }
- volume.oninput=()=>{editing=true;$('#music-volume-label').textContent=`${volume.value}%`;player.volume=+volume.value/100}
- enabled.onchange=()=>{editing=true}
+ volume.oninput=()=>{$('#music-volume-label').textContent=`${volume.value}%`;player.volume=+volume.value/100}
  $('#music-upload').onsubmit=e=>{
   e.preventDefault()
   const chosen=file.files[0]
@@ -41,7 +45,9 @@ export function attachMusic(send,request,toast){
   if(chosen.size>48*1024*1024){toast('O arquivo excede 48 MB.');return}
   lock(async()=>{
    const ok=await request(async()=>{
-    const t=await fetch(`/api/musica?${new URLSearchParams({nome:chosen.name})}`,{
+    const params=new URLSearchParams({nome:chosen.name})
+    if(track)params.set('faixa',track.ID)
+    const t=await fetch(`/api/musica?${params}`,{
      method:'POST',headers:{'Content-Type':'application/octet-stream'},body:chosen,signal:AbortSignal.timeout(90000)})
     if(!t.ok)throw Error((await t.text()).trim())
     return t.json()
@@ -51,17 +57,18 @@ export function attachMusic(send,request,toast){
  }
  $('#music-options').onsubmit=e=>{
   e.preventDefault()
-  lock(async()=>{
-   if(await send('music',{Music:{Enabled:enabled.checked,Volume:+volume.value}},'Áudio salvo'))editing=false
-  })
+  lock(()=>send('music',{Music:{ID:track.ID,Enabled:enabled.checked,Volume:+volume.value}},'Áudio salvo'))
  }
- $('#music-remove').onclick=()=>lock(()=>send('remove-music',{},'Faixa removida do perfil'))
+ $('#music-remove').onclick=()=>lock(()=>send('remove-music',{Music:{ID:track.ID}},'Faixa removida do perfil'))
  $('#music-listen').onclick=()=>{
   if(!track?.ID)return
   if(!player.hasAttribute('src'))player.src=`/media/musica?faixa=${encodeURIComponent(track.ID)}`
+  else if(player.error)player.load()
   player.hidden=false
   player.volume=+volume.value/100
-  player.play().catch(()=>toast('Não foi possível tocar esta faixa. Confira o arquivo de áudio.'))
+  player.play().catch(error=>{
+   if(error.name!=='AbortError')toast('Não foi possível tocar esta faixa. Confira o arquivo de áudio.')
+  })
  }
 }
 

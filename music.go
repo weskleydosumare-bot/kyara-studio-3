@@ -18,6 +18,7 @@ import (
 )
 
 const maxMusicBytes = 48 << 20
+const musicChanged = "A faixa mudou em outra janela. Confira a música atual antes de continuar."
 
 type Music struct {
 	ID, Name, ContentType string
@@ -55,6 +56,21 @@ func musicType(header []byte) string {
 		return "audio/mpeg"
 	}
 	return ""
+}
+
+// O tamanho ID3v2 usa sete bits por byte e exclui o cabeçalho e o rodapé.
+func id3Size(header []byte) int64 {
+	if string(header[:3]) != "ID3" {
+		return 0
+	}
+	var length int64
+	for _, b := range header[6:10] {
+		length = length<<7 | int64(b&0x7f)
+	}
+	if header[3] == 4 && header[5]&0x10 != 0 {
+		length += 10
+	}
+	return 10 + length
 }
 
 // Leia os blocos RIFF antes de substituir a faixa existente. O tamanho total
@@ -130,8 +146,11 @@ func (s *Studio) uploadMusic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var riffSize uint32
+	var tagSize int64
 	if contentType == "audio/wav" {
 		riffSize = binary.LittleEndian.Uint32(header[4:8])
+	} else {
+		tagSize = id3Size(header)
 	}
 	id := rand.Text()
 	destination := s.musicPath(id)
@@ -146,7 +165,8 @@ func (s *Studio) uploadMusic(w http.ResponseWriter, r *http.Request) {
 	}
 	defer os.Remove(temp.Name())
 	written, copyErr := io.Copy(temp, body)
-	incomplete := copyErr == nil && contentType == "audio/wav" && !completeWAV(temp, written, riffSize)
+	incomplete := copyErr == nil && (contentType == "audio/wav" && !completeWAV(temp, written, riffSize) ||
+		tagSize > 0 && written < tagSize+4)
 	closeErr := temp.Close()
 	var tooLarge *http.MaxBytesError
 	if errors.As(copyErr, &tooLarge) {
@@ -154,7 +174,7 @@ func (s *Studio) uploadMusic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if incomplete && closeErr == nil {
-		http.Error(w, "O arquivo WAV está incompleto.", http.StatusUnsupportedMediaType)
+		http.Error(w, "O arquivo está incompleto ou sem áudio. Confira a faixa escolhida.", http.StatusUnsupportedMediaType)
 		return
 	}
 	if copyErr != nil || closeErr != nil || os.Rename(temp.Name(), destination) != nil {
@@ -164,6 +184,11 @@ func (s *Studio) uploadMusic(w http.ResponseWriter, r *http.Request) {
 	s.Lock()
 	defer s.Unlock()
 	previous := s.Music
+	if query := r.URL.Query(); query.Has("faixa") && query.Get("faixa") != previous.ID {
+		_ = os.Remove(destination)
+		http.Error(w, musicChanged, http.StatusConflict)
+		return
+	}
 	next := Music{ID: id, Name: name, ContentType: contentType, Volume: previous.Volume}
 	if err := s.saveMusic(next); err != nil {
 		_ = os.Remove(destination)

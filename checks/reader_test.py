@@ -36,13 +36,56 @@ def run():
         def transcribe(self,block,**kwargs):
             assert len(block)==48000 and kwargs['language']=='pt'
             end.set()
-            return [type('Segment',(),{'text':'zero um nove quatro'})()],None
+            return [type('Segment',(),{'text':transcript})()],None
     main.whisper=MockVoice()
     main.state={'prefs':{'Voice':True}}
     main.report=lambda *args,**kwargs:None
-    q.put((np.zeros(48000,dtype=np.float32),1.5))
-    main.speak(q,out,end)
-    assert out.get_nowait()==({'0194'},1.5)
+    for transcript,expected in (
+        ('zero um nove quatro',{'0194'}),
+        ('4-3-2-1',{'4321'}),
+        ('prêmio 1, 4-3-2-1',{'4321'}),
+        ('prêmio 1: 4321',{'4321'}),
+        ('prêmio 1 - 4321',{'4321'}),
+        ('prêmio 1: 12 34',{'1234'}),
+        ('prêmio 1, quatro três dois um',{'4321'}),
+        ('prêmio 1, 4-3 2 1',{'4321'}),
+        ('prêmio 2, 0, 1, 9, 4',{'0194'}),
+        ('prêmio 4, 3, 2, 1',{'4321'}),
+        ('prêmios 1234, 4321',{'1234','4321'}),
+        ('um dois 3-4',{'1234'}),
+        ('0 - 1 - 9 - 4',{'0194'}),
+        ('0, 0, 0, 7',{'0007'}),
+        ('doze trinta e quatro',{'1234'}),
+        ('1.234 e 096',{'1234','096'}),
+        ('23/12/2026 às 14:20',set()),
+        ('23.12.2026 e 23 / 12 / 2026',set()),
+        ('2026-12-23 e 23-12-2026',set()),
+        ('23-12-2026, 4321',{'4321'}),
+        ('23 de dezembro de 2026 às 14:20',set()),
+        ('23 12 2026',set()),
+        ('datas 12/01, 15/02',set()),
+        ('2/3, 4-5 6 7',{'4567'}),
+        ('dia 1-2, 3, 4',set()),
+        ('às quatorze vinte',set()),
+        ('às 14:5, 6-7 8',set()),
+        ('12h30, 15:40 e 21:35:10',set()),
+        ('12-34, 1234–5678 e 1-2',set()),
+        ('1-2, 3-4',set()),
+        ('prêmios 1-2, 3, 4',set()),
+        ('grupo 1, 2, 3-4',set()),
+        ('1, 2, 3, 4, 5, 6, 7',set()),
+        ('1-2-3-4-5-6',set()),
+        ('23/12/2026 às 14:20, prêmio 4-3-2-1',{'4321'}),
+    ):
+        end.clear()
+        q.put((np.zeros(48000,dtype=np.float32),1.5))
+        main.speak(q,out,end)
+        actual=out.get_nowait()
+        assert actual==(expected,1.5),(transcript,actual)
+        if transcript=='prêmio 1, 4-3 2 1':
+            uncertain=Verify('PPT')
+            assert not list(uncertain.video({1:('4321',.84),2:('1432',.84)},2))
+            assert list(uncertain.speech(*actual))==[(1,'4321','OCR + voz')]
     print('OK · OCR, voz simulada, zeros, janela, agenda, pipe e deduplicação')
 
 if __name__=='__main__':
@@ -351,8 +394,8 @@ def handoff_to_announced_video_while_old_live_continues():
             if active.is_set():current_probed.set()
             return Midia(current_id,(),title='PT 14:20 26/12/2026')
 
-    def play(media,preferred,item,reader,find,*,capture_id,preview_id,accept_video=None):
-        observed.append((media.id,accept_video is not None))
+    def play(media,preferred,item,reader,find,*,capture_id,preview_id,can_switch=None,accept_video=None):
+        observed.append((media.id,can_switch is not None and accept_video is not None))
         if media.id==next_id:raise EndTest
         active.set()
         if find([pt]) is not None or current_probed.wait(.15):
@@ -1098,7 +1141,7 @@ def testar_troca_sem_primeiro_quadro():
     old,bad,good='JB_0123-xyz','JB_4567-xyz','JB_7890-xyz'
     route='https://www.youtube.com/'+reader+'/live'
     slot=dict(Day=day,Name='COR',Time='21:30',Video=good,Source='Canal · '+reader)
-    for case in ('erro','sem quadro','quadro vencido'):
+    for case in ('erro','sem quadro','quadro vencido','registro expirado','registro repetido'):
         saved=dict(Video=old,Reader=reader,Day=day)
         snapshot=dict(day=day,slots=[slot],captureID='cap',focus=None,pair=None,results=[],
                       prefs=dict(Running=True,Channel=preferred,Voice=False,Crop=None),completedLive=saved)
@@ -1109,7 +1152,7 @@ def testar_troca_sem_primeiro_quadro():
             if clock.now>40:raise EndTest
         clock.sleep=advance
         clock.monotonic=lambda:clock.now
-        queries,played,registered,read=[],[],[],[]
+        queries,played,registered,read,failed=[],[],[],[],[]
         frame=object()
 
         def resolve(address,*,parada,confirmar_fim=False):
@@ -1121,14 +1164,22 @@ def testar_troca_sem_primeiro_quadro():
 
         def feed(media,video,audio,stop,*,finished,**kwargs):
             played.append((media.id,clock.now))
-            if media.id==good:video.put((frame,0,clock.now))
+            if media.id==good:
+                stop.wait=advance  # simula o intervalo entre tentativas de registro
+                video.put((frame,0,clock.now))
             elif case=='erro':raise ErroCaptura('Falha ao abrir')
             elif case=='quadro vencido':video.put((object(),0,clock.now-9))
+            elif case=='registro expirado':video.put((object(),0,clock.now-7))
             else:stop.wait(.05)
             finished.set()
 
         def report(key,value,**data):
             if key=='youtube' and data.get('LiveVideo') and data.get('PreviewID'):
+                if case in ('registro expirado','registro repetido') and not failed:
+                    failed.append(data['LiveVideo'])
+                    # O último quadro pode vencer durante a falha da central.
+                    advance(2)
+                    return None
                 registered.append((data['LiveVideo'],data['Reader']))
                 snapshot.update(completedLive=None,resumeLive=dict(Video=data['LiveVideo'],Reader=reader,Day=day))
             return True
@@ -1144,6 +1195,8 @@ def testar_troca_sem_primeiro_quadro():
             try:main.live()
             except EndTest:pass
         assert played==[(bad,10),(good,15)],(case,played,queries)
+        if case=='registro expirado':assert failed==[bad],failed
+        if case=='registro repetido':assert failed==[good],failed
         assert set(registered)=={(good,reader)},(case,registered)
         assert read==[(frame,(good,reader))],(case,read)
         assert queries[-1]==(url_do_video(good),True),queries
@@ -1151,4 +1204,4 @@ def testar_troca_sem_primeiro_quadro():
 
 
 testar_troca_sem_primeiro_quadro()
-print('A troca de vídeo aguarda um quadro recente e entrega o primeiro quadro ao OCR.')
+print('A troca de vídeo aguarda confirmação da central com quadro recente e entrega o primeiro quadro ao OCR.')

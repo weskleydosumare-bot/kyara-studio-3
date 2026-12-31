@@ -326,7 +326,7 @@ async function checkUpdate(){
 $('#atualizacao-verificar').onclick=checkUpdate
 
 async function installUpdate(button,output,options){
- if(!confirm('Instalar o executável conferido e reabrir a Kyara? Escolha um momento de pausa da apuração.'))return
+ if(!confirm('Atualizar o executável em uso e reabrir a Kyara? Faça isso durante uma pausa da apuração.'))return
  button.disabled=true
  output.textContent='Preparando a atualização e conferindo o SHA-512…'
  try{
@@ -428,7 +428,7 @@ $('#atualizacao-conferencia').onsubmit=async e=>{
   if(actual!==expected){approval.textContent=`O ${algorithm} diverge da entrega. Selecione o executável correto.`;return}
   fileChecked={file,expected,algorithm}
   endUpdate.disabled=false
-  endUpdate.textContent=algorithm==='SHA-512'?'Instalar e reabrir':'Encerrar para atualizar'
+  endUpdate.textContent=algorithm==='SHA-512'?'Atualizar e reabrir':'Encerrar para atualizar'
   approval.textContent=`${algorithm} conferido. Atualize durante uma pausa da apuração.`
  }catch(e){if(generation===verification)approval.textContent=e.message || 'A conferência do executável falhou.'}
  finally{if(generation===verification)verifyButton.disabled=false}

@@ -32,11 +32,46 @@ public final class RenderFeedTest {
         check("00001".equals(feed.history.get(0).prizes.get(0)), "Preserve a ordem do histórico.");
         check("LOOK 21:20 · referência".equals(feed.agenda.get(0).label), "Preserve a referência da agenda.");
         check("29/12/2026 20:47".equals(feed.checkedAt), "Horário da consulta em Brasília.");
+        checkWithdrawals(payload);
         try {
             RenderFeed.parse(payload.put("ready", false).toString());
             throw new AssertionError("O app aceitou um servidor indisponível.");
         } catch (IOException expected) { }
         System.out.println("Contrato Render, retiradas e posições parciais aprovados.");
+    }
+
+    private static void checkWithdrawals(JSONObject payload) throws Exception {
+        JSONObject coruja = draw("rio", "Coruja", "2026-12-29T21:20:00-03:00")
+                .put("prizes", new JSONArray().put("0123"));
+        JSONObject look = draw("look", "LOOK", "2026-12-29T21:20:00-03:00")
+                .put("prizes", new JSONArray().put("0456"));
+        JSONObject federal = draw("federal", "Federal", "2026-12-29T21:20:00-03:00")
+                .put("prizes", new JSONArray().put("00123"));
+        JSONObject previous = draw("rio", "Coruja anterior", "2026-12-28T21:20:00-03:00")
+                .put("prizes", new JSONArray().put("9876"));
+        JSONObject state = new JSONObject(payload.toString())
+                .put("live", new JSONArray().put(coruja).put(look).put(federal))
+                .put("history", new JSONArray().put(coruja).put(previous))
+                .put("withdrawals", new JSONArray()
+                        .put(new JSONArray().put("rio").put("2026-12-30T00:30:00Z"))
+                        .put(new JSONArray().put("federal").put("2026-12-30T00:30:00Z")));
+        RenderFeed explicit = RenderFeed.parse(state.toString());
+        check(explicit.live.size() == 2 && "LOOK".equals(explicit.live.get(0).label)
+                && "Federal".equals(explicit.live.get(1).label), "Retirada da Coruja às 21:30 vale para 21:20.");
+        check(explicit.history.size() == 1 && "Coruja anterior".equals(explicit.history.get(0).label),
+                "A retirada deve preservar a mesma rodada do dia anterior.");
+
+        JSONObject removed = draw("rio", "Coruja", "2026-12-30T00:30:00Z")
+                .put("publication", new JSONObject().put("action", "withdraw"));
+        JSONObject canceled = draw("look", "LOOK", "2026-12-29T21:20:00-03:00")
+                .put("status", "Resultado cancelado").put("prizes", new JSONArray().put("0456"));
+        state.put("withdrawals", new JSONArray())
+                .put("live", new JSONArray().put(coruja).put(canceled))
+                .put("history", new JSONArray().put(look).put(removed));
+        RenderFeed mixed = RenderFeed.parse(state.toString());
+        check(mixed.live.isEmpty() && mixed.history.isEmpty(),
+                "Retiradas e cancelamentos devem suprimir cópias antigas em ambas as listas.");
+        check(mixed.agenda.size() == 1, "A referência da agenda deve permanecer visível.");
     }
 
     private static JSONObject draw(String game, String label, String date) throws Exception {

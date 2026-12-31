@@ -5,9 +5,13 @@ import json
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
+from xml.etree.ElementTree import Element
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "motor"))
 
+import homologar_android as android
 from look import group
 from render_daily import BRASILIA, DailyResults, confirm_day, merge_state
 
@@ -48,6 +52,47 @@ def state():
             "agenda": [agenda], "withdrawals": []}
 
 
+class AndroidScreenTest(unittest.TestCase):
+    def visible(self, source, *texts):
+        nodes = [Element("node", text=text) for text in texts]
+        with patch.object(android, "screen", return_value=nodes):
+            return android.render_prize_visible(android.render_cards(source))
+
+    def test_matches_date_and_position_in_one_card(self):
+        draw = {"game": "rio", "label": "Rio 21:20", "draw_at": "2026-12-30T00:20:00Z",
+                "prizes": ["", "0078"]}
+        source = {**state(), "live": [draw]}
+        header = ("Rio 21:20", "29/12/2026 21:20")
+        prizes = ("1º", "–––", "2º", "0078")
+        self.assertTrue(self.visible(source, *header, *prizes))
+        self.assertFalse(self.visible(source, "Rio 21:20", "28/12/2026 21:20", *prizes))
+        self.assertFalse(self.visible(source, *header, "1º", "0078"))
+        self.assertFalse(self.visible(source, *header, "Look 21:20", header[1], *prizes))
+        draw["date"] = ""
+        self.assertTrue(self.visible(source, "Rio 21:20", "", *prizes))
+
+    def test_first_visible_history_after_withdrawal(self):
+        rio = next(row for row in observed() if row["game"] == "rio")
+        original = state()
+        original["history"].append({**rio, "publication": {"action": "withdraw"}})
+        source = merge_state(original, [rio], DAY)
+        self.assertEqual(source["live"], [])
+        self.assertEqual(source["history"][0]["game"], "rio")
+        federal = original["history"][0]
+        self.assertTrue(self.visible(source, federal["label"], federal["date"], "1º", "33701"))
+        self.assertFalse(self.visible(source, rio["label"], rio["date"], "1º", RIO[0]))
+        source["live"] = [rio]
+        self.assertTrue(self.visible(source, federal["label"], federal["date"], "1º", "33701"))
+
+    def test_withdrawal_by_brasilia_hour_preserves_other_games(self):
+        rio = {"game": "rio", "label": "Rio 21:20", "draw_at": "2026-12-29T21:20:00-03:00",
+               "prizes": ["0123"]}
+        look = {**rio, "game": "look", "label": "Look 21:20"}
+        source = {**state(), "live": [rio, look], "withdrawals": [["rio", "2026-12-30T00:30:00Z"]]}
+        self.assertFalse(self.visible(source, "Rio 21:20", "29/12/2026 21:20", "1º", "0123"))
+        self.assertTrue(self.visible(source, "Look 21:20", "29/12/2026 21:20", "1º", "0123"))
+
+
 class RenderDailyTest(unittest.TestCase):
     def test_daily_feed_keeps_archive_and_agenda(self):
         original = state()
@@ -78,6 +123,29 @@ class RenderDailyTest(unittest.TestCase):
         self.assertEqual(len(patched["live"]), 1)
         self.assertEqual(patched["live"][0]["prizes"], ["1234", *RIO[1:]])
         self.assertEqual(patched["withdrawals"], original["withdrawals"])
+
+    def test_history_withdrawal_overrides_stale_live_and_daily_results(self):
+        rows = observed()
+        rio = next(row for row in rows if row["game"] == "rio")
+        original = state()
+        withdrawn = {**rio, "publication": {"action": "withdraw"}}
+        original["history"].append(withdrawn)
+        original["live"].append(rio)
+        snapshot = merge_state(original, rows, DAY)
+        self.assertEqual([row["game"] for row in snapshot["live"]], ["look"])
+        self.assertEqual([row for row in snapshot["history"] if row["game"] == "rio"], [withdrawn])
+        self.assertEqual(merge_state(snapshot, rows, DAY), snapshot)
+
+    def test_withdrawal_blocks_existing_coruja_even_if_minutes_differ(self):
+        rio = next(row for row in observed() if row["game"] == "rio")
+        coruja = {**rio, "draw_at": "2026-12-29T21:20:00-03:00"}
+        original = state()
+        original["history"].append(coruja)
+        original["live"].append(coruja)
+        original["withdrawals"] = [["rio", "2026-12-30T00:30:00Z"]]
+        snapshot = merge_state(original, [coruja, rio], DAY)
+        self.assertEqual(snapshot["live"], [rio])
+        self.assertNotIn(coruja, snapshot["history"])
 
     def test_keeps_consensus_through_an_outage_and_rolls_over_in_brasilia(self):
         instant = datetime(2026, 12, 30, 1, 25, tzinfo=timezone.utc)

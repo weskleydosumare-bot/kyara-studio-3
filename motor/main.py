@@ -382,6 +382,36 @@ def voice():
     _,Whisper=preparar_voz()
     return Whisper(config.MODELO_WHISPER,device='cpu',compute_type='int8',cpu_threads=3)
 
+def spoken_prizes(text):
+    text=EXTENSO.sub(lambda m:NUMEROS_PT[m.group()],text)
+    # "Prêmio 1: 12 34" anuncia uma posição, não o horário 1:12.
+    text=re.sub(r'\bpremio\s+[1-7]\s*(?::|[-–—](?=\s*\d{3,5}\b))',';',text)
+    # Separar datas e horas antes de agrupar os algarismos de cada leitura.
+    text=re.sub(r'\b\d{1,4}(?:\s*[/.]\s*\d{1,4}){2}\b|\b\d{1,2}\s*/\s*\d{1,2}\b',';',text)
+    text=re.sub(r'\b\d{1,2}(?: de [a-z]+ de | (?:de )?\d{1,2} (?:de )?)(?:19|20)\d{2}\b',';',text)
+    text=re.sub(r'\b\d{1,2}\s*[:h]\s*\d{1,2}(?::\d{2})?h?\b',';',text)
+    text=re.sub(r'\b(?:as|das|horario) (?:[01]?\d|2[0-3]) [0-5]\d\b',';',text)
+    text=re.sub(r'(?<=\d)[.,](?=\d{3}\b)','',text)
+    text=re.sub(r'(?<=\d)\s*[-‐‑–—]\s*(?=\d)','-',text)
+    # Preservar milhares e centenas já completas, inclusive em uma lista.
+    values=set(re.findall(r'(?<!-)\b[0-9]{3,5}\b(?!-)',text))
+    # Examinar a sequência inteira evita aceitar o prefixo de uma enumeração.
+    for match in re.finditer(r'\b[0-9]+(?:(?:-|[\s,]+)[0-9]+)*\b',text):
+        seq=match[0]
+        if re.search(r'\d{3}',seq):continue
+        before=text[:match.start()]
+        if re.search(r'\b(?:grupos?|premios|datas?|dias?)(?: de)?\s*$',before):continue
+        digits=re.sub(r'\D','',seq)
+        if len(digits)>4 and re.search(r'\bpremio\s*$',before) and re.match(r'[1-7],',seq):
+            seq=seq[2:].lstrip()
+            digits=digits[1:]
+        # O Whisper pode escrever "4-3-2-1" ou "um dois 3-4". Intervalos
+        # misturados com vírgulas e datas com hífen não confirmam prêmios.
+        if '-' in seq and not (re.fullmatch(r'\d(?:-\d){3,4}',seq) or
+                seq.count('-')==1 and re.fullmatch(r'\d(?:[ -]\d){3}',seq)):continue
+        if 3<=len(digits)<=5:values.add(digits)
+    return values
+
 def speak(inp,out,stop,*,notify=None):
     global whisper
     if notify is None:notify=report
@@ -402,12 +432,7 @@ def speak(inp,out,stop,*,notify=None):
             if generic:
                 out.put((set(resultados(text,pattern,falado=True)),pts))
                 continue
-            text=EXTENSO.sub(lambda m:NUMEROS_PT[m.group()],text)
-            text=re.sub(r'(?<=\d)[.,](?=\d{3}\b)','',text)
-            values=set(re.findall(r'\b[0-9]{3,5}\b',text))
-            for seq in re.findall(r'\b\d{1,2}(?:[\s,]+\d{1,2}){1,3}\b',text):
-                values.add(re.sub('[^0-9]','',seq))
-            out.put((values,pts))
+            out.put((spoken_prizes(text),pts))
     except Exception as e:
         log.warning("Voz %s",type(e).__name__)
         notify('voice','Falha · OCR continua')
@@ -574,7 +599,7 @@ def save_preview(frame,capture_id,preview_id='',*,target=None):
     return False
 
 def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,preview_id='',
-            accept_video=None,on_no_frame=None):
+            can_switch=None,accept_video=None,on_no_frame=None):
     import detector
     global placar
     if capture_id is None:capture_id=state.get('captureID','')
@@ -627,17 +652,17 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
                     # depois de o produtor encerrar.
                     first_frame=None
                     continue
-                if accept_video and first_frame is None:
+                if can_switch and first_frame is None:
                     try:first_frame=video.get(timeout=.4)
                     except queue.Empty:continue
                     if time.monotonic()-first_frame[2]>8:
                         first_frame=None
                         continue
-                    if not accept_video():return
                 remaining=register_at-time.monotonic()
                 if remaining>0:
                     stop.wait(min(.25,remaining))
                     continue
+                if can_switch and not can_switch():return
                 route=' · vídeo anunciado' if media.announced else ''
                 video_id=media.id if media is not None and url_do_video(media.id) and not media.local else ''
                 registered=notify('youtube','Ao vivo · '+label+' · '+reader+route,
@@ -645,6 +670,9 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
                 if not registered:
                     register_at=time.monotonic()+1
                     continue
+                # Se o quadro vencer sem confirmação, a retomada ainda pertence
+                # ao vídeo anterior. Até o aviso de reconexão abriria nova sessão.
+                if accept_video:accept_video()
                 if not enabled:notify('voice','Desativada')
             if first_frame is not None:
                 frame,pts,at=first_frame
@@ -939,14 +967,14 @@ def live():
                 while current and current_capture():
                     media,slot,reader=current
                     candidate=resume is not None and media.id!=resume[1].id
+                    def can_switch():
+                        return (current_capture() and not complete(slot)
+                                and (not recovering or recovery_complete(reader,resume[1],state)))
                     def accept_video():
                         nonlocal candidate,attempts
-                        if not current_capture() or complete(slot):return False
-                        if recovering and not recovery_complete(reader,resume[1],state):return False
                         candidate=False
                         attempts=0
                         known_live[reader]=media.id
-                        return True
                     if not candidate:
                         if not resume:attempts=0
                         known_live[reader]=media.id
@@ -990,7 +1018,7 @@ def live():
                                 and (item['Day'],item['Name'])==(slot['Day'],slot['Name'])):
                                 return source,item,c
                     try:
-                        options={'accept_video':accept_video} if candidate else {}
+                        options={'can_switch':can_switch,'accept_video':accept_video} if candidate else {}
                         if recovering and not config.MODO_PLACAR and target==media.id and attempts==1:
                             # A consulta direta respondeu, mas sem quadro vale
                             # tentar /live antes de abrir outro endereço do watch.

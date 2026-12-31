@@ -1,4 +1,4 @@
-import {$, esc, html} from './core.js'
+import {$, esc, html, originalMediaURL} from './core.js'
 
 let active = false
 let pending
@@ -120,7 +120,7 @@ let previewBundle = ''
 function syncPreview() {
  const video = $('#original-preview')
  const file = $('#original-clip').value
- const src = file ? '/media/original/' + file + '?v=' + encodeURIComponent(previewBundle) : ''
+ const src = file ? originalMediaURL(file,previewBundle) : ''
  if ((video.getAttribute('src') || '') === src) return
  video.pause()
  video.hidden = !src

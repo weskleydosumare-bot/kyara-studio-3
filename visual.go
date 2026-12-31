@@ -218,7 +218,8 @@ func (s *Studio) serveOriginal(w http.ResponseWriter, r *http.Request) {
 	bundle := s.Visual.Bundle
 	present := slices.Contains(s.Visual.Present, name)
 	s.Unlock()
-	if !known || !present || !validDigest(bundle, 32) {
+	version := r.URL.Query().Get("v")
+	if !known || !present || !validDigest(bundle, 32) || (version != "" && version != bundle) {
 		http.NotFound(w, r)
 		return
 	}

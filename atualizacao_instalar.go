@@ -59,9 +59,26 @@ func downloadUpdate(ctx context.Context, client updateHTTP, asset releaseAsset, 
 		return errors.Join(err, closeErr)
 	}
 	if size != asset.Size || !strings.EqualFold(hex.EncodeToString(hash.Sum(nil)), strings.TrimPrefix(asset.Digest, "sha256:")) {
-		return errors.New("o ZIP não corresponde ao tamanho e ao resumo publicado no GitHub")
+		return errors.New("o arquivo diverge do tamanho ou do SHA-256 publicado no GitHub")
 	}
 	return nil
+}
+
+func stagePublishedUpdate(ctx context.Context, client updateHTTP, asset releaseAsset, target string) (string, error) {
+	if asset.Name == updateExe {
+		if err := downloadUpdate(ctx, client, asset, target); err != nil {
+			return "", err
+		}
+		return executableDigest(target)
+	}
+
+	// Compatibilidade com releases anteriores entregues em ZIP.
+	archive := filepath.Join(filepath.Dir(target), updatePackage)
+	defer os.Remove(archive)
+	if err := downloadUpdate(ctx, client, asset, archive); err != nil {
+		return "", err
+	}
+	return extractUpdate(archive, target)
 }
 
 func extractUpdate(bundle, target string) (string, error) {
@@ -188,19 +205,12 @@ func (s *Studio) installUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		archive := filepath.Join(stage, updatePackage)
-		if err := downloadUpdate(r.Context(), packageClient(), info.asset, archive); err != nil {
-			log.Print("Download da atualização: ", err)
-			http.Error(w, "Não foi possível baixar e conferir o ZIP oficial.", http.StatusBadGateway)
-			return
-		}
-		digest, err = extractUpdate(archive, bin)
+		digest, err = stagePublishedUpdate(r.Context(), packageClient(), info.asset, bin)
 		if err != nil {
 			log.Print("Conferência da atualização: ", err)
-			http.Error(w, "O pacote oficial falhou na conferência SHA-512.", http.StatusBadGateway)
+			http.Error(w, "Não foi possível baixar e conferir o executável oficial.", http.StatusBadGateway)
 			return
 		}
-		_ = os.Remove(archive)
 	}
 	if !s.canUpdate() || r.Context().Err() != nil {
 		http.Error(w, "A apuração está em andamento. A central continua aberta.", http.StatusConflict)

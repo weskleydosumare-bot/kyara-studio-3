@@ -16,7 +16,7 @@ import (
 	_ "time/tzdata"
 )
 
-const version = "3.0.10"
+const version = "3.0.11"
 const handle = "@BomPalpiteOficial"
 
 const (
@@ -54,6 +54,7 @@ type Hit struct {
 	Guess  Guess
 	Result Result
 	Bingo  bool
+	Prizes []int `json:",omitempty"`
 }
 type Preferences struct {
 	Remember, Startup                     bool
@@ -372,6 +373,33 @@ func completedPositions(results []Result, focus Slot, pair *Slot) (int64, bool) 
 	return last, primary == allPrizes && (pair == nil || secondary == allPrizes)
 }
 
+func (r Result) firstPublishedAt() int64 {
+	if r.FirstAt != 0 {
+		return r.FirstAt
+	}
+	if r.At != 0 {
+		return r.At
+	}
+	// Perfis antigos sem hora de publicação usam a hora original da rodada.
+	return r.start().UnixMilli()
+}
+
+func (z *State) addHit(hit Hit, firstPublished int64) {
+	placed := hit.Guess.PlacedAt
+	if placed == 0 {
+		placed = hit.Guess.ID
+	}
+	if placed >= firstPublished {
+		hit.Bingo = false
+		z.LateHits = append(z.LateHits, hit)
+		return
+	}
+	if strings.HasSuffix(hit.Result.Origin, " · arquivo") {
+		hit.Bingo = false
+	}
+	z.Hits = append(z.Hits, hit)
+}
+
 func (s *Studio) fillDisplay(z *State, now time.Time) {
 	for _, pending := range s.Pending {
 		if pending.Result.Day == z.Day {
@@ -382,13 +410,7 @@ func (s *Studio) fillDisplay(z *State, now time.Time) {
 	z.Picks = s.guessSheet(z.Day, z.Guesses)
 	firstPublished := make(map[string]int64)
 	for _, r := range z.Results {
-		published := r.FirstAt
-		if published == 0 {
-			published = r.At
-		}
-		if published == 0 {
-			published = r.start().UnixMilli()
-		}
+		published := r.firstPublishedAt()
 		if firstPublished[r.Name] == 0 || published < firstPublished[r.Name] {
 			firstPublished[r.Name] = published
 		}
@@ -396,15 +418,7 @@ func (s *Studio) fillDisplay(z *State, now time.Time) {
 	for _, r := range z.Results {
 		for _, g := range z.Guesses {
 			if ok, bingo := match(g, r); ok {
-				placed := g.PlacedAt
-				if placed == 0 {
-					placed = g.ID
-				}
-				if placed >= firstPublished[r.Name] {
-					z.LateHits = append(z.LateHits, Hit{g, r, false})
-				} else {
-					z.Hits = append(z.Hits, Hit{g, r, bingo && !strings.HasSuffix(r.Origin, " · arquivo")})
-				}
+				z.addHit(Hit{Guess: g, Result: r, Bingo: bingo}, firstPublished[r.Name])
 			}
 		}
 	}
@@ -570,15 +584,15 @@ func (s *Studio) recordPrize(r Result, now time.Time, replace, live bool) (bool,
 				s.conflict = fmt.Sprintf("%s · %dº prêmio · recebido %s, salvo %s. Confira em Resultados.", r.Name, r.Prize, r.Number, v.Number)
 				return false, errors.New("Já existe um resultado diferente. Marque a opção de correção para substituir.")
 			}
-			r.FirstAt = v.FirstAt
-			if r.FirstAt == 0 {
-				r.FirstAt = v.At
-			}
+			r.FirstAt = v.firstPublishedAt()
+			s.Results = slices.Clone(s.Results)
 			s.Results[i] = r
 			s.conflict = ""
 			return true, nil
 		}
 	}
+	// Na primeira publicação só vale o instante registrado pela central em At.
+	r.FirstAt = 0
 	s.Results = append(s.Results, r)
 	return true, nil
 }

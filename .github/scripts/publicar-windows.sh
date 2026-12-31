@@ -9,7 +9,7 @@ revision=$(jq -er --arg repo "$GH_REPO" '
   | .head_sha | select(test("^[0-9a-f]{40}$"))' <<< "$run_info")
 jobs=$(gh api "repos/$GH_REPO/actions/runs/$WINDOWS_RUN/jobs")
 jq -e '[.jobs[] | select(.conclusion == "success") | .name]
-  | contains(["windows", "Reprise de extração com Toxiproxy e OBS Portátil"])' <<< "$jobs" > /dev/null
+  | contains(["windows", "Atualização direta no Windows", "Reprise de extração com Toxiproxy e OBS Portátil"])' <<< "$jobs" > /dev/null
 ancestry=$(gh api "repos/$GH_REPO/compare/$revision...main" --jq .status)
 [[ "$ancestry" == ahead || "$ancestry" == identical ]]
 version=$(gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GH_REPO/contents/studio.go?ref=$revision" \
@@ -30,16 +30,28 @@ fi
 
 stage=$(mktemp -d)
 cd "$stage"
-gh run download "$WINDOWS_RUN" --name "kyara-windows-$revision"
+files=(Kyara-Studio-3.exe SHA512.txt)
+artifacts=$(gh api --paginate "repos/$GH_REPO/actions/runs/$WINDOWS_RUN/artifacts?per_page=100" --jq '.artifacts[]' | jq -sc '.')
+for file in "${files[@]}"; do
+  artifact=$(jq -ce --arg name "$file" '
+    [.[] | select(.name == $name and .expired == false)] | select(length == 1) | .[0]
+  ' <<< "$artifacts")
+  id=$(jq -er '.id | select(type == "number")' <<< "$artifact")
+  [[ "$id" =~ ^[1-9][0-9]*$ ]]
+  digest=$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' <<< "$artifact")
+  # Este endpoint devolve os bytes do arquivo quando o artefato foi enviado com archive: false.
+  gh api "repos/$GH_REPO/actions/artifacts/$id/zip" > "$file"
+  printf '%s  %s\n' "${digest#sha256:}" "$file" | sha256sum --check --strict
+done
 read -r expected filename extra < <(tr -d '\r' < SHA512.txt)
 [[ "$expected" =~ ^[0-9a-f]{128}$ && "$filename" == Kyara-Studio-3.exe && -z "$extra" ]]
 printf '%s  %s\n' "$expected" "$filename" | sha512sum --check --strict
 [[ "$(head -c 2 "$filename")" == MZ ]]
-export TZ=UTC
-touch -t 198001010000 "$filename" SHA512.txt
-package=Kyara-Studio-3-Windows.zip
-zip -X -q "$package" "$filename" SHA512.txt
-digest=sha256:$(sha256sum "$package" | cut -d ' ' -f 1)
+[[ "$(stat -c %s "$filename")" -le $((96 * 1024 * 1024)) ]]
+expected_assets=$(jq -cn \
+  --arg exe "sha256:$(sha256sum "$filename" | cut -d ' ' -f 1)" \
+  --arg manifest "sha256:$(sha256sum SHA512.txt | cut -d ' ' -f 1)" \
+  '{"Kyara-Studio-3.exe": $exe, "SHA512.txt": $manifest}')
 
 releases_api="repos/$GH_REPO/releases"
 release_id=$(jq -r --arg tag "$tag" '.[] | select(.tag_name == $tag) | .id' <<< "$releases")
@@ -59,30 +71,31 @@ release_api="$releases_api/$release_id"
 
 conferir_release() {
   jq -e --argjson id "$release_id" --arg tag "$tag" --arg revision "$revision" \
+    --argjson expected "$expected_assets" \
     '.id == $id and .tag_name == $tag and .target_commitish == $revision
       and .prerelease == false and (.draft | type == "boolean")
-      and (.assets | type == "array" and length <= 1)' <<< "$1" > /dev/null
-}
-
-conferir_pacote() {
-  jq -e --arg name "$package" --arg digest "$digest" \
-    '.assets | length == 1 and (.[0].name == $name and .[0].digest == $digest and .[0].state == "uploaded")' \
+      and (.assets | type == "array" and length <= 2
+        and length == (unique_by(.name) | length)
+        and all($expected[.name] != null and .digest == $expected[.name] and .state == "uploaded"))' \
     <<< "$1" > /dev/null
 }
 
 conferir_release "$release"
-if jq -e '.draft and (.assets | length == 0)' <<< "$release" > /dev/null; then
+if jq -e '.draft' <<< "$release" > /dev/null; then
   upload_url="https://uploads.github.com/repos/$GH_REPO/releases/$release_id/assets"
   jq -e --arg upload "$upload_url{?name,label}" '.upload_url == $upload' <<< "$release" > /dev/null
-  asset=$(gh api "$upload_url?name=$package" --method POST -H 'Content-Type: application/zip' --input "$package")
-  release=$(jq --argjson asset "$asset" '.assets = [$asset]' <<< "$release")
-fi
-conferir_pacote "$release"
-if jq -e '.draft' <<< "$release" > /dev/null; then
+  for file in "${files[@]}"; do
+    if jq -e --arg name "$file" 'all(.assets[]; .name != $name)' <<< "$release" > /dev/null; then
+      asset=$(gh api "$upload_url?name=$file" --method POST -H 'Content-Type: application/octet-stream' --input "$file")
+      jq -e --arg name "$file" '.name == $name' <<< "$asset" > /dev/null
+      release=$(jq --argjson asset "$asset" '.assets += [$asset]' <<< "$release")
+      conferir_release "$release"
+    fi
+  done
+  jq -e '.assets | length == 2' <<< "$release" > /dev/null
   release=$(gh api "$release_api" --method PATCH -F draft=false -f make_latest=true)
   conferir_release "$release"
-  conferir_pacote "$release"
 fi
-jq -e '.draft == false' <<< "$release" > /dev/null
+jq -e '.draft == false and (.assets | length == 2)' <<< "$release" > /dev/null
 [[ "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" == "$revision" ]]
 jq -er --arg url "https://github.com/$GH_REPO/releases/tag/$tag" '.html_url | select(. == $url)' <<< "$release"

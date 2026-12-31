@@ -588,16 +588,13 @@ class Verify:
         if 6 in rows and (not all(i in rows for i in range(1,6)) or
                           rows[6][0]!=f'{sum(int(rows[i][0]) for i in range(1,6))%10000:04d}'):
             rows={i:row for i,row in rows.items() if i!=6}
-            self.waiting=deque((item for item in self.waiting if item[1]!=6),maxlen=10)
-        if self.check_seventh:
-            if 7 in rows and not seventh_matches(rows):
-                rows={i:row for i,row in rows.items() if i!=7}
-            # A voz atrasada só confirma a centena ainda válida no quadro atual.
-            if self.waiting:
-                self.waiting=deque((item for item in self.waiting if item[1]!=7 or
-                                    (7 in rows and item[2]==rows[7][0])),maxlen=10)
-        if not rows:
-            self.waiting.clear()
+        if self.check_seventh and 7 in rows and not seventh_matches(rows):
+            rows={i:row for i,row in rows.items() if i!=7}
+        if self.waiting:
+            # Uma fala atrasada só confirma o número ainda visível na mesma posição.
+            self.waiting=deque(((t,i,n) for t,i,n in self.waiting
+                                if i in rows and n==rows[i][0]),
+                               maxlen=self.waiting.maxlen)
         for prize in self.visual.keys()-rows.keys():
             del self.visual[prize]
         for i,(n,c) in sorted(rows.items()):

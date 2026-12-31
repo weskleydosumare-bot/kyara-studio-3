@@ -9,9 +9,10 @@ export function downloadJSON(filename, data) {
 export const animals=['','Avestruz','Águia','Burro','Borboleta','Cachorro','Cabra','Carneiro','Camelo','Cobra','Coelho','Cavalo','Elefante','Galo','Gato','Jacaré','Leão','Macaco','Porco','Pavão','Peru','Touro','Tigre','Urso','Veado','Vaca'];
 export const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const pad=n=>String(n).padStart(2,'0');
+export const originalMediaURL=(name,bundle)=>'/media/original/'+encodeURIComponent(name)+'?v='+encodeURIComponent(bundle||'')
 export function originalMedia(visual, file) {
  if (!visual?.OriginalMedia || !visual.Present?.includes(file)) return ''
- return '/media/original/' + file + '?v=' + encodeURIComponent(visual.Bundle || '')
+ return originalMediaURL(file,visual.Bundle)
 }
 export function animalImage(group, visual) {
  return originalMedia(visual, 'animal-' + pad(group) + '.png') || '/bichos/' + pad(group) + '.png'
@@ -60,4 +61,12 @@ export function picksPage(data,preview=false){
  const pages=Math.max(1,Math.ceil(values.length/4))
  const index=Math.floor(data.Now/12000)%pages
  return {values:values.slice(index*4,index*4+4),index:index+1,pages}
+}
+
+export function downloadText(filename, text) {
+ const link = document.createElement('a')
+ link.href = URL.createObjectURL(new Blob([text], {type:'text/plain;charset=utf-8'}))
+ link.download = filename
+ link.click()
+ setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
