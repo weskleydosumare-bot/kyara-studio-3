@@ -853,7 +853,7 @@ class OCRTests(unittest.TestCase):
         import stream_capture
 
         killed,stopped=threading.Event(),threading.Event()
-        process=Mock(stdout=BytesIO())
+        process=Mock(stdout=BytesIO(),stderr=BytesIO())
         process.poll.side_effect=lambda:1 if killed.is_set() else None
         process.wait.return_value=1
         process.kill.side_effect=killed.set
@@ -865,23 +865,20 @@ class OCRTests(unittest.TestCase):
         container.__exit__=Mock(return_value=False)
 
         def decode():
-            while not stopped.is_set() and not killed.wait(.02):
+            deadline=time.monotonic()+10
+            while not killed.wait(.02):
+                self.assertLess(time.monotonic(),deadline,'A captura continuou só com áudio.')
                 yield audio
 
         container.decode.side_effect=decode
-        safety=threading.Timer(2,stopped.set)
-        safety.start()
-        try:
-            with patch.object(av,'open',return_value=container), \
-                 patch.object(stream_capture,'iniciar_processo',return_value=process), \
-                 patch.object(stream_capture,'encerrar_processo'), \
-                 patch.object(stream_capture,'retirar_processo'), \
-                 patch.object(stream_capture,'TEMPO_PRIMEIRO_QUADRO',.15):
-                with self.assertRaises(stream_capture.ErroCaptura):
-                    list(stream_capture.capturar(Midia('fixture',(Entrada('fixture'),)),stopped))
-            process.kill.assert_called_once()
-        finally:
-            safety.cancel()
+        with patch.object(av,'open',return_value=container), \
+             patch.object(stream_capture,'iniciar_processo',return_value=process), \
+             patch.object(stream_capture,'encerrar_processo'), \
+             patch.object(stream_capture,'retirar_processo'), \
+             patch.object(stream_capture,'TEMPO_PRIMEIRO_QUADRO',.15):
+            with self.assertRaises(stream_capture.SinalDeVideoPerdido):
+                list(stream_capture.capturar(Midia('fixture',(Entrada('fixture'),)),stopped))
+        process.kill.assert_called_once()
 
     def test_capture_retries_video_when_combined_stream_cannot_open_audio(self):
         import av
