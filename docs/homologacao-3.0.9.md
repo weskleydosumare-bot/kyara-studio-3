@@ -52,3 +52,9 @@ Na revisão `d545b80`, a troca e a recuperação passaram novamente. A reprise c
 Na branch de homologação, as próximas entregas usam `Kyara-Studio-3.exe` avulso e `SHA512.txt`. O fluxo confere os resumos antes de trocar o executável e conserva a leitura de publicações antigas para a transição. Para repetir apenas a atualização no GitHub, execute o fluxo **Homologação da Kyara no Windows** com a opção **Testar a troca direta do executável e a preservação do perfil no Windows**.
 
 O ensaio cobre um perfil descartável com o leitor em pausa. A versão em execução no PC de operação depende de uma consulta no próprio Windows, pelo SentinelX. O diagnóstico `checks/localizar_kyara.ps1` consulta apenas a central local e informa a versão, a porta, o PID, o tipo de perfil e o resultado da consulta.
+
+## Integração na 3.0.11
+
+A integração parte da `main` em `5a45270` e preserva as mudanças do painel do PR 63. O ensaio de atualização direta trocou a 3.0.10 pela 3.0.11 no mesmo perfil de teste do SentinelX. Conferiu a porta, os ajustes e o prêmio de teste. Também confirmou a restauração da 3.0.10 após uma falha de abertura. [Ensaio de atualização no Windows](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/runs/53029891400)
+
+A reprise com OBS e Toxiproxy e a repetição do Android passaram. No Chromium, foram repetidos os casos de rascunho quando a rodada sai da agenda, foco do horário em telas de 320 px e troca da música entre duas janelas. [Reprise no Windows](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/runs/53029012172) · [Emulador Android](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/runs/53029015428)

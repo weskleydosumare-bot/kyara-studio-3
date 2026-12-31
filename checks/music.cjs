@@ -65,7 +65,14 @@ module.exports = async function checkWaitingMusic(browser, base, silentWav) {
   }, track.ID)
   track = await changeVolume(track.ID, initial.Music.Volume)
   await obs.waitForFunction(() => document.querySelector('#wait-music').currentTime > .1)
+  // A segunda remoção deve usar os ajustes mais recentes observados pela Mesa.
+  await settings.waitForFunction(volume => {
+   const enabled = document.querySelector('#music-enabled')
+   return enabled.checked && Number(document.querySelector('#music-volume').value) === volume
+  }, track.Volume)
+  const cleared = settings.waitForResponse(base + '/api/action')
   await settings.click('#music-remove')
+  assert.equal((await cleared).status(), 200)
   await settings.getByText('Nenhuma faixa adicionada', {exact:true}).waitFor()
   track = (await (await fetch(base + '/api/state')).json()).Music
   await obs.waitForFunction(() => !document.querySelector('#wait-music').hasAttribute('src'))
