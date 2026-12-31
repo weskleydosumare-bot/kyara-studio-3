@@ -256,6 +256,52 @@ func TestReview(t *testing.T) {
 	}
 }
 
+func TestPendenciaDeOutraJanelaPreservaNovaLeitura(t *testing.T) {
+	now := time.Date(2026, 12, 28, 16, 0, 0, 0, zone)
+	round := Slot{Day: day(now), Name: "PT", Time: "14:20"}
+	for _, op := range []string{"accept", "discard"} {
+		t.Run(op, func(t *testing.T) {
+			s := &Studio{Data: defaults(), dir: t.TempDir(), address: "127.0.0.1:18863", token: "ensaio", status: map[string]string{}}
+			s.Results = []Result{{Slot: round, Prize: 1, Number: "0123"}}
+			post := func(path string, a Action, want int) {
+				t.Helper()
+				b, err := json.Marshal(a)
+				if err != nil {
+					t.Fatal(err)
+				}
+				r := httptest.NewRequest("POST", "http://"+s.address+"/api/"+path, strings.NewReader(string(b)))
+				r.Header.Set("Origin", "http://"+s.address)
+				r.Header.Set("Content-Type", "application/json")
+				r.Header.Set("X-Kyara", s.token)
+				w := httptest.NewRecorder()
+				s.handleWithClock(w, r, func() time.Time { return now })
+				if w.Code != want {
+					t.Errorf("%s %s: HTTP %d, esperado %d", a.Op, a.Result.Number, w.Code, want)
+				}
+			}
+			// Outra janela descartou a primeira leitura antes de chegar a segunda.
+			post("worker", Action{Result: Result{Slot: round, Prize: 1, Number: "0042"}}, 200)
+			post("action", Action{Op: "discard", Focus: round.key(), Result: Result{Prize: 1, Number: "0042"}}, 200)
+			post("worker", Action{Result: Result{Slot: round, Prize: 1, Number: "5678"}}, 200)
+			action := Action{Op: op, Focus: round.key(), Result: Result{Prize: 1, Number: "0042"}}
+			post("action", action, 409)
+			if len(s.Pending) != 1 || s.Pending[0].Result.Number != "5678" || len(s.Results) != 1 || s.Results[0].Number != "0123" {
+				t.Fatal("a ação antiga alterou a nova leitura ou a publicação", s.Pending, s.Results)
+			}
+			action.Result.Number = "5678"
+			post("action", action, 200)
+			post("action", action, 409)
+			want := "0123"
+			if op == "accept" {
+				want = "5678"
+			}
+			if len(s.Pending) != 0 || len(s.Results) != 1 || s.Results[0].Number != want {
+				t.Fatal(s.Pending, s.Results)
+			}
+		})
+	}
+}
+
 func TestOCRWorkerPublishesSevenPrizesAndReturnsOBSReceipt(t *testing.T) {
 	s := &Studio{
 		Data: defaults(), mode: "espera", dir: t.TempDir(),
@@ -670,5 +716,36 @@ func TestTransferencia(t *testing.T) {
 	}
 	if len(s.state(a.start().Add(45*time.Minute)).Results) != 14 {
 		t.Fatal("espera")
+	}
+}
+
+func TestCorrecaoDeOutraJanelaPreservaUltimaPublicacao(t *testing.T) {
+	s := &Studio{Data: defaults(), dir: t.TempDir(), address: "127.0.0.1:18863", status: map[string]string{}}
+	now := time.Date(2026, 12, 28, 16, 0, 0, 0, zone)
+	round := Slot{Day: day(now), Name: "PT", Time: "14:20"}
+	s.Results = []Result{{Slot: round, Prize: 1, Number: "0123", At: now.Add(-time.Minute).UnixMilli()}}
+	change := func(expected, number string, want int) {
+		t.Helper()
+		data, err := json.Marshal(Action{Op: "result", Focus: round.key(), Result: Result{Prize: 1, Number: number}, Replace: true, ExpectedNumber: expected})
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := httptest.NewRequest("POST", "http://"+s.address+"/api/action", strings.NewReader(string(data)))
+		request.Header.Set("Origin", "http://"+s.address)
+		request.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		s.handleWithClock(w, request, func() time.Time { return now })
+		if w.Code != want {
+			t.Fatalf("corrigir %s para %s: HTTP %d, esperado %d", expected, number, w.Code, want)
+		}
+	}
+	change("0123", "0042", 200)
+	change("0123", "5678", 409)
+	if len(s.Results) != 1 || s.Results[0].Number != "0042" {
+		t.Fatal(s.Results)
+	}
+	change("0042", "5678", 200)
+	if s.Results[0].Number != "5678" {
+		t.Fatal(s.Results)
 	}
 }

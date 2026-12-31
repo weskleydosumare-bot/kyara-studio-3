@@ -6,7 +6,7 @@ Central local para Windows 10 e 11 de 64 bits. A Kyara acompanha transmissões d
 
 Baixe o artefato `kyara-instalador-windows` de uma execução aprovada do [GitHub Actions](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/workflows/homologacao.yml), extraia o ZIP e abra **Kyara-Studio-3-Setup.exe**. O instalador em português cria o atalho **Kyara Studio 3** na Área de Trabalho e no menu Iniciar para o usuário atual.
 
-O instalador reaproveita o perfil registrado no Windows ou os dados já configurados na Kyara, inclusive via SentinelX. O arquivo `SHA512.txt` da pasta instalada identifica o executável em uso. Para atualizar pelo instalador, encerre a central após a apuração e execute o novo pacote. Resultados, preferências e arquivos do OBS Portátil ficam no perfil. O Windows oferece a remoção em **Configurações → Aplicativos**, com preservação dos dados do perfil.
+O instalador reaproveita o perfil registrado no Windows ou os dados já configurados na Kyara, inclusive via SentinelX. O arquivo `SHA512.txt` da pasta instalada identifica o executável em uso. Para atualizar uma instalação em uso, abra a seção **Atualização** da própria central. Resultados, preferências e arquivos do OBS Portátil ficam no perfil. O Windows oferece a remoção em **Configurações → Aplicativos**, com preservação dos dados do perfil.
 
 ## Compilar
 
@@ -47,6 +47,10 @@ ISCC.exe /DReserveOCR=1 installer\Kyara-Studio-3.iss
 
 O OBS recebe a saída gráfica em fontes Navegador. A fonte de texto GDI+ `Texto_Resultado` recebe o prêmio mais recente. Ao criar essa fonte, a Kyara a mantém oculta para evitar sobreposição ao placar. A central não inicia uma transmissão pública.
 
+Na **Mesa de transmissão**, a agenda mostra quantas apurações de hoje terminaram. Cada dupla conta uma vez. **Parciais** exibe linhas com pelo menos uma posição publicada e alguma por preencher. **Próximas** mostra os horários futuros sem posições publicadas. Clique na linha com resultados para conferir o placar em outra aba. Quando a live identifica uma dupla diferente da grade, a Mesa e a revisão mostram as duas rodadas reconhecidas juntas.
+
+O painel aguarda a resposta da central ao pausar ou retomar o leitor. Quando perde a conexão, sinaliza a falha e desativa os comandos de cena e do leitor. A prévia informa a cena escolhida pela Kyara. Confira a cena efetivamente exibida pelo OBS em **Leitor da live**.
+
 A faixa inferior do Programa exibe os primeiros prêmios publicados no dia, com horário, rodada, número e bicho. A faixa começa pelos registros mais recentes e passa pelos demais quando a lista excede a largura disponível. Durante a apuração, o Programa consulta os resultados em intervalos mais curtos.
 
 Com **Abrir OBS automaticamente** ativo, um OBS oficial extraído em `OBS PORTATIL` dentro do perfil da Kyara tem abertura própria. A central mantém a porta do WebSocket configurada em **OBS e ajustes** e abre essa cópia também quando outro OBS está em execução. Um caminho diferente indicado em `OBS_EXECUTAVEL` continua tendo preferência.
@@ -54,6 +58,9 @@ Com **Abrir OBS automaticamente** ativo, um OBS oficial extraído em `OBS PORTAT
 - Na abertura, o OBS e os portais podem conectar enquanto o OCR carrega. A Kyara inicia a consulta dos catálogos e do histórico depois que o modelo está pronto. No Windows, as consultas da agenda e as gravações usam prioridade de processamento reduzida.
 - As primeiras consultas de vídeo incluem o canal preferencial e os canais que anunciaram a dupla atual. Durante a preparação, a apuração ou uma live fora de horário, a Kyara interrompe as consultas de gravações e retoma a fila depois. A última conferência identifica a gravação quando a leitura veio de arquivo.
 - A agenda consulta seis canais, incluindo o Xerifão como sexta opção no painel. A data e o horário vêm dos títulos quando disponíveis. Horários de reserva aparecem como estimativas. Os ajustes manuais têm prioridade.
+- Em **Agenda**, escolha **Hoje** ou **Amanhã**. Procure pela sigla ou pelo horário de Brasília e filtre por canal, estimativa ou ajuste manual. Clique em **Editar** para preencher o formulário ou em **Nova rodada** para criar um horário. No celular, **Voltar à lista** preserva a edição.
+- **Remover ajuste manual** devolve a prioridade ao anúncio mais recente do canal ou à estimativa disponível. Os resultados publicados permanecem no placar. Se outra janela mudar a rodada, a central protege a alteração mais recente. **Carregar horário atual** substitui o horário digitado pelo da central. Confira-o antes de editar novamente.
+- Quando o dia muda, a edição de amanhã permanece vinculada à mesma data. Se a data já passou, a Agenda guarda os campos e pede que você escolha um dia antes de salvar. Se a central não confirmar uma gravação, confira a lista após a reconexão antes de repetir o comando.
 - A agenda programa a preparação da cena. Quando o leitor valida os prêmios de uma live, a cena automática mostra as rodadas reconhecidas no quadro, inclusive se a divulgação começar antes, atrasar ou aparecer fora da grade.
 - Na live, cada tabela entrega suas posições validadas à central antes de examinar as outras tabelas do quadro. O primeiro prêmio pode ser publicado sozinho; as demais posições entram conforme são reconhecidas, sem aguardar as sete premiações, a outra metade da dupla ou o horário da agenda. O áudio não bloqueia uma leitura visual de alta confiança.
 - O leitor consulta os canais em paralelo. Se houver um vídeo anunciado para a dupla em preparação ou uma conexão recente interrompida, pode tentar primeiro o vídeo específico. A URL `/live` do canal continua disponível quando o anúncio falha. Fora dessa situação, consulta primeiro o canal e usa o anúncio como reserva. A captura só começa quando o YouTube confirma que o vídeo está ao vivo. A Kyara alterna entre anúncios da mesma data e mantém a validação da rodada pelo quadro.
@@ -81,9 +88,15 @@ O perfil padrão fica em `%LOCALAPPDATA%\KyaraStudio3`. Uma instalação prepara
 
 Para leitura de outro placar, edite o arquivo `motor\config.py` do perfil ativo. Defina `MODO_PLACAR = True`, ajuste `URL_LIVE`, `PADRAO` e `RECORTE = (X, Y, largura, altura)` e reinicie o leitor. Com `RECORTE = None`, execute `venv\Scripts\python.exe selecionar_area.py` na pasta do motor. O padrão inicial aceita, por exemplo, “Placar 2 x 1”. Para a leitura normal do Rio e da LOOK, mantenha o modo de placar genérico desativado e o quadro inteiro.
 
-Para escolher um recorte do canal preferencial com a central aberta, use **Leitor da live** ou execute `venv\Scripts\python.exe selecionar_area.py --aplicar` na pasta do motor. O seletor abre a imagem atual do leitor. Se o canal mudar durante a seleção, abra o seletor novamente para usar o novo quadro.
+Em **Leitor da live**, aguarde o quadro do canal preferencial. Arraste sobre a imagem ou preencha **Esquerda**, **Topo**, **Largura** e **Altura** em porcentagem. A largura e a altura precisam ter pelo menos 3% cada. O painel mostra o tamanho em pixels. Confira a área em amarelo e use **Aplicar recorte** para salvar. O contorno verde indica o recorte salvo. **Descartar edição** cancela o rascunho e **Restaurar padrão** volta ao quadro inteiro.
+
+Se outra janela salvar um recorte, use **Carregar recorte atual** antes de editar novamente. Uma interrupção breve da conexão preserva o rascunho para a mesma captura. Uma troca de captura exige nova seleção. Também é possível executar `venv\Scripts\python.exe selecionar_area.py --aplicar` na pasta do motor com a central aberta. Reabra o seletor se o canal ou o recorte mudar.
+
+Em **Resultados**, confira a rodada e a posição antes de corrigir um número. Se a rodada sair da agenda, a central bloqueia o envio pelo painel até você selecionar uma rodada. Selecionar a rodada original recupera a digitação. Escolher outra limpa o campo. Após uma desconexão, confira novamente o número publicado antes de autorizar a correção.
 
 ## Espera e apuração
+
+Após cinco segundos sem receber o estado da central, a saída exibe **Sem conexão**, interrompe o vídeo e o áudio e retira os resultados e palpites da tela. Quando a central responde novamente, a saída retoma a cena atual. O painel mostra a desconexão e impede o envio de ajustes da Agenda até voltar a receber dados.
 
 A preparação automática da dupla começa dez minutos antes do primeiro horário. A mesa, a prévia, o Guardian e o Programa agrupam Rio e LOOK com até dez minutos de diferença. Os dois cartões aparecem juntos desde o início da preparação. A contagem segue o primeiro horário. O segundo não desativa um atalho manual usado na mesma preparação. A janela termina trinta minutos depois do último horário da dupla, quando o placar completo libera a cena de espera. Uma apuração incompleta continua visível enquanto estiver no ar. Com a live ainda ativa, um último prêmio divulgado no fim ou depois da janela mantém o placar por trinta segundos após a publicação. Os atalhos Espera e Resultados são temporários. A próxima preparação ativa o automático novamente. Fora da janela, Resultados mostra a última rodada publicada hoje ou, na ausência de resultados, a próxima. A consulta de uma rodada na agenda abre uma prévia separada.
 
@@ -91,13 +104,23 @@ Na espera, a tela alterna a cada dez segundos entre os cinco grupos mais atrasad
 
 Se houver palpites de grupo registrados no dia, o rodapé da espera mostra os bichos cadastrados. Os vencedores de primeiro prêmio continuam na faixa de resultados de hoje.
 
-Em **Meus palpites**, digite ou cole uma lista ou roteiro para salvar, exibir e conferir automaticamente. São reconhecidos milhar, centena, dezena, grupo ou nome do animal, dupla e terno de dezenas, dupla de passe e terno de grupos. Use, por exemplo, `0784`, `087`, `G22`, `Tigre`, `02 + 22`, `TG 02-07-25`, `Dupla de passe 02-22` ou `Milhar e centena 0784`. Sem destino, o palpite vale para as extrações do dia. Use `RIO`, `LOOK`, `FEDERAL`, uma rodada como `PT` ou um horário como `LOOK 09:20` para restringir os itens. Cabeçalhos definem a seção seguinte; uma linha em branco encerra a seção.
+Em **Resultados**, filtre por rodada ou busque número, animal, origem ou sigla. As pendências de conferência continuam visíveis com filtros ativos. **Conferir** seleciona a rodada e o prêmio no formulário sem publicar. Para substituir um número, confira o valor exibido e marque **Corrigir posição já publicada**. A seleção é desmarcada se a rodada, o prêmio ou o número publicado mudar. Se outra janela corrigir a posição antes do envio, confira o novo valor.
+
+O quadro da rodada indica as posições livres, publicadas e em revisão. Escolha uma posição no quadro ou use **Próxima posição livre**. Com **Avançar após publicar** marcado, cada nova posição confirmada pela central leva à próxima vaga, pulando as pendências. O envio de cada número exige confirmação pelo operador. **Baixar CSV** exporta as posições publicadas que correspondem aos filtros. Ao importar em uma planilha, escolha o tipo Texto para a coluna Número para preservar os zeros à esquerda.
+
+Em **Meus palpites**, digite ou cole uma lista ou roteiro para salvar, exibir e conferir automaticamente. São reconhecidos milhar, centena, dezena, grupo ou nome do animal, dupla e terno de dezenas, dupla de passe e terno de grupos. Use, por exemplo, `0784`, `087`, `G22`, `Tigre`, `02 + 22`, `TG 02-07-25`, `Dupla de passe 02-22` ou `Milhar e centena 0784`. Sem destino, o palpite vale para as extrações do dia. Use `RIO`, `LOOK`, `FEDERAL`, uma rodada como `PT` ou um horário como `LOOK 09:20` para restringir os itens. O cabeçalho `RIO e LOOK` aplica cada palpite da seção às duas praças. Uma linha em branco encerra a seção.
 
 Fotos JPG, PNG ou WebP, PDFs e TXTs em UTF-8 ou UTF-16 entram na lista assim que a leitura local termina. Escolha os arquivos, solte-os na área indicada ou cole uma imagem. Cada arquivo aceita até 12 MB e o PDF pode ter até 15 páginas. A lista aceita até 500 palpites e 50 mil caracteres. O painel mostra todos os itens reconhecidos, descarta repetidos e identifica linhas sem leitura. Texto livre, arquivos e dados de contato ficam fora da transmissão; fotos dependem da nitidez e precisam de conferência. O placar continua mostrando até quatro palpites por página a cada 12 segundos.
 
 Edite o texto para alterar ou remover itens. O rascunho local é retomado após recarregar e novas tentativas de salvamento são automáticas quando a central volta. Edições em duas janelas são reunidas sem apagar adições da outra janela. Há até 100 revisões do dia, com desfazer e restauração; itens restaurados que já haviam sido removidos recebem novo horário de cadastro. A conferência mantém BINGO somente no primeiro prêmio, com cadastro anterior à primeira publicação. Combinações exigem todas as partes na mesma rodada; na Federal são consideradas as posições de 1 a 5. Esta adaptação usa apenas a funcionalidade da aba de referência, no perfil e no aplicativo Studio 3 existentes.
 
-Em **OBS e ajustes → Música da espera**, adicione um MP3 ou WAV de até 48 MB, confira em **Ouvir aqui**, ajuste o volume e marque **Tocar na espera do OBS**. A faixa fica no perfil local e pausa na apuração. O OBS reproduz pelo áudio da fonte Navegador da Kyara. Um navegador comum usa o botão **Ouvir aqui** para a prévia local.
+Em **Analisar mídias → Verificação dos arquivos do perfil**, confira as 25 ilustrações, os vídeos da espera e dos resultados, a faixa de espera e o alerta de BINGO. A tela usa a mesma seleção de arquivos da saída. Ao abrir, carrega cada imagem e verifica se o navegador consegue ler o início dos vídeos e áudios, sem emitir som. Arquivos opcionais ausentes ficam fora da contagem. Use **Verificar novamente** após substituir um arquivo no perfil. O diagnóstico completo por linha de comando está em [Testes](#testes).
+
+Se a leitura da mídia falhar na transmissão, a central aguarda cinco segundos antes de tentar recarregar o vídeo ou a faixa de espera na cena ativa. Ao pausar a exibição, o rodapé também deixa de mostrar os palpites.
+
+Use **Áudio da espera** na Mesa para ir a **OBS e ajustes → Música da espera**. O atalho indica o volume configurado, inclusive quando a faixa está em pausa durante uma apuração. Escolha um MP3 ou WAV de até 48 MB. O navegador verifica o início sem emitir som. A central confere a estrutura do arquivo antes de substituir a faixa salva.
+
+Após **Adicionar faixa**, confira a prévia local em **Ouvir aqui**, ajuste o volume, marque **Tocar na espera do OBS** e use **Salvar áudio**. A faixa fica no perfil local e o OBS reproduz o áudio pela fonte Navegador da Kyara. Cada nova faixa começa desativada. Se outra janela mudar a faixa ou os ajustes enquanto você edita, **Carregar ajustes atuais** descarta a seleção e as alterações locais para mostrar o estado salvo.
 
 A central mantém a faixa de espera vigente se a estrutura do novo WAV estiver incompleta. Reimporte o mesmo APK em **Android e visual** para recuperar mídias ausentes ou alteradas. Quando um vídeo de resultados falha temporariamente, a saída tenta recarregá-lo até duas vezes. Se o som de BINGO importado falhar antes de começar, a saída tenta o alerta embutido enquanto o aviso estiver visível.
 
@@ -153,15 +176,27 @@ A homologação do GitHub também executa diariamente às 06h45 de Fortaleza, al
 
 O relatório mostra o total de prêmios publicados por OCR no dia e em cada dupla. Se uma posição perde a origem OCR depois de publicada, a conferência registra a alteração.
 
-Em **Atualização**, a Kyara consulta as versões estáveis do GitHub. **Baixar e instalar** fica disponível no Windows quando a publicação oficial inclui `Kyara-Studio-3-Windows.zip` com o executável, `SHA512.txt` e o resumo SHA-256 do ZIP registrado no GitHub. O instalador confere o ZIP e o SHA-512 do executável, mantém uma cópia da versão anterior e reabre a central com o mesmo perfil. Faça a instalação durante uma pausa da apuração.
+Em **Atualização**, a Kyara consulta as versões estáveis do GitHub. Para atualizar diretamente a instalação em uso, selecione o executável `Kyara-Studio-3.exe` e o `SHA512.txt` da mesma entrega. Confira a revisão e use **Instalar e reabrir** durante uma pausa da apuração. A central mantém uma cópia do executável anterior e reabre com o mesmo perfil. Confira seus resultados e os ajustes do OBS após a reabertura.
 
-Para uma entrega do GitHub Actions, selecione `Kyara-Studio-3.exe` e o `SHA512.txt` do mesmo ZIP. A tela confere o executável no navegador e libera **Instalar e reabrir**. A conferência antiga por SHA-256 continua disponível para entregas em formato legado.
+O botão **Baixar e instalar** usa o ZIP da publicação oficial quando há uma versão estável compatível. A central confere o SHA-256 registrado pelo GitHub e o SHA-512 do executável antes da troca. A opção de conferência por SHA-256 permanece disponível para comprovantes legados.
 
 ## Testes
 
 Em **Analisar mídias → Mapa do vídeo**, a central gera seis miniaturas de um MP4 ou WebM local. Selecione uma miniatura para ir ao trecho, salvar um quadro PNG ou enviá-lo ao laboratório de OCR. O mapa compara o fim decodificado com a duração lida pelo navegador. Quadros espaçados antes de um fim confirmado são válidos. Se a leitura confirmar apenas uma parte do vídeo, o mapa marca os pontos seguintes como **Sem quadro**.
 
 Em **Homologação**, a central verifica as cenas de ensaio e as mídias do perfil e exporta o resultado em JSON. Sem confirmação dos tempos dos quadros, o teste de vídeo fica **Inconclusivo**. O ensaio por amostragem mantém a cena atual do OBS.
+
+Para executar os testes Go, a análise estática, a compilação nativa, a conferência das mídias e o ensaio no Chromium em sequência, rode `python checks/homologar_painel.py` na raiz do projeto. O comando usa Go com dependências já baixadas, Python, FFmpeg com ffprobe, Node.js, Playwright e Chromium. O relatório em `build/homologacao-painel.json` separa etapas aprovadas, com falha e não executadas. Use `--relatorio caminho.json` para mudar o destino. A automação usa um executável temporário e escolhe uma porta local disponível para cada ensaio. Para comparar dois ensaios em paralelo, escolha um nome de relatório diferente para cada um.
+
+A [homologação do painel](docs/homologacao-painel.md) registra os casos reproduzidos e os limites do ensaio local. O teste `node checks/ui.cjs` usa Playwright e Chromium, abre um perfil temporário na porta 18876 por padrão. Aceita `KYARA_TEST_PORT` para escolher outra porta, `KYARA_EXE` para indicar o executável e `CHROMIUM_BIN` para selecionar um Chromium instalado.
+
+Com o FFmpeg e o ffprobe no PATH, rode os comandos abaixo na raiz do projeto. O diagnóstico sem argumentos verifica as mídias incluídas no repositório. Para verificar arquivos particulares, passe os caminhos locais. A ferramenta lê e decodifica os arquivos sem enviá-los ou alterar o perfil. Um erro de leitura ou limite excedido gera código de saída 1. Avisos de resolução ou áudio no vídeo da espera são informativos.
+
+```powershell
+python checks/media.py
+python checks/media.py "C:\caminho\kiara.webm" "C:\caminho\faixa.mp3"
+python checks/media_test.py -v
+```
 
 Para os testes Python em desenvolvimento, use um ambiente virtual separado com Python 3.11. O servidor de ensaio do OBS usa o pacote de desenvolvimento websockets.
 

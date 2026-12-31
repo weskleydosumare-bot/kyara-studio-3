@@ -1,20 +1,22 @@
-import {$,brand,state,animals,esc,pad,date,face as defaultFace,key,time,guess,count,html,cycle,picksPage,partner} from './core.js'
+import {$,brand,state,animals,esc,pad,date,key,time,guess,count,html,cycle,picksPage,partner,livePartner,prizeCount,animalImage,bingoSound,waitingTrack,waitingVideo,originalMedia} from './core.js'
 const demo=new URLSearchParams(location.search).get('ensaio');
 const path=location.pathname;
 const requested=new URLSearchParams(location.search).get('rodada');
 function review(z){
  if(!requested)return z
- const a=z.Schedule.find(s=>s.Name===requested&&s.Day===z.Day)
+ const a=[z.Focus,z.Pair,...z.Schedule].find(s=>s&&s.Name===requested&&s.Day===z.Day)
  if(!a)return z
+ const pair=livePartner(z,a)
  z.Focus=a
- z.Pair=partner(z,a)
- const total=z.Results.filter(r=>key(r)===key(a)||z.Pair&&key(r)===key(z.Pair)).length
- z.Stage=total===(z.Pair?14:7)?'Concluída':'Apuração'
+ z.Pair=pair
+ const total=prizeCount(z.Results,a)+(pair?prizeCount(z.Results,pair):0)
+ const upcoming=!total&&time(a)>z.Now&&(!pair||time(pair)>z.Now)
+ z.Stage=upcoming?'Preparação':total===(pair?14:7)?'Concluída':'Apuração'
  z.Scene='resultados'
  return z
 }
 const start=Date.now();
-let seen=new Set(),until=0,first=true,previous=0;
+let seen=new Set(),until=0,first=true,bingoAudio,connectionTimer;
 $('#logo').innerHTML=brand
 $('#sample').hidden=!demo
 function trial(z){
@@ -38,59 +40,60 @@ function trial(z){
  return z
 }
 const player=$('#kiara')
-const mediaRetryMs = 5000
-let retryWaitingVideoAt = 0
-player.addEventListener('error',()=>{
- $('#portrait').hidden=true
- retryWaitingVideoAt=performance.now()+mediaRetryMs
-})
-player.addEventListener('playing',()=>{$('#portrait').hidden=false})
+const resultsVideo=$('#kiara-resultados')
 const waitingAudio=$('#wait-music'), obsOutput=!!window.obsstudio&&!demo&&!requested
+const retryAfter=new Map(), mediaRetryMs=5000
+let resultsRetries=0
+for(const el of [player,resultsVideo,waitingAudio]){
+ el.addEventListener('error',()=>{
+  retryAfter.set(el,performance.now()+mediaRetryMs)
+  if(el===player)$('#portrait').hidden=true
+ })
+}
+player.addEventListener('playing',()=>{$('#portrait').hidden=false})
+resultsVideo.addEventListener('playing',()=>{resultsRetries=0})
+
+// play() sozinho não reabre uma fonte que terminou com erro de mídia.
+function retryMedia(el){
+ if(!el.error||!obsActive||performance.now()<(retryAfter.get(el)||0))return
+ if(el===resultsVideo){
+  if(resultsRetries>=2)return
+  resultsRetries++
+ }
+ retryAfter.set(el,performance.now()+mediaRetryMs)
+ el.load()
+}
 let original = {}
-const originalURL = name => '/media/original/' + name + '?v=' + encodeURIComponent(original.Bundle || '')
 function face(group) {
- const file = 'animal-' + pad(group) + '.png'
- if (!original.OriginalMedia || !original.Present?.includes(file)) return defaultFace(group)
- return '<img class="face" src="' + originalURL(file) + '" alt="' + esc(animals[group]) + '">'
+ return '<img class="face" src="' + animalImage(group,original) + '" alt="' + esc(animals[group]) + '">'
 }
 function sourceVideo(video, src) {
+ const previous=video.getAttribute('src')||''
+ if(video===resultsVideo&&src!==previous)resultsRetries=0
  if (src) {
-  if (video.getAttribute('src') !== src) video.src = src
+  if (previous !== src) video.src = src
+  else retryMedia(video)
   if (video.paused && !video.error) video.play().catch(() => {})
- } else if (video.getAttribute('src')) {
+ } else if (previous) {
   video.pause()
   video.removeAttribute('src')
   video.load()
  }
 }
-const resultsVideo = $('#kiara-resultados')
-let resultsRetries = 0, retryResultsVideoAt = 0
-resultsVideo.addEventListener('error', () => { retryResultsVideoAt = performance.now() + mediaRetryMs })
-resultsVideo.addEventListener('playing', () => { resultsRetries = 0 })
-let obsActive=true, audioAllowed=false, musicId='', track, startingAudio
-function showResultsVideo(src) {
- if (resultsVideo.getAttribute('src') !== src) {
-  resultsRetries = 0
- } else if (src && obsActive && resultsVideo.error && resultsRetries < 2 && performance.now() >= retryResultsVideoAt) {
-  resultsRetries++
-  resultsVideo.load()
- }
- sourceVideo(resultsVideo, src)
-}
+let obsActive=true, audioAllowed=false, musicURL='', track, startingAudio
 function syncWaitingAudio(){
  if(!obsOutput)return
- const builtin = !track?.ID && original.Ambient && original.OriginalMedia && original.Present?.includes('ambiente.wav')
- const nextMusic = builtin ? originalURL('ambiente.wav') : track?.ID || ''
- if(nextMusic!==musicId){
-  musicId=nextMusic
+ const url=track?.url||''
+ if(url!==musicURL){
+  musicURL=url
   waitingAudio.pause()
-  if(builtin)waitingAudio.src=musicId
-  else if(musicId)waitingAudio.src=`/media/musica?faixa=${encodeURIComponent(musicId)}`
+  if(url)waitingAudio.src=url
   else {waitingAudio.removeAttribute('src');waitingAudio.load()}
  }
- if(!audioAllowed||!obsActive||!musicId||(!builtin&&!track.Enabled)){waitingAudio.pause();return}
- waitingAudio.volume=Math.max(0,Math.min(1,builtin ? .18 : Number(track.Volume)/100||0))
- if(waitingAudio.paused&&!startingAudio){
+ if(!audioAllowed||!obsActive||!track?.enabled){waitingAudio.pause();return}
+ waitingAudio.volume=Math.max(0,Math.min(1,Number(track.volume)/100||0))
+ retryMedia(waitingAudio)
+ if(waitingAudio.paused&&!waitingAudio.error&&!startingAudio){
   startingAudio=waitingAudio.play().catch(()=>{}).finally(()=>{startingAudio=null})
  }
 }
@@ -108,14 +111,8 @@ function waiting(z){
  $('.count').textContent=count(next,z.Now)
  $('#source').textContent=next?(next.Source.startsWith('Estimativa')?'Horário estimado':'Horário de divulgação'):'Aguardando o canal'
  // A árvore do vídeo permanece montada mesmo quando o relógio muda.
- const source = original.OriginalMedia && original.Present?.includes('espera.mp4')
-  ? originalURL('espera.mp4') : z.VideoReady ? '/media/kiara.webm' : ''
- if (source && obsActive && player.error && player.getAttribute('src') === source && performance.now() >= retryWaitingVideoAt) {
-  retryWaitingVideoAt=performance.now()+mediaRetryMs
-  player.load()
- }
- sourceVideo(player, source)
- if (!source) $('#portrait').hidden = true
+ sourceVideo(player,waitingVideo({Visual:original,VideoReady:z.VideoReady}))
+ if(!player.hasAttribute('src'))$('#portrait').hidden=true
  const region=Math.floor(z.Now/10000)%2?'LOOK':'Rio'
  const rank=z.Delays?.[region]
  $('#region').textContent=region
@@ -144,19 +141,26 @@ function result(z){
  }
  const get=i=>z.Results.find(r=>a&&key(r)==key(a)&&r.Prize===i)
  const r=get(1)
- return `<div class="title"><h1>${a?esc(a.Name)+' <i>·</i> '+a.Time:'Resultados'}</h1><b>${a&&(z.Stage=='Preparação'||requested&&time(a)>z.Now)?'Começa em '+count(a,z.Now):z.Stage=='Concluída'?'Resultado completo':'Em apuração'}</b></div>
+ return `<div class="title"><h1>${a?esc(a.Name)+' <i>·</i> '+a.Time:'Resultados'}</h1><b>${a&&z.Stage=='Preparação'?'Começa em '+count(a,z.Now):z.Stage=='Concluída'?'Resultado completo':'Em apuração'}</b></div>
  <div class="prizes"><article class="winner"><h3>1º prêmio</h3>${r?face(r.Group):'<div class="ghost">1º</div>'}
  <strong>${r?r.Number:'––––'}</strong><b>${r?pad(r.Group)+' · '+animals[r.Group]:'Aguardando'}</b></article>
  <article class="table">${Array.from({length:6},(_,k)=>{let p=get(k+2);return `<div class="entry"><small>${k+2}º</small><b>${p?p.Number:'––––'}</b>${p?face(p.Group):'<i></i>'}<span>${p?pad(p.Group)+' · '+animals[p.Group]:'Aguardando'}</span></div>`}).join('')}</article></div>`
 }
-function playBingoSound() {
- const src = original.OriginalMedia && original.Present?.includes('bingo.wav') ? originalURL('bingo.wav') : '/bingo.wav'
- const audio = new Audio(src)
- const expires = until
- audio.play().catch(() => {
-  if (src !== '/bingo.wav' && audio.error && !audio.currentTime && until === expires && Date.now() < expires && !$('#win').hidden) {
-   new Audio('/bingo.wav').play().catch(() => {})
-  }
+function clearBingo(){
+ bingoAudio?.pause()
+ bingoAudio=null
+ until=0
+ $('#win').hidden=true
+ $('#win').textContent=''
+}
+function playBingoSound(){
+ bingoAudio?.pause()
+ const src=bingoSound(original)
+ const audio=bingoAudio=new Audio(src)
+ audio.play().catch(()=>{
+  if(audio!==bingoAudio||src==='/bingo.wav'||!audio.error||audio.currentTime||Date.now()>=until||$('#win').hidden)return
+  bingoAudio=new Audio('/bingo.wav')
+  bingoAudio.play().catch(()=>{})
  })
 }
 function bingo(z){
@@ -169,7 +173,7 @@ function bingo(z){
  if(z.Settings.Alert&&window.self==window.top)playBingoSound()
  }
  for(let h of wins)seen.add([key(h.Result),h.Result.Prize,h.Result.At,h.Guess.Kind,h.Guess.Value].join('/'))
- if(Date.now()>until)$('#win').hidden=true
+ if(until&&Date.now()>until)clearBingo()
  first=false
 }
 const prizeTicker=$('#first-prize-ticker')
@@ -194,37 +198,62 @@ function render(z){
  $('#tv').classList.toggle('animal-motion', !!original.Animate)
  if (original.Paused || original.HidePrizes) {
   z = {...z, Results: [], Hits: []}
-  $('#win').hidden = true
+  clearBingo()
  }
  const on=path=='/resultados' ||path=='/tv'&&z.Scene=='resultados'
  $('#day').textContent=date(z.Day)
  $('#clock').textContent=new Date(z.Now).toLocaleTimeString('pt-BR',{timeZone:'America/Fortaleza'})
  $('#board').hidden=!on && !original.Paused
  $('#waiting').hidden=on || !!original.Paused
- const clip = on && !original.Paused && original.OriginalMedia && original.Present?.includes('resultados.mp4')
+ const clip = on && !original.Paused ? originalMedia(original,'resultados.mp4') : ''
  resultsVideo.hidden = !clip
- showResultsVideo(clip ? originalURL('resultados.mp4') : '')
+ sourceVideo(resultsVideo,clip)
  if(original.Paused){
   player.pause()
   html($('#board'),'<div class="title"><h1>Exibição pausada</h1></div>')
  }else if(on){
   if(!player.paused)player.pause()
   html($('#board'),result(z))
- }else waiting(z)
+ }else{
+  html($('#board'),'')
+  waiting(z)
+ }
  z.Hits=z.Hits.filter(h=>h.Bingo&&h.Result.Prize===1)
  $('#phase').textContent=original.Paused?'Pausada':on?'Resultados':'Em espera'
  renderFirstPrizes(z)
- const picks=on?picksPage(z).values:cycle([...new Set(z.Guesses.filter(g=>g.Kind==='Grupo').map(guess))],4)
+ const picks=original.Paused?[]:on?picksPage(z).values:cycle([...new Set(z.Guesses.filter(g=>g.Kind==='Grupo').map(guess))],4)
  $('#foot').hidden=!picks.length
  $('#foot').textContent=picks.length?'Palpites  •  '+picks.join('   /   '):''
  let h=cycle(z.Hits.filter(h=>!on || [z.Focus,z.Pair].some(a=>a&&key(a)==key(h.Result))),1,5000)[0]
  $('#hit').hidden=!h
  $('#hit').textContent=h?'BINGO • '+guess(h.Guess)+' · '+h.Result.Prize+'º':''
  if(!requested&&(path=='/tv'||(on?z.Scene=='resultados':z.Scene=='espera')))bingo(z)
- else $('#win').hidden=true
- track=z.Music
+ else if(until)clearBingo()
+ track=waitingTrack(original,z.Music)
  audioAllowed=!original.Paused&&!on&&z.Scene==='espera'&&$('#win').hidden
  syncWaitingAudio()
+}
+function disconnected(){
+ connectionTimer=undefined
+ $('#board').hidden=false
+ $('#waiting').hidden=true
+ html($('#board'),'Aguardando conexão com a central')
+ player.pause()
+ sourceVideo(resultsVideo,'')
+ resultsVideo.hidden=true
+ audioAllowed=false
+ syncWaitingAudio()
+ clearBingo()
+ for(const el of [$('#hit'),$('#foot')]){
+  el.hidden=true
+  el.textContent=''
+ }
+ html(prizeTicker,'')
+ fitTicker()
+ html($('#firsts'),'')
+ $('#phase').textContent='Sem conexão'
+ $('#day').textContent=''
+ $('#clock').textContent=''
 }
 async function update(){
  let interval=600
@@ -232,24 +261,11 @@ async function update(){
   const s=await state()
   render(demo?trial(s):review(s))
   if(!demo&&!requested&&obsActive&&path!=='/espera'&&s.Scene==='resultados'&&s.Stage==='Apuração')interval=300
-  previous=Date.now()
+  // Uma consulta travada não deve prolongar a exibição do último estado.
+  clearTimeout(connectionTimer)
+  connectionTimer=setTimeout(disconnected,5000)
  }catch{
-  if(Date.now()-previous>5000){
-   $('#board').hidden=false
-   $('#waiting').hidden=true
-   html($('#board'),'Aguardando conexão com a central')
-   player.pause()
-   showResultsVideo('')
-   resultsVideo.hidden=true
-   audioAllowed=false
-   syncWaitingAudio()
-   $('#win').hidden=true
-   $('#hit').hidden=true
-   $('#foot').hidden=true
-   html(prizeTicker,'')
-   fitTicker()
-   $('#clock').textContent=''
-  }
+  if(!connectionTimer)disconnected()
  }
  setTimeout(update,interval)
 }

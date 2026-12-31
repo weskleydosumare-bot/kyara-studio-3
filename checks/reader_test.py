@@ -470,25 +470,33 @@ import selecionar_area
 
 
 def selecionar_quadro_do_canal():
-    estado = {"Settings": {"Channel": CHANNELS[0], "Running": True, "Port": 4457},
+    anterior = [.12345678901234567, .1, .7, .8]
+    estado = {"Settings": {"Channel": CHANNELS[0], "Running": True, "Port": 4457, "Crop": anterior},
               "Status": {"reader": CHANNELS[0]}, "CaptureID": "captura-atual", "PreviewID": "previa-atual"}
     with patch.object(selecionar_area.http, 'open', return_value=BytesIO(json.dumps(estado).encode())):
         captura = selecionar_area.captura_central()
-    assert captura == ('captura-atual', 'previa-atual')
+    assert captura == ('captura-atual', 'previa-atual', anterior)
+    quadro = np.zeros((10, 16, 3), dtype=np.uint8)
+    cv = types.SimpleNamespace(IMREAD_COLOR=1, imdecode=lambda dados, modo: quadro)
+    with patch.dict(sys.modules, cv2=cv), patch.object(selecionar_area.http, 'open', return_value=BytesIO()) as ler:
+        assert selecionar_area.quadro_central(captura) is quadro
+        assert ler.call_args.args[0].endswith('/frame.jpg?captura=captura-atual&previa=previa-atual')
     area = [.1, .2, .6, .7]
     with patch.object(selecionar_area.http, 'open', return_value=BytesIO()) as enviar:
         selecionar_area.aplicar_recorte(captura, area)
         req = enviar.call_args.args[0]
     assert req.full_url.endswith('/api/action') and req.get_header('Origin') == selecionar_area.CENTRAL
-    assert json.loads(req.data) == {"Op": "crop", "CaptureID": captura[0], "PreviewID": captura[1], "Settings": {"Crop": area}}
-    erro = HTTPError(req.full_url, 409, 'Canal alterado', {}, BytesIO(b'Canal alterado.'))
-    with patch.object(selecionar_area.http, 'open', side_effect=erro):
-        try:
-            selecionar_area.aplicar_recorte(captura, area)
-        except ValueError as ex:
-            assert 'Canal alterado' in str(ex)
-        else:
-            raise AssertionError('Recorte antigo aceito')
+    assert json.loads(req.data) == {"Op": "crop", "CaptureID": captura[0], "PreviewID": captura[1],
+                                   "ExpectedCrop": anterior, "Settings": {"Crop": area}}
+    for mensagem in ('Canal alterado.', 'O recorte mudou em outra janela.'):
+        erro = HTTPError(req.full_url, 409, mensagem, {}, BytesIO(mensagem.encode()))
+        with patch.object(selecionar_area.http, 'open', side_effect=erro):
+            try:
+                selecionar_area.aplicar_recorte(captura, area)
+            except ValueError as ex:
+                assert str(ex) == mensagem
+            else:
+                raise AssertionError('Recorte antigo aceito')
     estado['Status']['reader'] = CHANNELS[1]
     with patch.object(selecionar_area.http, 'open', return_value=BytesIO(json.dumps(estado).encode())):
         try:
@@ -500,7 +508,7 @@ def selecionar_quadro_do_canal():
 
 
 selecionar_quadro_do_canal()
-print('Seletor protege o recorte contra uma troca de canal e preserva os ajustes do OBS')
+print('Seletor protege o recorte contra troca de canal e edição em outra janela e preserva os ajustes do OBS')
 
 
 def placar_generico():

@@ -9,9 +9,12 @@ export function downloadJSON(filename, data) {
 export const animals=['','Avestruz','Águia','Burro','Borboleta','Cachorro','Cabra','Carneiro','Camelo','Cobra','Coelho','Cavalo','Elefante','Galo','Gato','Jacaré','Leão','Macaco','Porco','Pavão','Peru','Touro','Tigre','Urso','Veado','Vaca'];
 export const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const pad=n=>String(n).padStart(2,'0');
+export function originalURL(visual, file) {
+ return '/media/original/' + file + '?v=' + encodeURIComponent(visual.Bundle || '')
+}
 export function originalMedia(visual, file) {
  if (!visual?.OriginalMedia || !visual.Present?.includes(file)) return ''
- return '/media/original/' + file + '?v=' + encodeURIComponent(visual.Bundle || '')
+ return originalURL(visual, file)
 }
 export function animalImage(group, visual) {
  return originalMedia(visual, 'animal-' + pad(group) + '.png') || '/bichos/' + pad(group) + '.png'
@@ -22,12 +25,37 @@ export function waitingVideo(data) {
 export function bingoSound(visual) {
  return originalMedia(visual, 'bingo.wav') || '/bingo.wav'
 }
+export function waitingTrack(visual, music) {
+ if (music?.ID) return {
+  url:'/media/musica?faixa='+encodeURIComponent(music.ID),
+  name:music.Name, enabled:music.Enabled, volume:music.Volume
+ }
+ const url = visual?.Ambient && originalMedia(visual, 'ambiente.wav')
+ return url ? {url, name:'Som ambiente do APK', enabled:true, volume:18} : null
+}
 export const face=g=>`<img class="face" src="/bichos/${pad(g)}.png" alt="${animals[+g]}">`;
 export const date=d=>d.split('-').reverse().join('/');
 export const key=a=>a.Day+'/'+a.Name;
 export function partner(z,s){
  const other=s&&z.Partners?.[key(s)]
  return other?z.Schedule.find(a=>key(a)===other):undefined
+}
+// O placar pode mostrar uma dupla diferente da prevista na agenda.
+export function livePartner(z,slot){
+ if(!z.Focus||!slot)return partner(z,slot)
+ const id=key(slot), focus=key(z.Focus), pair=z.Pair&&key(z.Pair)
+ if(id===focus)return z.Pair||undefined
+ if(id===pair)return z.Focus
+ const other=partner(z,slot)
+ if(other&&key(other)!==focus&&key(other)!==pair)return other
+}
+export function prizeCount(results,slot){
+ const positions=new Set()
+ for(const r of results){
+  if(r.Day===slot.Day&&r.Name===slot.Name&&Number.isInteger(r.Prize)&&r.Prize>=1&&r.Prize<=7)
+   positions.add(r.Prize)
+ }
+ return positions.size
 }
 export const time=a=>Date.parse(a.Day+'T'+a.Time+':00-03:00');
 export const guess=g=>g.Kind=='Grupo'?animals[+g.Value]:g.Value.replaceAll('-',' · ');
@@ -40,8 +68,7 @@ export async function state(action){
  const options=action
   ?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(action)}
   :{cache:'no-store',signal:AbortSignal.timeout(4000)}
- if(action?.Op==='channel')options.signal=AbortSignal.timeout(6000)
- if(['guess-sheet','guess-undo','guess-restore'].includes(action?.Op))options.signal=AbortSignal.timeout(12000)
+ if(action)options.signal=AbortSignal.timeout(action.Op==='channel'?6000:12000)
  if(action?.Op==='guess-sheet'&&document.hidden)options.keepalive=true
  const r=await fetch(action?'/api/action':'/api/state',options)
  if(!r.ok)throw Error(await r.text())

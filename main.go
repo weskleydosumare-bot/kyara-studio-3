@@ -33,16 +33,21 @@ type Action struct {
 	Note                                                  string
 	Op, Scene, Focus, Password, Key, Value, Last, Channel string
 	CaptureID, PreviewID, Reader, LiveVideo               string
+	ExpectedNumber                                        string
 	Reset, Replace, Ack, ReleaseLive                      bool
+	Running                                               *bool `json:",omitempty"`
 	ID                                                    int64
 	Settings                                              Preferences
+	ExpectedCrop                                          *[4]float64 `json:",omitempty"`
 	Guess                                                 Guess
 	Guesses                                               []Guess
 	GuessText, GuessRevision, GuessDate                   string
 	GuessBase                                             []Guess
 	GuessTarget                                           string
 	Music                                                 Music
+	ExpectedMusic                                         *Music `json:",omitempty"`
 	Slot                                                  Slot
+	ExpectedSlot                                          *Slot `json:",omitempty"`
 	Schedule                                              []Slot
 	LiveRounds                                            []Slot
 	Result                                                Result
@@ -114,11 +119,21 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 		http.Error(w, "Identificação da live inválida.", 400)
 		return
 	}
+	// Até a gravação, mantenha a versão anterior dos prêmios e das
+	// pendências. Inclusões só mudam o tamanho; edições usam uma cópia.
+	beforeResults, beforePending := s.Results, s.Pending
+	beforeLast, beforeConflict := s.last, s.conflict
 	persist := false
 	var err error
 	if worker {
 		if a.Channel != "" && a.Channel != s.Settings.Channel {
 			http.Error(w, "Canal alterado.", 409)
+			return
+		}
+		// A consulta do arquivo pode ter começado antes da captura.
+		if a.Archive != nil && (s.previewID != "" || !s.Settings.Running || a.Key != "archiveLook" ||
+			a.Result.Prize != 0 || len(a.Schedule) != 0 || len(a.Archive) != 7) {
+			http.Error(w, "Arquivo de resultados indisponível ou inválido.", http.StatusConflict)
 			return
 		}
 		s.pulse = now.UnixMilli()
@@ -191,10 +206,6 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 			s.last = a.Last
 		}
 		if a.Archive != nil {
-			if a.Key != "archiveLook" || a.Result.Prize != 0 || len(a.Schedule) != 0 || len(a.Archive) != 7 || !s.Settings.Running {
-				http.Error(w, "Arquivo de resultados inválido.", http.StatusConflict)
-				return
-			}
 			if _, err = s.archiveLook(a.Archive, now); err != nil {
 				http.Error(w, err.Error(), http.StatusConflict)
 				return
@@ -245,7 +256,7 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 				ok, err = s.recordPrize(a.Result, now, repair, live && ocr)
 				persist = persist || ok
 				if ok && repair {
-					s.Pending = slices.DeleteFunc(s.Pending, func(v Review) bool {
+					s.Pending = slices.DeleteFunc(slices.Clone(s.Pending), func(v Review) bool {
 						return v.Result.key() == a.Result.key() && v.Result.Prize == a.Result.Prize
 					})
 				}
@@ -267,20 +278,26 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 			err = s.undoGuessSheet(a.GuessDate, a.GuessRevision, now)
 		case "guess-restore":
 			err = s.restoreGuessSheet(a.GuessDate, a.GuessRevision, a.GuessTarget, now)
-		case "music":
+		case "music", "remove-music":
 			v := s.Music
+			if expected := a.ExpectedMusic; expected != nil &&
+				(expected.ID != v.ID || expected.Enabled != v.Enabled || expected.Volume != v.Volume) {
+				err = errMusicChanged
+				break
+			}
+			if a.Op == "remove-music" {
+				err = s.saveMusic(Music{Volume: v.Volume})
+				if err == nil && v.ID != "" {
+					_ = os.Remove(s.musicPath(v.ID))
+				}
+				break
+			}
 			if a.Music.Volume < 0 || a.Music.Volume > 100 || a.Music.Enabled && v.ID == "" {
 				err = errors.New("Confira a faixa e o volume da música.")
 				break
 			}
 			v.Volume, v.Enabled = a.Music.Volume, a.Music.Enabled
 			err = s.saveMusic(v)
-		case "remove-music":
-			v := s.Music
-			err = s.saveMusic(Music{Volume: v.Volume})
-			if err == nil && v.ID != "" {
-				_ = os.Remove(s.musicPath(v.ID))
-			}
 		case "remove":
 			for i, g := range s.Guesses {
 				if g.ID == a.ID {
@@ -289,40 +306,29 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 					break
 				}
 			}
-		case "slot":
-			a.Slot.Source = "Manual"
-			a.Slot.Video = ""
-			a.Slot.Name = strings.TrimSpace(strings.ToUpper(a.Slot.Name))
-			if !a.Slot.valid() || a.Slot.Day < day(now) || a.Slot.Day > day(now.AddDate(0, 0, 1)) {
-				err = errors.New("Escolha hoje ou amanhã e um horário válido.")
-			} else {
-				persist = s.slot(a.Slot)
+		case "slot", "unslot":
+			err = s.editSchedule(&a, now)
+		case "accept", "discard":
+			i := slices.IndexFunc(s.Pending, func(q Review) bool {
+				return q.Result.key() == a.Focus && q.Result.Prize == a.Result.Prize
+			})
+			// Painéis antigos enviavam apenas a rodada e a posição.
+			if a.Result.Number != "" && (i < 0 || s.Pending[i].Result.Number != a.Result.Number) {
+				err = errors.New("A pendência mudou ou já foi resolvida. Confira a lista antes de continuar.")
+				break
 			}
-		case "unslot":
-			for i, x := range s.Schedule {
-				if x.key() == a.Focus && x.Source == "Manual" {
-					s.Schedule = append(s.Schedule[:i], s.Schedule[i+1:]...)
-					persist = true
+			if i < 0 {
+				break
+			}
+			if a.Op == "accept" {
+				v := s.Pending[i].Result
+				v.Origin = "Conferência manual"
+				if _, err = s.record(v, now, true); err != nil {
 					break
 				}
 			}
-		case "accept", "discard":
-			for i, q := range s.Pending {
-				if q.Result.key() != a.Focus || q.Result.Prize != a.Result.Prize {
-					continue
-				}
-				if a.Op == "accept" {
-					v := q.Result
-					v.Origin = "Conferência manual"
-					_, err = s.record(v, now, true)
-					if err != nil {
-						break
-					}
-				}
-				s.Pending = append(s.Pending[:i], s.Pending[i+1:]...)
-				persist = true
-				break
-			}
+			s.Pending = slices.Delete(slices.Clone(s.Pending), i, i+1)
+			persist = true
 		case "result":
 			a.Result.Origin = "Operador"
 			var found bool
@@ -334,12 +340,16 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 			}
 			if !found {
 				err = errors.New("Selecione uma rodada de hoje.")
+			} else if a.Replace && a.ExpectedNumber != "" && !slices.ContainsFunc(s.Results, func(r Result) bool {
+				return r.key() == a.Focus && r.Prize == a.Result.Prize && r.Number == a.ExpectedNumber
+			}) {
+				err = errors.New("O número publicado mudou. Confira a posição antes de corrigir.")
 			} else {
 				persist, err = s.record(a.Result, now, a.Replace)
 				if err == nil {
 					for i, q := range s.Pending {
 						if q.Result.key() == a.Focus && q.Result.Prize == a.Result.Prize {
-							s.Pending = append(s.Pending[:i], s.Pending[i+1:]...)
+							s.Pending = slices.Delete(slices.Clone(s.Pending), i, i+1)
 							persist = true
 							break
 						}
@@ -364,6 +374,10 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 		case "crop":
 			if a.CaptureID != s.captureID || a.PreviewID != s.previewID {
 				err = errors.New("O canal mudou. Selecione o recorte no novo quadro.")
+				break
+			}
+			if a.ExpectedCrop != nil && *a.ExpectedCrop != s.Settings.Crop {
+				err = errors.New("O recorte mudou em outra janela. Confira o quadro antes de continuar.")
 				break
 			}
 			if !validCrop(a.Settings.Crop) {
@@ -396,11 +410,14 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 				err = errors.New("Informe a senha ao mudar de porta.")
 				break
 			}
-			if e := setStartup(v.Startup, s.dir); e != nil {
+			if s.manual {
+				// O perfil de ensaio nunca deve alterar a chave Run do operador.
+				v.Startup = s.Settings.Startup
+				s.status["startup"] = "Ensaio local"
+			} else if e := setStartup(v.Startup, s.dir); e != nil {
 				err = errors.New("Não foi possível configurar a abertura automática no Windows.")
 				break
-			}
-			if v.Startup {
+			} else if v.Startup {
 				s.status["startup"] = "Ativa"
 			} else {
 				s.status["startup"] = "Desativada"
@@ -426,14 +443,21 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 			}
 			err = s.savePreferences(v)
 		case "power":
-			s.Settings.Running = !s.Settings.Running
-			s.liveRounds = nil
-			s.liveCapture = liveCapture{}
-			if s.workerReady != 0 {
-				s.workerReady = now.UnixMilli()
+			// Painéis antigos enviam apenas o comando de alternar. O estado explícito
+			// permite repetir a mesma solicitação sem inverter a operação.
+			v := s.Settings
+			v.Running = !v.Running
+			if a.Running != nil {
+				v.Running = *a.Running
 			}
-			persist = true
+			if v.Running != s.Settings.Running {
+				err = s.savePreferences(v)
+			}
 		case "retry":
+			if s.manual {
+				err = errors.New("O motor de captura não é executado no ensaio local.")
+				break
+			}
 			select {
 			case s.retry <- struct{}{}:
 			default:
@@ -450,6 +474,8 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 	}
 	if persist {
 		if e := s.save(); e != nil {
+			s.Results, s.Pending = beforeResults, beforePending
+			s.last, s.conflict = beforeLast, beforeConflict
 			err = errors.New("Não foi possível gravar os dados no perfil do Windows.")
 		}
 	}
@@ -476,13 +502,66 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 			text = ""
 		}
 		resume, completed := s.liveRecovery(now, z.Schedule)
-		json.NewEncoder(&body).Encode(map[string]any{"prefs": s.Settings, "captureID": s.captureID, "password": s.password,
+		json.NewEncoder(&body).Encode(map[string]any{"prefs": s.Settings, "captureID": s.captureID, "previewID": s.previewID, "password": s.password,
 			"scene": z.Scene, "stage": z.Stage, "mode": z.Mode, "proofEnabled": !s.manual && !suppressed, "focus": z.Focus, "pair": z.Pair, "latest": latest, "text": text, "textSuppressed": suppressed,
 			"day": z.Day, "slots": z.Schedule, "results": z.Results, "now": z.Now, "resumeLive": resume, "completedLive": completed})
 	} else {
 		json.NewEncoder(&body).Encode(s.state(now))
 	}
 }
+
+// Com a central bloqueada, compare a agenda exibida (incluindo estimativas)
+// antes de gravar ou remover o ajuste manual.
+func (s *Studio) editSchedule(a *Action, now time.Time) error {
+	key := a.Focus
+	slot := a.Slot
+	if a.Op == "slot" {
+		slot.Source, slot.Video = "Manual", ""
+		slot.Name = strings.TrimSpace(strings.ToUpper(slot.Name))
+		if !slot.valid() || slot.Day < day(now) || slot.Day > day(now.AddDate(0, 0, 1)) {
+			return errors.New("Escolha hoje ou amanhã e um horário válido.")
+		}
+		slot.Time = slot.start().Format("15:04")
+		key = slot.key()
+	}
+	// Painéis antigos omitem ExpectedSlot. Um objeto vazio indica uma rodada nova.
+	if expected := a.ExpectedSlot; expected != nil {
+		var current Slot
+		for _, v := range s.agenda(now) {
+			if v.key() == key {
+				current = v
+				break
+			}
+		}
+		if current.Day != expected.Day || current.Name != expected.Name ||
+			current.Time != expected.Time || current.Source != expected.Source {
+			return errors.New("A agenda mudou. Confira a rodada e o horário antes de continuar.")
+		}
+		if a.Op == "unslot" && current.Source != "Manual" {
+			return nil
+		}
+	}
+	before := slices.Clone(s.Schedule)
+	if a.Op == "slot" {
+		if !s.slot(slot) {
+			return nil
+		}
+	} else {
+		i := slices.IndexFunc(s.Schedule, func(v Slot) bool {
+			return v.key() == key && v.Source == "Manual"
+		})
+		if i < 0 {
+			return nil
+		}
+		s.Schedule = slices.Delete(s.Schedule, i, i+1)
+	}
+	if err := s.save(); err != nil {
+		s.Schedule = before
+		return errors.New("Não foi possível gravar os dados no perfil do Windows.")
+	}
+	return nil
+}
+
 func validCrop(c [4]float64) bool {
 	return c == [4]float64{} || c[0] >= 0 && c[1] >= 0 && c[2] >= 0.03 && c[3] >= 0.03 && c[0]+c[2] <= 1.00001 && c[1]+c[3] <= 1.00001
 }
