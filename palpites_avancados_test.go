@@ -56,6 +56,21 @@ func TestPalpitesDaReferenciaReconheceModalidadesEDestinos(t *testing.T) {
 	}
 }
 
+func TestPalpitesCabecalhoPreservaTodosOsDestinos(t *testing.T) {
+	now := time.Date(2026, 12, 28, 8, 0, 0, 0, zone)
+	s := &Studio{Data: defaults()}
+	text := "RIO e LOOK\nGrupo 22\nDezenas\n05\n08:02 11\n12\nPT\n0784\n\n087"
+	got, err := interpretGuessText(text, s.agenda(now), day(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inline := "RIO e LOOK Grupo 22\nRIO e LOOK 05\nRIO e LOOK 08:02 11\nRIO e LOOK 12\nPT 0784\n087"
+	want, err := interpretGuessText(inline, s.agenda(now), day(now))
+	if err != nil || len(want.Items) != 10 || !slices.Equal(got.Items, want.Items) {
+		t.Fatal("destinos do cabeçalho diferem dos destinos por linha", got, want, err)
+	}
+}
+
 func TestPalpitesPreservaListaMesclaJanelasERestauraHistorico(t *testing.T) {
 	s := &Studio{Data: defaults(), dir: t.TempDir()}
 	now := time.Date(2026, 12, 28, 8, 0, 0, 0, zone)

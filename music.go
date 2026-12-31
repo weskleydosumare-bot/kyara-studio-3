@@ -26,6 +26,7 @@ type Music struct {
 }
 
 var musicID = regexp.MustCompile(`^[A-Z2-7]{26}$`)
+var errMusicChanged = errors.New("A música ou seus ajustes mudaram. Confira a faixa antes de continuar.")
 
 func (s *Studio) musicPath(id string) string {
 	if !musicID.MatchString(id) {
@@ -80,7 +81,8 @@ func completeWAV(file io.ReaderAt, written int64, declared uint32) bool {
 		switch string(block[:4]) {
 		case "fmt ":
 			format, err := blocks.Peek(16)
-			if size < 16 || err != nil || binary.LittleEndian.Uint16(format[2:]) == 0 || binary.LittleEndian.Uint32(format[4:]) == 0 {
+			if size < 16 || err != nil || binary.LittleEndian.Uint16(format) == 0 ||
+				binary.LittleEndian.Uint16(format[2:]) == 0 || binary.LittleEndian.Uint32(format[4:]) == 0 {
 				return false
 			}
 			alignment = int64(binary.LittleEndian.Uint16(format[12:]))
@@ -107,7 +109,8 @@ func (s *Studio) uploadMusic(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Origem inválida.", http.StatusForbidden)
 		return
 	}
-	name := path.Base(strings.ReplaceAll(r.URL.Query().Get("nome"), `\`, "/"))
+	query := r.URL.Query()
+	name := path.Base(strings.ReplaceAll(query.Get("nome"), `\`, "/"))
 	name = strings.TrimSpace(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return -1
@@ -146,24 +149,38 @@ func (s *Studio) uploadMusic(w http.ResponseWriter, r *http.Request) {
 	}
 	defer os.Remove(temp.Name())
 	written, copyErr := io.Copy(temp, body)
-	incomplete := copyErr == nil && contentType == "audio/wav" && !completeWAV(temp, written, riffSize)
+	incompleteWAV := copyErr == nil && contentType == "audio/wav" && !completeWAV(temp, written, riffSize)
+	incompleteMP3 := copyErr == nil && contentType == "audio/mpeg" && !mp3HasFrame(temp, written)
 	closeErr := temp.Close()
 	var tooLarge *http.MaxBytesError
 	if errors.As(copyErr, &tooLarge) {
 		http.Error(w, "O arquivo excede 48 MB.", http.StatusRequestEntityTooLarge)
 		return
 	}
-	if incomplete && closeErr == nil {
+	if copyErr != nil || closeErr != nil {
+		http.Error(w, "Não foi possível copiar a faixa para o perfil local.", http.StatusInternalServerError)
+		return
+	}
+	if incompleteWAV {
 		http.Error(w, "O arquivo WAV está incompleto.", http.StatusUnsupportedMediaType)
 		return
 	}
-	if copyErr != nil || closeErr != nil || os.Rename(temp.Name(), destination) != nil {
-		http.Error(w, "Não foi possível copiar a faixa para o perfil local.", http.StatusInternalServerError)
+	if incompleteMP3 {
+		http.Error(w, "Escolha um arquivo MP3 ou WAV válido.", http.StatusUnsupportedMediaType)
 		return
 	}
 	s.Lock()
 	defer s.Unlock()
 	previous := s.Music
+	// A faixa pode ter mudado durante o envio. Esperado vazio indica perfil sem faixa.
+	if query.Has("esperado") && query.Get("esperado") != previous.ID {
+		http.Error(w, errMusicChanged.Error(), http.StatusConflict)
+		return
+	}
+	if err := os.Rename(temp.Name(), destination); err != nil {
+		http.Error(w, "Não foi possível gravar a faixa no perfil local.", http.StatusInternalServerError)
+		return
+	}
 	next := Music{ID: id, Name: name, ContentType: contentType, Volume: previous.Volume}
 	if err := s.saveMusic(next); err != nil {
 		_ = os.Remove(destination)
@@ -191,7 +208,16 @@ func (s *Studio) serveMusic(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	defer f.Close()
+	defer func() {
+		f.Close()
+		// No Windows, a exclusão pode ter falhado enquanto a faixa estava aberta.
+		s.Lock()
+		retired := s.Music.ID != track.ID
+		s.Unlock()
+		if retired {
+			_ = os.Remove(f.Name())
+		}
+	}()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() || track.ContentType != "audio/mpeg" && track.ContentType != "audio/wav" {
 		http.NotFound(w, r)

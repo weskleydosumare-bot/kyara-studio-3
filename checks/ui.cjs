@@ -7,8 +7,9 @@ const path=require('node:path')
 const {spawn}=require('node:child_process')
 const {chromium}=require('playwright')
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+const port=Number(process.env.KYARA_TEST_PORT||18876), base='http://127.0.0.1:'+port
+assert.ok(Number.isInteger(port)&&port>0&&port<=65535,'KYARA_TEST_PORT inválida')
 const home=fs.mkdtempSync(path.join(os.tmpdir(),'kyara-teste-'))
-const port=18876, base='http://127.0.0.1:'+port
 const clip=process.env.KYARA_VIDEO
 const shots=process.env.KYARA_SHOTS
 const exe=path.resolve(process.env.KYARA_EXE||'Kyara-Studio-3.exe')
@@ -22,6 +23,90 @@ async function waitState(predicate){
  }
  throw Error('A central não confirmou a alteração de palpites: '+JSON.stringify(last?.Guesses))
 }
+async function testResults(context,initial){
+ const page=await context.newPage()
+ page.setDefaultTimeout(7000)
+ const errors=[]
+ page.on('pageerror',error=>errors.push(error.message))
+ const pt=initial.Schedule.find(s=>s.Day===initial.Day&&s.Name==='PT')
+ const look=initial.Schedule.find(s=>s.Day===initial.Day&&s.Name==='LOOK 14')
+ const first={...pt,Prize:1,Number:'0005',Group:2,Origin:'Operador'}
+ const second={...pt,Prize:2,Number:'5042',Group:11,Origin:'OCR'}
+ const other={...look,Prize:1,Number:'7953',Group:14,Origin:'OCR'}
+ const data={...initial,Results:[first,second,other],Pending:[{Result:{...look,Prize:3,Number:'0049'},Note:'Revisar leitura'}]}
+ await page.route('**/api/state',route=>route.fulfill({json:data}))
+ let submitted
+ await page.route('**/api/action',route=>{
+  submitted=route.request().postDataJSON()
+  return route.fulfill({json:data})
+ })
+ try{
+  await page.setViewportSize({width:390,height:844})
+  await page.goto(base+'/#mesa')
+  await page.waitForSelector('#status button')
+  assert.equal(await page.evaluate(()=>scrollY),0)
+  await page.click('#menu-toggle')
+  await page.keyboard.press('Escape')
+  assert.equal(await page.isVisible('nav'),false)
+  await page.click('#menu-toggle')
+  await page.click('nav [data-go=resultados]')
+  assert.equal(await page.isVisible('nav'),false)
+  assert.equal(await page.evaluate(()=>scrollY),0)
+  const rows=page.locator('.result-row')
+  assert.equal(await rows.count(),3)
+  await page.click('#jump-publish')
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'round')
+  await page.fill('#result-search','AGUIA')
+  assert.equal(await rows.count(),1)
+  assert.match(await rows.innerText(),/0005/)
+  await page.selectOption('#result-round',initial.Day+'/LOOK 14')
+  assert.equal(await rows.count(),0)
+  assert.match(await page.innerText('#review'),/LOOK 14 · 3º prêmio · 0049/)
+  await page.click('#clear-results')
+  await page.fill('#result-search','OCR')
+  assert.equal(await rows.count(),2)
+  await page.fill('#result-search','0005')
+  await rows.locator('button').click()
+  assert.equal(await page.inputValue('#round'),initial.Day+'/PT')
+  assert.equal(await page.inputValue('#prize'),'1')
+  assert.match(await page.innerText('#published-value'),/0005/)
+  assert.equal(submitted,undefined)
+  await page.check('#replace')
+  await page.selectOption('#prize','2')
+  assert.equal(await page.isChecked('#replace'),false)
+  await page.check('#replace')
+  await page.selectOption('#round',initial.Day+'/LOOK 14')
+  assert.equal(await page.isChecked('#replace'),false)
+  assert.equal(await page.isDisabled('#replace'),true)
+  await page.selectOption('#prize','1')
+  await page.check('#replace')
+  other.Number='0054'
+  await page.locator('#published-value').getByText(/0054/).waitFor()
+  assert.equal(await page.isChecked('#replace'),false)
+  assert.equal(await page.inputValue('#result-search'),'0005')
+  await page.check('#replace')
+  await page.fill('#value','0022')
+  await page.click('#publish button')
+  await page.getByText('Posição registrada',{exact:true}).waitFor()
+  assert.deepEqual(submitted,{Op:'result',Focus:initial.Day+'/LOOK 14',Result:{Prize:1,Number:'0022'},Replace:true,ExpectedNumber:'0054'})
+  for(const [selector,op] of [['[data-approve]','accept'],['[data-drop]','discard']]){
+   const request=page.waitForRequest(r=>r.url()===base+'/api/action')
+   await page.click('#review '+selector)
+   assert.deepEqual((await request).postDataJSON(),{Op:op,Focus:initial.Day+'/LOOK 14',Result:{Prize:3,Number:'0049'}})
+  }
+  await page.click('#clear-results')
+  for(const width of [320,390,768,1024,1366]){
+   await page.setViewportSize({width,height:600})
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'rolagem horizontal em '+width)
+  }
+  await page.locator('#quit').scrollIntoViewIfNeeded()
+  assert.ok(await page.locator('#quit').evaluate(b=>b.getBoundingClientRect().bottom<=innerHeight))
+  await page.goBack()
+  await page.waitForSelector('#mesa')
+  assert.deepEqual(errors,[])
+  console.log('Menu responsivo, filtros, pendências e correção de resultados OK')
+ }finally{await page.close()}
+}
 async function test(){
  if(clip){
   fs.mkdirSync(path.join(home,'media'))
@@ -34,12 +119,23 @@ async function test(){
   for(let i=0;i<50;i++){
    await delay(100)
    if(server.exitCode!==null)throw Error('Porta do ensaio ocupada')
+   // Só controle a instância que iniciou neste perfil, inclusive se houver disputa pela porta.
+   const log=path.join(home,'central.log')
+   if(!fs.existsSync(log)||!fs.readFileSync(log,'utf8').includes(base+'/'))continue
    try{initial=await (await fetch(base+'/api/state')).json();break}catch{}
   }
+  assert.ok(initial,'A central de ensaio não ficou pronta')
   assert.equal(initial.Status.engine,'Modo manual')
   assert.equal(initial.VideoReady,!!clip)
   browser=await chromium.launch({executablePath:process.env.CHROMIUM_BIN||undefined,args:['--autoplay-policy=no-user-gesture-required']})
   const context=await browser.newContext({viewport:{width:1366,height:768}})
+  await testResults(context,initial)
+  await require('./panel_results.cjs')(context,base,initial)
+  await require('./panel_reader.cjs')(context,base,initial)
+  await require('./panel_agenda.cjs')(context,base,initial)
+  await require('./panel_desk.cjs')(context,base,initial)
+  await require('./panel_prizes.cjs')(context,base,initial)
+  await require('./panel_music.cjs')(context,base,initial)
   const waitingTab=await context.newPage()
   // Clipe de teste silencioso de 32 × 40, com um segundo de vídeo.
   const waitingClip=Buffer.from([
@@ -54,6 +150,7 @@ async function test(){
    'QAADIAAAC3Sjk4EB9ACGAECSnABKwAADIAAAC3Sjk4EC7gCGAECSnABJwAADIAAAC3QcU7trkbuPs4EAt4r3gQHxgg',
    'Go8IED',
   ].join(''),'base64')
+  await require('./panel_media.cjs')(context,base,initial,waitingClip)
   let videoRequests=0
   await waitingTab.route('**/api/state',route=>route.fulfill({json:{...initial,VideoReady:true}}))
   await waitingTab.route('**/media/kiara.webm',route=>{
@@ -710,11 +807,22 @@ async function test(){
   const obs=await browser.newPage()
   await obs.addInitScript(()=>{window.obsstudio={}})
   await obs.route('**/api/state',route=>route.fulfill({json:{...mock,Scene:mock.Scene,Music:configured}}))
+  let audioRequests=0, resultRequests=0
+  await obs.route('**/media/musica?*',route=>++audioRequests===1?route.abort():route.continue())
+  await obs.route('**/media/original/resultados.mp4?*',route=>++resultRequests===1?
+   route.abort():route.fulfill({contentType:'video/webm',body:waitingClip}))
   await obs.goto(base+'/tv')
-  await obs.waitForFunction(()=>document.querySelector('#wait-music').currentTime>.1)
+  await obs.waitForFunction(()=>!!document.querySelector('#wait-music').error)
+  await obs.waitForFunction(()=>document.querySelector('#wait-music').currentTime>.1,null,{timeout:12000})
+  assert.ok(audioRequests>=2)
   assert.equal(await obs.locator('#wait-music').evaluate(el=>el.volume),.37)
+  mock.Visual={OriginalMedia:true,Present:['resultados.mp4'],Bundle:'ensaio'}
   mock.Scene='resultados'
   await obs.waitForFunction(()=>document.querySelector('#wait-music').paused)
+  await obs.waitForFunction(()=>!!document.querySelector('#kiara-resultados').error)
+  await obs.waitForFunction(()=>document.querySelector('#kiara-resultados').currentTime>0,null,{timeout:12000})
+  assert.ok(resultRequests>=2)
+  console.log('Áudio da espera e vídeo dos resultados retomam a reprodução após falha de rede')
   mock.Scene='espera'
   await obs.waitForFunction(()=>!document.querySelector('#wait-music').paused)
   await obs.evaluate(()=>window.dispatchEvent(new CustomEvent('obsSourceActiveChanged',{detail:{active:false}})))

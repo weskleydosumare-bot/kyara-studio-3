@@ -1,11 +1,62 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 )
+
+func TestArchiveLookWaitsForLiveToEnd(t *testing.T) {
+	s, now := recoveryFixture(t)
+	s.captureID = "captura"
+	post := func(a Action, want int) []byte {
+		t.Helper()
+		b, err := json.Marshal(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest("POST", "/api/worker", bytes.NewReader(b))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Kyara", s.token)
+		w := httptest.NewRecorder()
+		s.handleWithClock(w, r, func() time.Time { return now })
+		if w.Code != want {
+			t.Errorf("ação %q: HTTP %d, esperado %d", a.Key, w.Code, want)
+		}
+		return w.Body.Bytes()
+	}
+	checkPreview := func(want string) {
+		t.Helper()
+		var state map[string]any
+		if err := json.Unmarshal(post(Action{}, 200), &state); err != nil {
+			t.Fatal(err)
+		}
+		if state["previewID"] != want {
+			t.Errorf("prévia informada ao motor: %v, esperado %q", state["previewID"], want)
+		}
+	}
+
+	// A captura pode começar depois que o motor iniciou a consulta ao portal.
+	checkPreview("")
+	batch := Action{Key: "archiveLook", Archive: lookArchiveFixture(now), Ack: true}
+	const preview = "0123456789abcdef0123456789abcdef"
+	post(Action{Key: "youtube", CaptureID: s.captureID, Reader: handle, PreviewID: preview, LiveVideo: "AB_cd-12345", Ack: true}, 204)
+	checkPreview(preview)
+	post(batch, 409)
+	if _, touched := s.status["archiveLook"]; touched || len(s.Results) != 0 {
+		t.Error("arquivo alterou a central durante a captura")
+	}
+	post(Action{Key: "youtube", CaptureID: s.captureID, ReleaseLive: true, Ack: true}, 204)
+	checkPreview("")
+	post(batch, 204)
+	if len(s.Results) != 7 {
+		t.Fatal("arquivo não foi retomado ao fim da live")
+	}
+}
 
 func lookArchiveFixture(now time.Time) []Result {
 	slot := Slot{"LOOK 23", "23:20", day(now.AddDate(0, 0, -1)), "Portal · Loterias", ""}

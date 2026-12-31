@@ -1,19 +1,55 @@
 <!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Kyara Studio • Central</title><link rel="stylesheet" href="/app.css"><link rel="icon" href="data:,"></head>
-<body><aside><div id="mark"></div><div class="subtitle">STUDIO 3.0</div><nav></nav>
-<div class="asidefoot"><a id="channel" target="_blank" rel="noreferrer">Abrir canal</a><button id="quit">Encerrar central</button></div></aside>
-<main><header><div><small id="date"></small><h1 id="title">Mesa de transmissão</h1></div><div class="right"><div id="clock"></div><button id="power" class="line">Pausar leitor</button></div></header>
+<body><aside>
+<div class="brand-row"><div><div id="mark"></div><div class="subtitle">STUDIO 3.0</div></div>
+<button id="menu-toggle" aria-expanded="false" aria-controls="navigation">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>Menu</button></div>
+<div id="navigation"><nav aria-label="Seções da central"></nav>
+<div class="asidefoot"><a id="channel" target="_blank" rel="noreferrer">Abrir canal<svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2" aria-hidden="true"><path d="M6 18L18 6M6 6h12v12"/></svg></a><button id="quit">Encerrar central</button></div></div></aside>
+<main><header><div><small id="date"></small><h1 id="title" tabindex="-1">Mesa de transmissão</h1></div><div class="right"><div id="clock"></div><button id="power" class="line" disabled>Pausar leitor</button></div></header>
 <div id="error" hidden></div>
 <section id="mesa">
 <div class="layout">
-<article class="preview"><div class="row"><h2><i></i> Prévia da saída</h2><a href="/tv" target="_blank">Tela cheia</a></div>
-<div class="viewport"><iframe title="Prévia da transmissão" src="/tv"></iframe></div>
-<div class="row switch"><span id="scene-label"></span><div id="modes"><button data-scene="auto">Automático</button><button data-scene="espera">Espera</button><button data-scene="resultados">Resultados</button></div></div></article>
-<article class="schedule"><div class="row"><h2>Agenda de hoje</h2><button data-go="agenda" class="link">Editar</button></div><div id="schedule"></div><div class="schedfoot" id="agendanote"></div></article>
+<article class="preview">
+ <div class="row desk-heading">
+  <h2><i></i>Prévia da saída</h2>
+  <a href="/tv" target="_blank" rel="noopener">Tela cheia <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg></a>
+ </div>
+ <div class="viewport"><iframe title="Prévia da transmissão" src="/tv"></iframe></div>
+ <div class="row switch">
+  <span id="scene-label" role="status">Aguardando central…</span>
+  <div id="modes" role="group" aria-label="Escolher cena">
+   <button data-scene="auto" disabled>Automático</button>
+   <button data-scene="espera" disabled>Espera</button>
+   <button data-scene="resultados" disabled>Resultados</button>
+  </div>
+ </div>
+</article>
+<article class="schedule">
+ <div class="row"><h2>Agenda de hoje</h2><button data-go="agenda" class="link">Editar</button></div>
+ <div class="desk-summary">
+  <small id="desk-total"></small>
+  <progress id="desk-progress" aria-labelledby="desk-total" value="0" max="1"></progress>
+ </div>
+ <div class="desk-filters" role="group" aria-label="Filtrar agenda da mesa">
+  <button data-desk-filter="all" aria-pressed="true">Todas</button>
+  <button data-desk-filter="partial" aria-pressed="false">Parciais</button>
+  <button data-desk-filter="future" aria-pressed="false">Próximas</button>
+ </div>
+ <div id="schedule"></div>
+ <div class="schedfoot" id="agendanote"></div>
+</article>
 </div>
 <div class="statuses" id="status"></div>
-<article class="try"><div><h2>Ensaio local</h2><p>Veja um exemplo sem enviar dados ao OBS ou ao histórico.</p></div><div class="buttons"><button data-try="espera">Espera</button><button data-try="resultados">Resultados</button><button data-try="bingo" class="gold">★ BINGO</button></div></article>
+<div class="desk-tools">
+<button id="desk-audio">
+ <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></svg>
+ <span>Áudio da espera<b id="desk-volume">Aguardando…</b></span>
+ <span aria-hidden="true">›</span>
+</button>
+<article class="try"><div><h2>Ensaio local</h2><p>Confira as cenas sem alterar a transmissão.</p></div><div class="buttons"><button data-try="espera">Espera</button><button data-try="resultados">Resultados</button><button data-try="bingo" class="gold">★ BINGO</button></div></article>
+</div>
 </section>
 <section id="midias" hidden>
  <div class="layout">
@@ -70,6 +106,28 @@
    </article>
   </div>
  </div>
+ <details id="media-profile">
+  <summary>Verificação dos arquivos do perfil</summary>
+ <article class="media-report">
+  <div>
+   <h2 id="media-summary" role="status">Aguardando a central…</h2>
+   <p>Este teste abre as imagens e lê o início dos vídeos e áudios em silêncio. A saída do OBS continua como está.</p>
+  </div>
+  <button class="primary" type="button" id="media-refresh" disabled>Verificar novamente</button>
+ </article>
+ <div class="media-layout">
+  <article>
+   <div class="row"><h2>Ilustrações do placar</h2><span id="media-total"></span></div>
+   <p id="media-origin"></p>
+   <div id="media-profile-gallery"></div>
+  </article>
+  <article>
+   <h2>Vídeo e áudio</h2>
+   <div id="media-files"></div>
+   <div class="buttons"><button data-go="ajustes">OBS e ajustes</button><button data-go="mobile">Android e visual</button></div>
+  </article>
+ </div>
+ </details>
 </section>
 <section id="homologacao" hidden>
   <article class="checks-head">
@@ -145,20 +203,140 @@
 <label>Rodada<select id="pick-round-filter"></select></label></div><div id="picks"></div></details></article>
 <details class="pick-details pick-history"><summary>Histórico de alterações</summary><div id="pick-history"></div></details>
 </div></div></section>
-<section id="agenda" hidden><div class="layout"><article><h2>Horários de divulgação</h2><p>A tela muda dez minutos antes do primeiro horário da dupla e volta à espera trinta minutos depois do último. Quando a live segue em apuração, o placar continua visível. O Rio segue os horários dos seis canais. A LOOK usa a grade de Goiás e os horários indicados nos títulos. Os horários sem anúncio aparecem como estimativa.</p><div id="list"></div></article>
-<article><h2>Ajustar uma rodada</h2><p>Use a mesma sigla do canal para substituir um horário. Ajustes manuais têm prioridade.</p>
-<form id="plan"><label>Dia<select id="which"></select></label><label>Sigla<input required maxlength="16" id="name" placeholder="Ex. PPT"></label><label>Divulgação<input id="hour" type="time" required></label><button class="primary">Salvar horário</button></form></article></div></section>
-<section id="resultados" hidden><div class="layout"><article><h2>Resultados do dia</h2><div id="review"></div><div id="history"></div></article><article>
-<h2>Conferência manual</h2><p>Publique uma posição que faltou ou corrija um número depois de conferir a fonte.</p>
-<form id="publish"><label>Rodada<select id="round" required></select></label>
-<label>Prêmio<select id="prize"></select></label><label>Número<input required id="value" inputmode="numeric" pattern="[0-9]{3,5}" maxlength="5" placeholder="0000"></label>
-<label class="check"><input type="checkbox" id="replace">Corrigir posição já publicada</label><button class="primary">Publicar resultado</button></form></article></div></section>
+<section id="agenda" hidden>
+ <div class="layout">
+  <article class="agenda-board">
+   <div class="row agenda-heading">
+    <h2>Horários de divulgação</h2>
+    <button id="agenda-new" class="link">+ Nova rodada</button>
+   </div>
+   <div class="agenda-days" role="group" aria-label="Dia da agenda">
+    <button id="agenda-today" aria-pressed="true">Hoje</button>
+    <button id="agenda-tomorrow" aria-pressed="false">Amanhã</button>
+   </div>
+   <div class="agenda-filters">
+    <label>
+     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+     <input type="search" id="agenda-search" aria-label="Buscar rodada ou horário" placeholder="Buscar rodada ou horário" autocomplete="off">
+    </label>
+    <select id="agenda-source" aria-label="Filtrar por origem">
+     <option value="">Todas as origens</option><option value="manual">Ajustes manuais</option>
+     <option value="announced">Canais</option><option value="estimate">Estimativas</option>
+    </select>
+   </div>
+   <div class="row agenda-count"><small id="agenda-count" role="status"></small><button id="agenda-clear" class="link" hidden>Limpar filtros</button></div>
+   <div id="list"></div>
+  </article>
+  <div class="agenda-side">
+   <article>
+    <div class="row"><h2 id="plan-title">Ajustar horário</h2><button id="plan-clear" class="link" hidden>Limpar</button></div>
+    <form id="plan" aria-labelledby="plan-title">
+     <label>Dia<select id="which" required></select></label>
+     <label>Rodada<input required maxlength="35" id="name" list="agenda-rounds" autocomplete="off" placeholder="Ex. PPT ou LOOK 09"></label>
+     <datalist id="agenda-rounds"></datalist>
+     <label>Divulgação em Brasília<input id="hour" type="time" required></label>
+     <p id="plan-state" role="status">Aguardando a agenda…</p>
+     <button type="button" id="plan-reload" hidden>Carregar horário atual</button>
+     <button id="plan-save" class="primary" disabled>Salvar horário</button>
+     <button id="plan-remove" type="button" class="line" hidden>Remover ajuste manual</button>
+    </form>
+    <button type="button" id="agenda-back" class="link">↑ Voltar à lista</button>
+   </article>
+   <details class="agenda-help">
+    <summary>Como funciona a agenda?</summary>
+    <p>O Rio usa os horários dos canais. A LOOK combina a grade de Goiás com os anúncios. Um ajuste manual tem prioridade até você removê-lo.</p>
+    <p>A preparação começa 10 minutos antes da primeira rodada da dupla. A espera retorna 30 minutos depois da última se o placar estiver completo. A apuração ao vivo pode estender esse prazo.</p>
+   </details>
+  </div>
+ </div>
+</section>
+<section id="resultados" hidden>
+<article id="pending-results" hidden>
+ <h2>Aguardando conferência <span id="pending-count"></span></h2>
+ <div id="review"></div>
+</article>
+<div class="layout">
+ <article class="result-browser">
+  <div class="row result-heading">
+   <h2>Resultados do dia</h2>
+   <button id="export-results" class="line" title="Baixar os resultados do filtro em CSV" disabled>Baixar CSV</button>
+  </div>
+  <div class="result-filters">
+   <label>Rodada<select id="result-round"></select></label>
+   <label>Buscar<input type="search" id="result-search" placeholder="Número, animal ou origem" autocomplete="off"></label>
+  </div>
+  <div class="row result-tools">
+   <p id="result-count" role="status"></p>
+   <div class="buttons"><button id="clear-results" class="link">Limpar filtros</button><button id="jump-publish" class="link">Conferência manual</button></div>
+  </div>
+  <div id="history"></div>
+ </article>
+ <article class="result-entry">
+  <h2>Conferência manual</h2>
+  <label class="result-round-field">Rodada<select id="round" form="publish" required></select></label>
+  <div id="result-progress" hidden>
+   <div class="row result-progress-head">
+    <p id="result-progress-label" role="status"></p>
+    <button id="result-next" class="link" disabled>Próxima posição livre</button>
+   </div>
+   <div id="result-positions" role="group" aria-label="Posições da rodada"></div>
+   <label class="check result-advance"><input type="checkbox" id="result-advance">Avançar após publicar</label>
+  </div>
+  <form id="publish">
+   <label>Prêmio<select id="prize"></select></label>
+   <label>Número<input required id="value" autocomplete="off" inputmode="numeric" pattern="[0-9]{3,5}" maxlength="5" placeholder="0000" aria-describedby="published-value"></label>
+   <p id="published-value" role="status"></p>
+   <label class="check"><input type="checkbox" id="replace" disabled>Corrigir posição já publicada</label>
+   <button class="primary">Publicar resultado</button>
+  </form>
+ </article>
+</div></section>
 <section id="acertos" hidden><article><h2>BINGO de hoje</h2><div id="hits"></div></article></section>
-<section id="leitor" hidden><div class="layout"><article><h2>Imagem da transmissão</h2><p>O leitor usa o quadro da transmissão. O recorte automático usa o vídeo inteiro. Ajuste apenas se houver bordas extras. A coleta do Rio e da LOOK aceita uma fonte válida por prêmio.</p>
-<div id="frame"><img id="video" hidden alt="Quadro da live"><div id="box" hidden></div><span id="noframe">Aguardando imagem da transmissão</span></div>
-<div class="buttons"><button id="crop" class="primary" disabled>Aplicar recorte</button><button id="resetcrop">Restaurar padrão</button></div>
-<p id="crop-channel" hidden>O canal alternativo usa o quadro completo. O recorte salvo será aplicado quando o canal preferencial voltar.</p>
-</article><article><h2>Motor de captura</h2><div id="health"></div><button id="retry">Reiniciar leitor</button><p>O histórico de instalação fica em motor.log na pasta do perfil da Kyara.</p></article></div></section>
+<section id="leitor" hidden>
+ <div class="layout">
+  <article class="reader-monitor">
+   <div class="row reader-head">
+    <h2>Imagem da transmissão</h2>
+    <span id="reader-badge"><i></i><span id="reader-signal">Aguardando</span></span>
+   </div>
+   <div class="row reader-source"><b id="reader-source"></b><small id="reader-resolution"></small></div>
+   <div class="reader-screen">
+    <div id="frame"><img id="video" hidden alt="Quadro da live"><div id="box" hidden></div><span id="noframe">Aguardando imagem da transmissão</span></div>
+   </div>
+   <p id="crop-channel" hidden>O canal alternativo usa o quadro completo. O recorte salvo será aplicado quando o canal preferencial voltar.</p>
+   <div class="row crop-heading"><h2>Área de leitura</h2><span id="crop-size"></span></div>
+   <p class="reader-help">Arraste no quadro ou ajuste os valores em porcentagem. Deixe pelo menos 3% de largura e altura.</p>
+   <fieldset class="crop-fields" disabled aria-label="Área de leitura em porcentagem">
+    <label>Esquerda<input id="crop-x" type="number" inputmode="decimal" min="0" max="97" step="0.1" value="0"></label>
+    <label>Topo<input id="crop-y" type="number" inputmode="decimal" min="0" max="97" step="0.1" value="0"></label>
+    <label>Largura<input id="crop-w" type="number" inputmode="decimal" min="3" max="100" step="0.1" value="100"></label>
+    <label>Altura<input id="crop-h" type="number" inputmode="decimal" min="3" max="100" step="0.1" value="100"></label>
+   </fieldset>
+   <p id="crop-state" role="status">Aguardando a central…</p>
+   <div class="buttons">
+    <button id="crop" class="primary" disabled>Aplicar recorte</button>
+    <button id="resetcrop" disabled>Restaurar padrão</button>
+    <button class="link" id="crop-cancel" hidden>Descartar edição</button>
+   </div>
+  </article>
+  <div class="reader-side">
+   <article>
+    <div class="row"><h2>Motor de captura</h2><button data-go="ajustes" class="link">Ajustes</button></div>
+    <div id="health"></div>
+    <button id="retry" class="line" disabled>Reiniciar leitor</button>
+   </article>
+   <article class="reader-log">
+    <div class="row"><h2>Última leitura</h2><button class="link" data-go="resultados">Resultados</button></div>
+    <p id="reader-last"></p><small id="reader-checked"></small>
+   </article>
+   <details class="reader-extra">
+    <summary>Diagnóstico detalhado</summary>
+    <div id="health-extra"></div>
+    <p>O histórico de instalação fica em motor.log na pasta do perfil da Kyara.</p>
+   </details>
+  </div>
+ </div>
+</section>
 <section id="guardian" hidden>
 <div class="guardian-top">
   <article class="guardian-federal"><div class="row"><h2>Federal de hoje</h2><span id="guardian-federal-hora"></span></div>
@@ -257,16 +435,31 @@
 <label class="check"><input type="checkbox" id="Remember">Lembrar senha neste perfil do Windows</label>
 <label class="check"><input type="checkbox" id="Launch">Abrir OBS automaticamente</label>
 <label class="check"><input type="checkbox" id="Switch">Alternar cenas da Kyara automaticamente</label>
-<label class="check"><input type="checkbox" id="Startup">Iniciar a Kyara com o Windows</label>
-<p>Ative o WebSocket no OBS. Ao conectar, a Kyara prepara e seleciona a cena adequada quando a troca automática está ligada. A Kyara não inicia a transmissão.</p><div id="obsstatus"></div><p id="media-status"></p>
+<label class="check"><input type="checkbox" id="Startup" aria-describedby="startup-note">Iniciar a Kyara com o Windows</label>
+<small id="startup-note" hidden>O ensaio local preserva a inicialização do Windows.</small>
+<p>Ative o WebSocket no OBS. Ao conectar, a Kyara prepara e seleciona a cena adequada quando a troca automática está ligada. A Kyara não inicia a transmissão.</p><div id="obsstatus"></div><p id="media-status"></p><button type="button" data-go="midias">Verificar mídias da saída</button>
 </article></div><button class="primary">Salvar configurações</button></form>
-<article id="music-card"><h2>Música da espera</h2>
-<p>Adicione uma faixa do seu computador. Quando ativada, ela toca em repetição na espera do OBS e pausa durante os resultados.</p>
+<article id="music-card" tabindex="-1">
+<div class="row"><h2>Música da espera</h2><button class="link" data-go="midias">Verificar mídias</button></div>
+<p>Escolha uma faixa local para a espera do OBS. Ela se repete até o início da apuração. Você pode ouvir uma prévia antes de ativar a faixa.</p>
 <div class="music-controls">
-<form id="music-upload"><label>Arquivo MP3 ou WAV · até 48 MB<input id="music-file" type="file" accept=".mp3,.wav,audio/mpeg,audio/wav" required></label><button class="primary" type="submit">Adicionar faixa</button></form>
-<form id="music-options"><p id="music-track" aria-live="polite">Nenhuma faixa adicionada</p>
+<form id="music-upload">
+ <label class="music-picker">
+  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+   <path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>
+  </svg>
+  <b id="music-filename">Escolher arquivo</b>
+  <small>MP3 ou WAV · até 48 MB</small>
+  <input id="music-file" type="file" accept=".mp3,.wav,audio/mpeg,audio/wav" aria-label="Escolher arquivo MP3 ou WAV" required disabled>
+ </label>
+ <button type="submit" disabled>Adicionar faixa</button>
+ <small>Uma nova faixa substitui a anterior e começa desativada.</small>
+</form>
+<form id="music-options">
+<div><p id="music-track" aria-live="polite">Nenhuma faixa adicionada</p><small id="music-info"></small></div>
 <label class="check"><input type="checkbox" id="music-enabled" disabled>Tocar na espera do OBS</label>
-<label>Volume <output id="music-volume-label" for="music-volume">25%</output><input id="music-volume" type="range" min="0" max="100" value="25" disabled></label>
+<label class="music-level">Volume <output id="music-volume-label" for="music-volume">25%</output><input id="music-volume" type="range" min="0" max="100" value="25" disabled></label>
+<div class="music-feedback"><p id="music-state" role="status"></p><button type="button" class="link" id="music-reload" hidden>Carregar ajustes atuais</button></div>
 <div class="buttons"><button class="primary" id="music-save" disabled>Salvar áudio</button><button type="button" id="music-listen" disabled>Ouvir aqui</button><button type="button" id="music-remove" disabled>Remover faixa</button></div>
 <audio id="music-preview" controls preload="none" hidden></audio>
 </form></div></article></section>

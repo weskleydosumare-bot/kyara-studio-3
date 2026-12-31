@@ -243,13 +243,13 @@ func interpretGuessText(text string, agenda []Slot, date string) (guessInterpret
 			}
 		}
 	}
-	var destination guessDestination
+	destinations := []guessDestination{{}}
 	section := ""
 	text = strings.ReplaceAll(strings.ReplaceAll(strings.TrimPrefix(text, "\ufeff"), "\r\n", "\n"), "\r", "\n")
 	for index, raw := range strings.Split(text, "\n") {
 		line := cleanGuessText(raw)
 		if line == "" {
-			destination = guessDestination{}
+			destinations = []guessDestination{{}}
 			section = ""
 			continue
 		}
@@ -308,29 +308,25 @@ func interpretGuessText(text string, agenda []Slot, date string) (guessInterpret
 		line = guessTimes.ReplaceAllString(line, " ")
 		line = guessGameWords.ReplaceAllString(line, " ")
 		line = strings.TrimSpace(guessFiller.ReplaceAllString(line, " "))
-		targets := []guessDestination{destination}
+		targets := destinations
 		if explicit != "" {
 			targets = []guessDestination{{Slot: strings.ToUpper(explicit)}}
 		} else if len(games) > 0 {
 			targets = nil
 			for _, game := range games {
-				targets = append(targets, guessDestination{Game: game})
+				targets = append(targets, guessDestination{Game: game, Time: clock})
 			}
 		} else if clock != "" {
-			targets = []guessDestination{{Game: destination.Game}}
-		}
-		for i := range targets {
-			if clock != "" {
-				targets[i].Time = clock
+			// O horário da linha vale para todos os jogos, sem alterar o cabeçalho.
+			targets = make([]guessDestination, len(destinations))
+			for i, destination := range destinations {
+				targets[i] = guessDestination{Game: destination.Game, Time: clock}
 			}
-		}
-		if explicit != "" {
-			targets[0].Time = ""
 		}
 		marks := guessModalities.FindAllStringIndex(line, -1)
 		if !guessDigit.MatchString(line) && !guessAnimalPattern.MatchString(line) {
 			if explicit != "" || len(games) > 0 || clock != "" {
-				destination = targets[0]
+				destinations = targets
 				section = ""
 			}
 			if len(marks) > 0 {
