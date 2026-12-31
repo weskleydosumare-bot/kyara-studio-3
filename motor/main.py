@@ -376,6 +376,26 @@ def voice():
     _,Whisper=preparar_voz()
     return Whisper(config.MODELO_WHISPER,device='cpu',compute_type='int8',cpu_threads=3)
 
+def spoken_prizes(text):
+    text=EXTENSO.sub(lambda m:NUMEROS_PT[m.group()],text)
+    # Datas e horários não podem fornecer o ano ou a hora como prêmio.
+    text=re.sub(r'\b\d{1,4}(?:\s*[/\.]\s*\d{1,4}){2}\b',';',text)
+    text=re.sub(r'\b\d{1,2}\s*[:h]\s*\d{2}(?::\d{2})?h?\b',';',text)
+    text=re.sub(r'(?<=\d)[.,](?=\d{3}\b)','',text)
+    text=re.sub(r'(?<=\d)\s*[-‐‑–—]\s*(?=\d)','-',text)
+    # O Whisper pode escrever "4-3-2-1" ou "um dois 3-4". Juntar somente
+    # algarismos isolados, sem aproveitar pedaços de intervalos ou datas.
+    text=re.sub(r'(?<!-)\b\d(?:-\d){3,4}\b(?!-)',lambda m:m[0].replace('-',''),text)
+    def join_mixed(match):
+        seq=match[0]
+        return re.sub(r'\D','',seq) if seq.count('-')==1 else seq
+    text=re.sub(r'(?<!-)\b\d(?:(?:-|[\s,]+)\d){3}\b(?!-)',join_mixed,text)
+    text=re.sub(r'\b\d+(?:-\d+)+\b',';',text)
+    values=set(re.findall(r'\b[0-9]{3,5}\b',text))
+    for seq in re.findall(r'\b\d{1,2}(?:[\s,]+\d{1,2}){1,3}\b',text):
+        values.add(re.sub('[^0-9]','',seq))
+    return values
+
 def speak(inp,out,stop,*,notify=None):
     global whisper
     if notify is None:notify=report
@@ -396,12 +416,7 @@ def speak(inp,out,stop,*,notify=None):
             if generic:
                 out.put((set(resultados(text,pattern,falado=True)),pts))
                 continue
-            text=EXTENSO.sub(lambda m:NUMEROS_PT[m.group()],text)
-            text=re.sub(r'(?<=\d)[.,](?=\d{3}\b)','',text)
-            values=set(re.findall(r'\b[0-9]{3,5}\b',text))
-            for seq in re.findall(r'\b\d{1,2}(?:[\s,]+\d{1,2}){1,3}\b',text):
-                values.add(re.sub('[^0-9]','',seq))
-            out.put((values,pts))
+            out.put((spoken_prizes(text),pts))
     except Exception as e:
         log.warning("Voz %s",type(e).__name__)
         notify('voice','Falha · OCR continua')

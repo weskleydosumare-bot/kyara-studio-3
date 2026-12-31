@@ -36,13 +36,34 @@ def run():
         def transcribe(self,block,**kwargs):
             assert len(block)==48000 and kwargs['language']=='pt'
             end.set()
-            return [type('Segment',(),{'text':'zero um nove quatro'})()],None
+            return [type('Segment',(),{'text':transcript})()],None
     main.whisper=MockVoice()
     main.state={'prefs':{'Voice':True}}
     main.report=lambda *args,**kwargs:None
-    q.put((np.zeros(48000,dtype=np.float32),1.5))
-    main.speak(q,out,end)
-    assert out.get_nowait()==({'0194'},1.5)
+    for transcript,expected in (
+        ('zero um nove quatro',{'0194'}),
+        ('4-3-2-1',{'4321'}),
+        ('prêmio 1, 4-3-2-1',{'4321'}),
+        ('prêmio 1: 4321',{'4321'}),
+        ('um dois 3-4',{'1234'}),
+        ('0 - 1 - 9 - 4',{'0194'}),
+        ('0, 0, 0, 7',{'0007'}),
+        ('doze trinta e quatro',{'1234'}),
+        ('1.234 e 096',{'1234','096'}),
+        ('23/12/2026 às 14:20',set()),
+        ('23.12.2026 e 23 / 12 / 2026',set()),
+        ('2026-12-23 e 23-12-2026',set()),
+        ('12h30, 15:40 e 21:35:10',set()),
+        ('12-34, 1234–5678 e 1-2',set()),
+        ('1-2, 3-4',set()),
+        ('1-2-3-4-5-6',set()),
+        ('23/12/2026 às 14:20, prêmio 4-3-2-1',{'4321'}),
+    ):
+        end.clear()
+        q.put((np.zeros(48000,dtype=np.float32),1.5))
+        main.speak(q,out,end)
+        actual=out.get_nowait()
+        assert actual==(expected,1.5),(transcript,actual)
     print('OK · OCR, voz simulada, zeros, janela, agenda, pipe e deduplicação')
 
 if __name__=='__main__':

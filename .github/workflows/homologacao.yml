@@ -75,7 +75,7 @@ jobs:
             python "checks/${test}_test.py"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
-      - name: Validar a DLL de voz e a inferência Whisper com silêncio
+      - name: Validar a DLL e conferir silêncio e fala em português com Whisper
         working-directory: motor
         run: python ../checks/validar_windows.py voz
       - name: Validar PaddleOCR nos seis canais e captura sem áudio
