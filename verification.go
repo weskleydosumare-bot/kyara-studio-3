@@ -258,25 +258,30 @@ func (s *Studio) verifyResults(now time.Time) verificationReport {
 	for _, date := range []string{day(now), oldest} {
 		d := verifyResultDay(now, date, schedule, results)
 		d.Changes = slices.Clone(v.Days[date].Changes)
+		addChange := func(before Result, kind, detail string) {
+			d.Changes = append(d.Changes, verificationIssue{Kind: kind, Round: before.Name, Prize: before.Prize, Detail: detail, At: now})
+		}
 		for key, before := range v.Baseline {
 			if before.Day != date {
 				continue
 			}
 			after, exists := current[key]
-			kind, detail := "", ""
 			if !exists {
-				kind, detail = "removido", "Um prêmio registrado na conferência anterior deixou de existir."
-			} else if after.Number != before.Number || after.Time != before.Time || after.Group != before.Group {
-				kind, detail = "alterado", "Um prêmio mudou desde a conferência anterior; confira se houve correção autorizada."
-			} else if strings.HasPrefix(before.Origin, "OCR") && !strings.HasPrefix(after.Origin, "OCR") {
-				kind, detail = "origem", "A posição perdeu o registro de publicação por OCR."
+				addChange(before, "removido", "Um prêmio registrado na conferência anterior deixou de existir.")
+				continue
 			}
-			if kind != "" {
-				d.Changes = append(d.Changes, verificationIssue{Kind: kind, Round: before.Name, Prize: before.Prize, Detail: detail, At: now})
+			if after.Number != before.Number || after.Time != before.Time || after.Group != before.Group {
+				addChange(before, "alterado", "Um prêmio mudou desde a conferência anterior. Confira se houve correção autorizada.")
+			}
+			if strings.HasPrefix(before.Origin, "OCR") && !strings.HasPrefix(after.Origin, "OCR") {
+				addChange(before, "origem", "A posição perdeu o registro de publicação por OCR.")
 			}
 		}
 		if len(d.Changes) > 80 {
 			d.Changes = d.Changes[len(d.Changes)-80:]
+		}
+		if len(d.Changes) > 0 {
+			d.State = "Atenção"
 		}
 		v.Days[date] = d
 		report.Days = append(report.Days, d)
