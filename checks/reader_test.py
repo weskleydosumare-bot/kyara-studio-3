@@ -351,8 +351,8 @@ def handoff_to_announced_video_while_old_live_continues():
             if active.is_set():current_probed.set()
             return Midia(current_id,(),title='PT 14:20 26/12/2026')
 
-    def play(media,preferred,item,reader,find,*,capture_id,preview_id):
-        observed.append(media.id)
+    def play(media,preferred,item,reader,find,*,capture_id,preview_id,accept_video=None):
+        observed.append((media.id,accept_video is not None))
         if media.id==next_id:raise EndTest
         active.set()
         if find([pt]) is not None or current_probed.wait(.15):
@@ -373,7 +373,7 @@ def handoff_to_announced_video_while_old_live_continues():
          patch.object(main.config,'INTERVALO_LIVE',0),patch.object(main.time,'time',lambda:main.slot_time(ptv)):
         try:main.live()
         except EndTest:pass
-    assert observed==[current_id,next_id],observed
+    assert observed==[(current_id,False),(next_id,True)],observed
 
 handoff_to_announced_video_while_old_live_continues()
 print('A dupla termina antes da troca para o próximo vídeo anunciado no mesmo canal')
@@ -877,3 +877,69 @@ def testar_recuperacao_no_canal_da_captura():
 
 testar_recuperacao_no_canal_da_captura()
 print('A queda preserva o vídeo da dupla incompleta e a preferência. A dupla concluída libera a próxima live do mesmo canal.')
+
+
+def testar_troca_sem_primeiro_quadro():
+    from copy import deepcopy
+    from types import SimpleNamespace
+    from stream_capture import url_do_video
+    class EndTest(BaseException):pass
+
+    preferred,reader=CHANNELS[5],CHANNELS[4]
+    old,bad,good='JB_0123-xyz','JB_4567-xyz','JB_7890-xyz'
+    route='https://www.youtube.com/'+reader+'/live'
+    slot=dict(Day=day,Name='COR',Time='21:30',Video=good,Source='Canal · '+reader)
+    for case in ('erro','sem quadro','quadro vencido'):
+        saved=dict(Video=old,Reader=reader,Day=day)
+        snapshot=dict(day=day,slots=[slot],captureID='cap',focus=None,pair=None,results=[],
+                      prefs=dict(Running=True,Channel=preferred,Voice=False,Crop=None),completedLive=saved)
+        original=deepcopy(snapshot)
+        clock=SimpleNamespace(now=0,time=time.time)
+        def advance(seconds):
+            clock.now+=seconds
+            if clock.now>40:raise EndTest
+        clock.sleep=advance
+        clock.monotonic=lambda:clock.now
+        queries,played,registered,read=[],[],[],[]
+        frame=object()
+
+        def resolve(address,*,parada,confirmar_fim=False):
+            queries.append((address,confirmar_fim))
+            if len(queries)>10 or (address==url_do_video(good) and confirmar_fim):raise EndTest
+            if address==route:return Midia(bad,(),title='COR 21:30 23/12/2026')
+            if address==url_do_video(good):return Midia(good,(),title='COR 21:30 23/12/2026')
+            raise ErroCaptura('Consulta indisponível')
+
+        def feed(media,video,audio,stop,*,finished,**kwargs):
+            played.append((media.id,clock.now))
+            if media.id==good:video.put((frame,0,clock.now))
+            elif case=='erro':raise ErroCaptura('Falha ao abrir')
+            elif case=='quadro vencido':video.put((object(),0,clock.now-9))
+            else:stop.wait(.05)
+            finished.set()
+
+        def report(key,value,**data):
+            if key=='youtube' and data.get('LiveVideo') and data.get('PreviewID'):
+                registered.append((data['LiveVideo'],data['Reader']))
+                snapshot.update(completedLive=None,resumeLive=dict(Video=data['LiveVideo'],Reader=reader,Day=day))
+            return True
+
+        def examine(image,*args,**kwargs):
+            read.append((image,registered[-1]))
+            return []
+
+        with patch.object(main,'state',snapshot),patch.object(main,'resolver',resolve), \
+             patch.object(main,'report',report),patch.object(main,'time',clock), \
+             patch.object(main,'uses_isolated_capture',return_value=True),patch('capture_worker.feed',feed), \
+             patch.object(main,'board',SimpleNamespace(read_all=examine),create=True),patch.object(main.log,'warning'):
+            try:main.live()
+            except EndTest:pass
+        assert played==[(bad,10),(good,15)],(case,played,queries)
+        assert set(registered)=={(good,reader)},(case,registered)
+        assert read==[(frame,(good,reader))],(case,read)
+        assert queries[-1]==(url_do_video(good),True),queries
+        for field in ('prefs','slots','results'):assert snapshot[field]==original[field]
+
+
+testar_troca_sem_primeiro_quadro()
+print('A troca de vídeo aguarda um quadro recente e entrega o primeiro quadro ao OCR.')

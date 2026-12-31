@@ -567,7 +567,7 @@ def save_preview(frame,capture_id,preview_id='',*,target=None):
         pass
     return False
 
-def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,preview_id=''):
+def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,preview_id='',accept_video=None):
     import detector
     global placar
     if capture_id is None:capture_id=state.get('captureID','')
@@ -591,6 +591,7 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
     strict=bool(slot and slot.get('OCRHeader'))
     label='Placar' if generic else 'Identificando quadro' if strict else slot['Name']
     registered=not preview_id
+    first_frame=None
     register_at=0
     live_rounds=[]
     tasks=[]
@@ -608,9 +609,24 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
         if enabled:tasks.append(threading.Thread(target=speak,args=(audio,words,stop),kwargs={'notify':notify},daemon=True))
         else:notify('voice','Desativada')
         for t in tasks:t.start()
-        while watching(channel,capture_id) and (not finished.is_set() or not video.empty()) and state['prefs']['Voice']==enabled:
+        while (watching(channel,capture_id) and state['prefs']['Voice']==enabled
+               and (first_frame is not None or not finished.is_set() or not video.empty())):
             progress()
             if not registered:
+                # Só trocar a sessão da central com vídeo recente. O primeiro
+                # quadro também vai ao OCR, mesmo se o registro precisar repetir.
+                if first_frame is not None and time.monotonic()-first_frame[2]>8:
+                    # Uma central indisponível não pode prender o último quadro
+                    # depois de o produtor encerrar.
+                    first_frame=None
+                    continue
+                if accept_video and first_frame is None:
+                    try:first_frame=video.get(timeout=.4)
+                    except queue.Empty:continue
+                    if time.monotonic()-first_frame[2]>8:
+                        first_frame=None
+                        continue
+                    if not accept_video():return
                 remaining=register_at-time.monotonic()
                 if remaining>0:
                     stop.wait(min(.25,remaining))
@@ -623,11 +639,15 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
                     register_at=time.monotonic()+1
                     continue
                 if not enabled:notify('voice','Desativada')
-            if find_replacement:
-                replacement=find_replacement(live_rounds)
-                if replacement:return replacement
-            try:frame,pts,at=video.get(timeout=.4)
-            except queue.Empty:continue
+            if first_frame is not None:
+                frame,pts,at=first_frame
+                first_frame=None
+            else:
+                if find_replacement:
+                    replacement=find_replacement(live_rounds)
+                    if replacement:return replacement
+                try:frame,pts,at=video.get(timeout=.4)
+                except queue.Empty:continue
             if not watching(channel,capture_id):break
             if time.monotonic()-at>8:continue
             heard=[]
@@ -872,15 +892,26 @@ def live():
                 playing=bool(current)
                 while current and current_capture():
                     media,slot,reader=current
-                    if not resume or media.id!=resume[1].id:attempts=0
-                    known_live[reader]=media.id
+                    candidate=resume is not None and media.id!=resume[1].id
+                    def accept_video():
+                        nonlocal candidate,attempts
+                        if not current_capture() or complete(slot):return False
+                        if recovering and not recovery_complete(reader,resume[1],state):return False
+                        candidate=False
+                        attempts=0
+                        known_live[reader]=media.id
+                        return True
+                    if not candidate:
+                        if not resume:attempts=0
+                        known_live[reader]=media.id
                     preview_id=uuid4().hex
                     capture_started=time.monotonic()
                     again=capture_started+config.INTERVALO_LIVE
                     searches={}
                     search_stop=threading.Event()
+                    finished=False
                     def find_replacement(confirmed=()):
-                        nonlocal again,attempts
+                        nonlocal again,attempts,finished
                         if not current_capture():return
                         if confirmed:attempts=0
                         today=state['day']
@@ -913,8 +944,9 @@ def live():
                                 and (item['Day'],item['Name'])==(slot['Day'],slot['Name'])):
                                 return source,item,c
                     try:
+                        options={'accept_video':accept_video} if candidate else {}
                         current=monitor(media,channel,slot,reader,
-                            find_replacement if slot else None,capture_id=capture_id,preview_id=preview_id)
+                            find_replacement if slot else None,capture_id=capture_id,preview_id=preview_id,**options)
                     except Exception as exc:
                         log.warning('Leitor interrompido · %s',type(exc).__name__)
                         current=None
@@ -922,8 +954,11 @@ def live():
                         search_stop.set()
                         for pending in searches.values():pending.cancel()
                     ended=time.monotonic()
+                    if candidate:
+                        # Sem quadro, manter a dupla concluída e o rodízio de rotas.
+                        break
                     if current and (not recovering or recovery_complete(reader,media,state) and not complete(current[1])):
-                        resume=None
+                        resume=(reader,media,slot) if finished else None
                         continue
                     # Os prêmios completos encerram a apuração. A transmissão
                     # pode seguir no ar; uma falha da captura ainda pede o mesmo vídeo.
