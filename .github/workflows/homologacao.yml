@@ -239,11 +239,15 @@ jobs:
           if [[ -z "$release_id" ]]; then
             gh release create "$tag" --draft --target "$revision" --title "Kyara Studio $version" \
               --notes "Atualização para Windows. [Homologação do executável](https://github.com/$GH_REPO/actions/runs/$WINDOWS_RUN)."
-            # O GitHub pode demorar alguns segundos para expor um release recém-criado pela API.
+            # Releases em rascunho podem não aparecer em /releases/tags.
+            # Aguarde a listagem incluir o rascunho recém-criado.
             release_id=
-            for attempt in {1..10}; do
-              if release_id=$(gh api "repos/$GH_REPO/releases/tags/$tag" --jq .id 2>/dev/null); then
-                break
+            for attempt in {1..30}; do
+              if fresh_releases=$(gh api "repos/$GH_REPO/releases?per_page=100" 2>/dev/null); then
+                release_id=$(jq -r --arg tag "$tag" '.[] | select(.tag_name == $tag) | .id' <<< "$fresh_releases")
+                if [[ "$release_id" =~ ^[1-9][0-9]*$ ]]; then
+                  break
+                fi
               fi
               sleep 2
             done
