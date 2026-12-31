@@ -15,7 +15,8 @@ AUDIO_BYTES=AUDIO_SAMPLES*4
 def feed(media,video,audio,stop,*,com_audio,finished,notify,preview_file=None,preview=None):
     import config,numpy as np
     from stream_capture import (
-        encerrar_processo, entrada_hls, iniciar_processo, retirar_processo, suporta_repetir_segmento,
+        TEMPO_PRIMEIRO_QUADRO, TEMPO_SEM_VIDEO, encerrar_processo, entrada_hls,
+        iniciar_processo, retirar_processo, suporta_repetir_segmento,
     )
     repetir_segmento = (
         not media.local and any(entrada_hls(entrada) for entrada in media.entradas)
@@ -53,7 +54,16 @@ def feed(media,video,audio,stop,*,com_audio,finished,notify,preview_file=None,pr
         if memory is None:
             if not stop.is_set():notify('youtube','Captura indisponível · nova tentativa')
             return
+        # A vigilância do FFmpeg fica no filho. Se o próprio filho travar,
+        # só o avanço do vídeo na memória compartilhada comprova progresso.
+        limite = TEMPO_SEM_VIDEO + 2
+        if com_audio and len(media.entradas) > 1:
+            # feed_local pode reabrir apenas a faixa de vídeo.
+            limite += TEMPO_PRIMEIRO_QUADRO
+        prazo = time.monotonic() + limite
         while not stop.is_set():
+            # Consulte antes de ler para ainda entregar o último quadro íntegro.
+            saiu = process.poll() is not None
             values=VIDEO.unpack_from(memory.buf)
             seq,h,w,c,slot,pts,at,count,ended=values
             if count>last_video and not seq%2:
@@ -66,6 +76,7 @@ def feed(media,video,audio,stop,*,com_audio,finished,notify,preview_file=None,pr
                         except queue.Empty:pass
                     video.put((frame,pts,at))
                     last_video=count
+                    prazo = time.monotonic() + limite
             aseq=U64.unpack_from(memory.buf,56)[0]
             if com_audio and not aseq%2:
                 blocks=[]
@@ -79,7 +90,12 @@ def feed(media,video,audio,stop,*,com_audio,finished,notify,preview_file=None,pr
                     for number,block,pts in sorted(blocks,key=lambda b:b[0]):
                         if not audio.full():audio.put((block,pts))
                         last_audio=number
-            if (ended or process.poll() is not None) and last_video>=count:break
+            # Se o filho saiu entre a gravação do contador e a confirmação
+            # (sequência ímpar), o quadro parcial nunca ficará disponível.
+            if ended or saiu:break
+            if time.monotonic() >= prazo:
+                notify('youtube','Captura sem novos quadros · reconectando')
+                break
             stop.wait(.025)
     finally:
         try:

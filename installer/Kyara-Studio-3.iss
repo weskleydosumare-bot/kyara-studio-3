@@ -1,5 +1,5 @@
 ﻿#ifndef KyaraVersion
-  #define KyaraVersion "3.0.7"
+  #define KyaraVersion "3.0.9"
 #endif
 #define KyaraName "Kyara Studio 3"
 #define KyaraExe "Kyara-Studio-3.exe"
