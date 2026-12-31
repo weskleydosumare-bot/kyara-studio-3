@@ -239,6 +239,22 @@ async function test(){
   assert.equal(verification.GraceMinutes,15)
   assert.equal(verification.IntervalSeconds,60)
   assert.equal(verification.Days.length,2)
+  const recoveryPath='**/api/guardian/automacao'
+  const verificationPath='**/api/guardian/resultados'
+  await page.route(recoveryPath,route=>route.fulfill({status:503}))
+  await page.route(verificationPath,route=>route.fulfill({json:{
+   ...verification,At:new Date(Date.now()-3*60_000).toISOString()
+  }}))
+  await page.reload()
+  await page.locator('#guardian-componentes').getByText('Modo manual').waitFor()
+  await page.locator('#guardian-recovery-status').getByText(/Recuperação indisponível/).waitFor()
+  await page.locator('#guardian-resultados-status').getByText(/Conferência desatualizada/).waitFor()
+  assert.equal(await page.locator('#guardian-resultados > .guardian-row').count(),2)
+  await page.unroute(recoveryPath)
+  await page.unroute(verificationPath)
+  await page.locator('#guardian-resultados-status').getByText(/Última conferência/).waitFor({timeout:12000})
+  await page.locator('#guardian-recovery-status').getByText('Ensaio local; recuperação suspensa').waitFor()
+  console.log('Guardian · exibe conferência antiga e retoma as consultas após falha isolada')
   const getProof=route=>route.fulfill({json:[{
    SHA256:'a'.repeat(64),At:initial.Now,Scene:'Kyara 3 | Resultados',Recording:false,Streaming:false,
    Rounds:[{Name:'PTV',Time:'16:20',Prizes:[{Origin:'OCR',Reader:'@canal',ReadAt:initial.Now}]},

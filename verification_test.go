@@ -143,6 +143,36 @@ func TestVerificacaoPersistenciaViradaERegressoes(t *testing.T) {
 	}
 }
 
+func TestVerificacaoRegistraCorrecaoEPerdaDeOrigemOCR(t *testing.T) {
+	now := time.Date(2026, 12, 31, 8, 0, 0, 0, zone)
+	slot := Slot{"LOOK 07", "07:20", day(now), "Canal", ""}
+	rows := verificationFixture(slot)
+	rows[5].Number = "7281"
+	rows[5].Group = group(rows[5].Number)
+	s := &Studio{dir: t.TempDir(), Data: Data{Schedule: []Slot{slot}, Results: rows}}
+	s.verifyResults(now)
+	later := now.Add(time.Minute)
+	corrected := Result{Slot: slot, Prize: 6, Number: "7280", Origin: "Conferência manual"}
+	if changed, err := s.record(corrected, later, true); err != nil || !changed {
+		t.Fatal("correção não registrada", err)
+	}
+	report := s.verifyResults(later).Days[0]
+	if report.State != "Atenção" || len(report.Issues) != 0 || report.Missing != 0 || report.OCRCount != 6 {
+		t.Fatal("a conferência precisa sinalizar a mudança mesmo com a rodada completa", report)
+	}
+	changes := report.Changes
+	if len(changes) != 2 || changes[0].Kind != "alterado" || changes[1].Kind != "origem" ||
+		changes[0].Prize != 6 || changes[1].Prize != 6 {
+		t.Fatal("a correção e a perda da origem OCR precisam ser registradas", changes)
+	}
+	restarted := &Studio{dir: s.dir, Data: s.Data}
+	restarted.verification.load(filepath.Join(s.dir, "guardian-resultados.json"))
+	check := restarted.verifyResults(later.Add(time.Minute)).Days[0]
+	if len(check.Changes) != 2 || check.State != "Atenção" {
+		t.Fatal("registros perdidos ou repetidos após reiniciar", check)
+	}
+}
+
 func TestVerificacaoPreservaHistoricoCorrompido(t *testing.T) {
 	s := &Studio{dir: t.TempDir()}
 	path := filepath.Join(s.dir, "guardian-resultados.json")

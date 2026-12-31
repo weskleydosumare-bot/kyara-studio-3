@@ -79,21 +79,39 @@ async function refreshGuardian(){
  if (refreshPending) return refreshPending
  refreshPending=(async()=>{
   try {
-   ;[latestReport,latestVerification,latestRecovery]=await Promise.all([
+   const [report,audit,recovery,captures]=await Promise.allSettled([
     localRequest('/api/guardian',{signal:AbortSignal.timeout(6000)}),
     localRequest('/api/guardian/resultados',{signal:AbortSignal.timeout(6000)}),
-    localRequest('/api/guardian/automacao',{signal:AbortSignal.timeout(6000)})
+    localRequest('/api/guardian/automacao',{signal:AbortSignal.timeout(6000)}),
+    localRequest('/api/guardian/programa',{signal:AbortSignal.timeout(4000)})
    ])
-   renderGuardian(latestReport)
-   try {
-    latestCaptures=await localRequest('/api/guardian/programa',{signal:AbortSignal.timeout(4000)})
+   if(report.status==='fulfilled'){
+    latestReport=report.value
+    renderGuardian(latestReport)
+   }else{
+    $('#guardian-conexao').textContent='Diagnóstico indisponível. A consulta será repetida.'
+   }
+   if(audit.status==='fulfilled'){
+    latestVerification=audit.value
+    renderVerification(latestVerification)
+   }else{
+    $('#guardian-resultados-status').textContent='Conferência indisponível. A consulta será repetida.'
+   }
+   if(!recoveryPending){
+    if(recovery.status==='fulfilled'){
+     latestRecovery=recovery.value
+     renderRecovery(latestRecovery)
+    }else{
+     $('#guardian-recovery-status').textContent='Recuperação indisponível. A consulta será repetida.'
+    }
+   }
+   if(captures.status==='fulfilled'){
+    latestCaptures=captures.value
     renderCaptures(latestCaptures)
-   } catch {
+   }else{
     latestCaptures=[]
     html($('#program-history'),placeholder('Capturas indisponíveis. A consulta será repetida.'))
    }
-   renderVerification(latestVerification)
-   if(!recoveryPending)renderRecovery(latestRecovery)
   } catch(e) {
    $('#guardian-conexao').textContent=e.message
   } finally {
@@ -155,8 +173,12 @@ $('#guardian-recover').onclick=()=>recoveryAction('recuperar',{})
 
 function renderVerification(report){
  const days=report.Days||[]
+ const age=Math.abs(Date.now()-Date.parse(report.At))
+ const stale=!Number.isFinite(age)||age>2*report.IntervalSeconds*1000
+ const lastCheck=Number.isFinite(age)?' · '+timestamp(report.At):''
  $('#guardian-resultados-status').textContent=report.StorageError || (days.length
-  ? 'Última conferência · '+timestamp(report.At)+' · verificação automática a cada '+report.IntervalSeconds+' segundos.'
+  ? (stale?'Conferência desatualizada':'Última conferência')+lastCheck
+    +(stale?' · aguardando nova leitura.':' · verificação automática a cada '+report.IntervalSeconds+' segundos.')
   : 'Aguardando a primeira conferência automática.')
  html($('#guardian-resultados'),days.map(day=>{
   const incomplete=day.Slots.filter(slot=>slot.State==='Incompleta')
