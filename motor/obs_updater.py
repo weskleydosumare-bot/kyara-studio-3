@@ -64,6 +64,7 @@ def abrir_obs():
 
 SCENES={'espera':'Kyara 3 | Espera','resultados':'Kyara 3 | Resultados'}
 OBS_REQUEST_TIMEOUT=8
+OBS_IDENTIFY_RETRY=15
 
 def program_name(client):
     response=client.get_current_program_scene()
@@ -74,9 +75,12 @@ class StudioOBS:
     def __init__(self,url):
         self.url=url
         self.client=None
+        self.key=None
         self.program=None
         self.previous=None
         self.next_launch=0
+        self.identify_retry_at=0
+        self.identify_problem=''
         self.last_problem=None
         self.receipt=""
         self.checked=0
@@ -120,18 +124,23 @@ class StudioOBS:
 
     def sync(self,info):
         from obsws_python import ReqClient
+        from obsws_python.error import OBSSDKError
         cfg=info['prefs']
         if not cfg['Running']:
             self.close()
+            self.identify_retry_at=0
             return 'Pausado'
         if not cfg['Launch']:
             self.next_launch=0
-        key=cfg['Port'],cfg['Source'],info['password']
+        key=cfg['Port'],cfg['Source'],info['password'] or config.OBS_SENHA
+        if self.key==key and time.monotonic()<self.identify_retry_at:
+            return self.identify_problem
         try:
             if not self.client or self.key!=key:
                 self.close()
                 self.key=key
-                self.client=ReqClient(host='127.0.0.1',port=key[0],password=key[2] or config.OBS_SENHA,
+                self.identify_retry_at=0
+                self.client=ReqClient(host='127.0.0.1',port=key[0],password=key[2],
                                       timeout=OBS_REQUEST_TIMEOUT)
                 self.prepare(key[1])
             c=self.client
@@ -172,9 +181,16 @@ class StudioOBS:
             self.close()
             return str(ex)
         except Exception as ex:
-            if 'no password provided' in str(ex):
-                self.close()
-                return 'Informe a senha em OBS e ajustes'
+            identify_problem=''
+            if self.client is None and isinstance(ex,OBSSDKError):
+                message=str(ex)
+                if 'no password provided' in message:
+                    identify_problem='Informe a senha em OBS e ajustes'
+                elif message.startswith('failed to identify client with the server'):
+                    identify_problem='Falha na identificação do OBS · confira a senha'
+                if identify_problem:
+                    self.identify_problem=identify_problem
+                    self.identify_retry_at=time.monotonic()+OBS_IDENTIFY_RETRY
             if isinstance(ex,ConnectionRefusedError) and cfg['Launch'] and time.monotonic()>=self.next_launch:
                 self.next_launch=time.monotonic()+15
                 try:abrir_obs()
@@ -194,6 +210,8 @@ class StudioOBS:
             if failure!=self.last_problem:
                 LOG.warning('OBS · %s · código %s · %s',*failure)
                 self.last_problem=failure
-            problem='Verifique as fontes do OBS' if self.client else 'Aguardando OBS · confira porta e senha'
+            problem=identify_problem or (
+                'Verifique as fontes do OBS' if self.client else 'Aguardando OBS · confira porta e senha'
+            )
             self.close()
             return problem
