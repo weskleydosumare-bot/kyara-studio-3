@@ -28,6 +28,11 @@ FIM_LIVE = re.compile(
     r"(?:evento|transmiss[aã]o) ao vivo (?:terminou|foi encerrad[oa])",
     re.IGNORECASE,
 )
+ACESSO_RESTRITO = re.compile(
+    r"\b(?:http(?:\s+(?:error|status(?:\s+code)?))?[\s:]+(?:403|429)|"
+    r"too many requests|sign in|not a bot|fa[çc]a login)\b",
+    re.IGNORECASE,
+)
 
 
 class ErroCaptura(RuntimeError):
@@ -36,6 +41,10 @@ class ErroCaptura(RuntimeError):
 
 class TempoConsultaYouTube(ErroCaptura):
     pass
+
+
+class ConsultaYouTubeRestrita(ErroCaptura):
+    """A fonte recusou acesso ao vídeo."""
 
 
 class SinalDeVideoPerdido(ErroCaptura):
@@ -176,13 +185,13 @@ def resolver(url, *, so_live=True, parada=None, confirmar_fim=False):
     if proc is None:
         return None
     if proc.returncode:
+        erro_texto = proc.stderr.lower()
+        if ACESSO_RESTRITO.search(erro_texto):
+            raise ConsultaYouTubeRestrita("O YouTube restringiu esta consulta. Confira se a live é pública e abre normalmente.")
         if so_live and confirmar_fim and FIM_LIVE.search(proc.stderr):
             raise TransmissaoEncerrada("A live foi encerrada na fonte.")
         if so_live and SEM_LIVE.search(proc.stderr):
             return None
-        erro_texto = proc.stderr.lower()
-        if any(s in erro_texto for s in ("403", "sign in", "not a bot", "faça login")):
-            raise ErroCaptura("O YouTube restringiu esta consulta. Confira se a live é pública e abre normalmente.")
         if any(s in erro_texto for s in ("timed out", "timeout", "tempo limite")):
             raise TempoConsultaYouTube("A conexão com o YouTube excedeu o tempo limite.")
         if "no module named yt_dlp" in erro_texto:

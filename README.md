@@ -112,6 +112,8 @@ ffmpeg -i video.mp4 -map 0:v:0 -an -vf "scale=624:768:force_original_aspect_rati
 
 Em **Leitor da live**, **Ao vivo** indica que a sessão atual tem uma imagem recente. Se o quadro faltar ou atingir dez segundos, a central indica **Prévia indisponível** enquanto aguarda outro quadro. A imagem e o aviso voltam automaticamente quando o vídeo retorna. O placar e a leitura do OCR continuam independentes da prévia.
 
+Se o YouTube negar acesso ou limitar consultas, o Leitor mostra **Consulta ao YouTube restrita**. O canal afetado recebe novas tentativas após 15, 30 e até 60 segundos. O intervalo vale na busca e na retomada, com o vídeo em recuperação preservado.
+
 O campo **Última conferência do OCR** registra as posições aceitas na live ou na gravação. A central compara os resultados com os portais do Rio e da LOOK, inclusive quando o OCR publicou primeiro. Uma divergência fica em revisão e preserva o resultado exibido. O motor faz novas tentativas após falhas transitórias. Quando a opção de abrir o OBS está ativa, o leitor volta a tentar abri-lo quando a conexão local é recusada.
 
 No Canal Felicidade, o leitor identifica a data no quadro e distingue as tabelas do Rio e da LOOK quando se alternam no mesmo espaço. No Bom Palpite, quando falta o horário na tabela, o leitor exige um anúncio datado para a mesma rodada, o mesmo horário e o cabeçalho da praça. O recorte manual fica restrito ao canal preferencial. Quando faltam posições, o leitor também verifica o quadro completo e ignora posições ambíguas.
