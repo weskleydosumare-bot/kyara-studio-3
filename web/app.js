@@ -1,16 +1,17 @@
-import {$,esc,brand,guess,state,face,html,bingoSound,waitingVideo} from './core.js'
+import {$,esc,brand,state,html,bingoSound,waitingVideo} from './core.js'
 import {enterMaintenance,renderMaintenance,prepareSample} from './guardian.js'
 import {attachReader,renderReader,enterReader,hasReaderFrame,readerHealth} from './reader.js'
 import {attachDesk,renderDesk} from './desk.js'
 import {attachAgenda,renderAgenda} from './agenda.js'
 import {attachResults,renderResults} from './results.js'
 import {attachPicks,renderPicks} from './palpites.js'
+import {showHits} from './acertos.js'
 import {attachMusic,renderMusic,pauseLocalMusic} from './music.js'
 import {attachMobile,renderMobile,enterMobile} from './mobile.js'
 import {attachChecks,renderCheckStatus} from './homologacao.js'
 import {attachMedia,renderMedia,pauseMedia} from './midias.js'
 import {showMediaCheck} from './verificar-midias.js'
-const tabs={mesa:['Mesa de transmissão','M3 4h18v13H3z M8 21h8M12 17v4M10 8l5 3-5 3z'],agenda:['Agenda','M4 5h16v16H4zM4 10h16M8 3v4M16 3v4M8 14h2M14 14h2M8 17h2'],palpites:['Meus palpites','M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z'],resultados:['Resultados','M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1'],acertos:['BINGO','M6 3h12v6a6 6 0 1 1-12 0zM6 5H2v2q0 5 5 5M18 5h4v2q0 5-5 5M12 15v5M8 21h8'],leitor:['Leitor da live','M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6M3 12h18'],ajustes:['OBS e ajustes','M3 6h6m4 0h8M3 17h10m4 0h4M9 3h4v6H9zM13 14h4v6h-4z'],guardian:['Kyara Guardian','M12 2l8 4v5c0 5-4 8-8 11-4-3-8-6-8-11V6zM8 12l3 3 5-6'],midias:['Analisar mídias','M3 4h18v16H3zM3 16l5-5 4 4 3-3 6 6M16 8h1'],mobile:['Android e visual','M7 2h10v20H7z M10 18h4'],atualizacao:['Atualização','M4 12a8 8 0 1 1 3 6M4 4v8h7']}
+const tabs={mesa:['Mesa de transmissão','M3 4h18v13H3z M8 21h8M12 17v4M10 8l5 3-5 3z'],agenda:['Agenda','M4 5h16v16H4zM4 10h16M8 3v4M16 3v4M8 14h2M14 14h2M8 17h2'],palpites:['Meus palpites','M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z'],resultados:['Resultados','M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1'],acertos:['BINGO e acertos','M6 3h12v6a6 6 0 1 1-12 0zM6 5H2v2q0 5 5 5M18 5h4v2q0 5-5 5M12 15v5M8 21h8'],leitor:['Leitor da live','M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6M3 12h18'],ajustes:['OBS e ajustes','M3 6h6m4 0h8M3 17h10m4 0h4M9 3h4v6H9zM13 14h4v6h-4z'],guardian:['Kyara Guardian','M12 2l8 4v5c0 5-4 8-8 11-4-3-8-6-8-11V6zM8 12l3 3 5-6'],midias:['Analisar mídias','M3 4h18v16H3zM3 16l5-5 4 4 3-3 6 6M16 8h1'],mobile:['Android e visual','M7 2h10v20H7z M10 18h4'],atualizacao:['Atualização','M4 12a8 8 0 1 1 3 6M4 4v8h7']}
 tabs.homologacao=['Homologação','M9 4H5v17h14V4h-4M9 3h6v4H9z M8 14l3 3 5-6']
 const icon=k=>`<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="${tabs[k][1]}"/></svg>`
 $('#mark').innerHTML=brand
@@ -31,7 +32,7 @@ document.addEventListener('click',e=>{
  if(menu.getAttribute('aria-expanded')==='true'&&!e.target.closest('aside'))toggleMenu(false)
 })
 
-let z,timer,tab='mesa',lastRequest=0,changingChannel=false
+let z,timer,tab='mesa',lastRequest=0,changingChannel=false,prefsDirty=false
 function toast(t){clearTimeout(timer);$('#toast').textContent=t;$('#toast').hidden=false;timer=setTimeout(()=>$('#toast').hidden=true,4500)}
 function go(page,navigate=false){
  if(!Object.hasOwn(tabs,page))page='mesa'
@@ -51,14 +52,20 @@ function go(page,navigate=false){
  if(navigate&&location.hash!=='#'+page)history.pushState(null,'','#'+page)
  if(navigate)$('#title').focus({preventScroll:true})
  window.scrollTo(0,0)
- if(z&&entering&&page=='ajustes')settings()
- if(z)renderSignal()
+ if(z&&entering&&page=='ajustes'&&!prefsDirty)settings()
+ if(z){renderSignal();renderAlert()}
+ if(page==='acertos')showHits()
  if(page==='agenda'&&z)renderAgenda(z,disconnected)
  enterMaintenance(page)
  enterMobile(page==='mobile')
  if(!z&&page==='midias')renderMedia({})
  if(!z&&page==='homologacao')renderCheckStatus(null)
  updateMediaCheck()
+}
+function setPrefsDirty(value){
+ prefsDirty=value
+ $('#discard-prefs').hidden=!value
+ $('#prefs-status').textContent=value?'Alterações pendentes':''
 }
 function settings(){
  const s=z.Settings
@@ -69,6 +76,8 @@ function settings(){
  $('#Startup').disabled=manual
  $('#startup-note').hidden=!manual
  for(const id of ['Launch','Switch','Alert','Voice','Remember','Startup'])$('#'+id).checked=s[id]
+ $('#pwd').value=''
+ setPrefsDirty(false)
 }
 async function request(load,message='',timeoutMessage=''){
  const v=++lastRequest
@@ -89,7 +98,6 @@ function options(id,contents){
  const el=$(id),v=el.value;html(el,contents)
  if([...el.options].some(o=>o.value==v))el.value=v
 }
-const empty=t=>`<p class="empty">${t}</p>`
 let disconnected=false
 function channelLabel(){
  if(disconnected)return 'Central desconectada'
@@ -109,6 +117,17 @@ function status(key,name,page){
  let style=/^Pronto|^Conectado|^Ao vivo|^Ouvindo|^\d/.test(t)?'ok':/Falha|Verifique|Prévia indisponível|Central desconectada|Consulta ao YouTube restrita/.test(t)?'fail':''
  return `<button data-go="${page}" class="st ${style}"><span><i></i>${name}</span><b>${esc(t)}</b></button>`
 }
+function renderAlert(){
+ if(disconnected)return
+ const {Pending,Conflict,Status}=z
+ const review=Pending.length>0&&tab!=='resultados'
+ const failure=Status.engine.startsWith('Falha')
+ $('#error').hidden=!Conflict&&!review&&!failure
+ const message=Conflict||(review
+  ? (Pending.length===1?'1 posição aguarda':Pending.length+' posições aguardam')+' conferência.'
+  : failure?Status.engine+' · consulte Leitor da live.':'')
+ html($('#error'),esc(message)+(review?' <button data-go="resultados" class="link">Conferir resultados</button>':''))
+}
 function render(data){
  const init=!z
  z=data
@@ -120,15 +139,14 @@ function render(data){
  renderPicks(data)
  renderMusic(data)
  renderMobile(data)
+ $('#version').textContent=z.Version
  $('#date').textContent=new Date(z.Now).toLocaleDateString('pt-BR',{weekday:'long',day:'numeric',month:'long',timeZone:'America/Fortaleza'})
  $('#clock').textContent=z.Clock+'  •  BRT'
  renderDesk(z,false)
- $('#error').hidden=!z.Pending.length&&!z.Conflict&&!z.Status.engine.startsWith('Falha')
- $('#error').textContent=z.Conflict||(z.Pending.length?(z.Pending.length===1?'1 posição aguarda':z.Pending.length+' posições aguardam')+' conferência em Resultados.':z.Status.engine+' · consulte Leitor da live.')
+ renderAlert()
  html($('#channels'),z.Channels.map((c,i)=>`<div class="listitem"><a target="_blank" rel="noreferrer" href="https://www.youtube.com/${encodeURI(c)}/streams">${esc(c)}</a><small>${esc(z.Status['channel'+i]||'Aguardando')}</small></div>`).join(''))
  if(tab==='agenda')renderAgenda(z,false)
  renderResults(z)
- html($('#hits'),z.Hits.filter(h=>h.Bingo&&h.Result.Prize===1).map(({Guess:g,Result:r})=>`<div class="listitem">${face(r.Group)}<strong>★ BINGO</strong> ${g.Kind} · ${guess(g)}<small>${esc(r.Name)} · ${r.Prize}º · ${r.Number}</small></div>`).join('')||empty('Nenhum BINGO no 1º prêmio hoje.'))
  renderSignal()
  $('#obsstatus').textContent=z.Status.obs
  const clip=waitingVideo(z)
@@ -167,7 +185,7 @@ async function poll(){
     if(tab==='agenda')renderAgenda(z,true)
    }
    $('#error').hidden=false
-   $('#error').textContent='Central desconectada. Abra a Kyara Studio para reconectar.'
+   html($('#error'),'Central desconectada. Abra a Kyara Studio para reconectar.')
   }
  }finally{setTimeout(poll,1200)}
 }
@@ -201,11 +219,20 @@ $('#handle').onchange=async e=>{
   changingChannel=select.disabled=false
  }
 }
+$('#prefs').oninput=e=>{if(e.target.id!=='handle')setPrefsDirty(true)}
+$('#discard-prefs').onclick=settings
 $('#prefs').onsubmit=async e=>{
  e.preventDefault()
  const Settings={Port:+$('#port').value,Source:$('#source').value}
  for(let k of ['Launch','Switch','Voice','Alert','Remember','Startup'])Settings[k]=$('#'+k).checked
- if(await send('settings',{Settings,Password:$('#pwd').value},'Configurações salvas'))$('#pwd').value=''
+ const form=e.currentTarget
+ form.inert=true
+ try{
+  if(await send('settings',{Settings,Password:$('#pwd').value},'Configurações salvas')){
+   $('#pwd').value=''
+   setPrefsDirty(false)
+  }
+ }finally{form.inert=false}
 }
 $('#sound').onclick=()=>new Audio(bingoSound(z?.Visual)).play().catch(()=>toast('Confira o alerta em Analisar mídias e a permissão de áudio.'))
 $('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(location.origin+'/tv');toast('Endereço copiado')}catch{prompt('Endereço da saída',location.origin+'/tv')}}

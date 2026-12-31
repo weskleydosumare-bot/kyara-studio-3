@@ -537,6 +537,29 @@ class OCRTests(unittest.TestCase):
         del rows[6]
         self.assertFalse(list(check.video(rows,4)))
 
+    def test_late_voice_requires_the_same_number_at_the_same_position(self):
+        for name in ("PPT", "LOOK 11", "FEDERAL"):
+            for current in ({1:("4321",.99)}, {1:("4321",.84)}, {2:("4321",.84)}):
+                with self.subTest(name=name,current=current):
+                    check=Verify(name)
+                    self.assertFalse(list(check.video({1:("1432",.84)},1)))
+                    hits=list(check.video(current,2))
+                    self.assertFalse(list(check.speech({"1432"},1.5)))
+                    hits.extend(check.speech({"4321"},1.5))
+                    self.assertEqual([(i,n) for i,n,_ in hits],[(next(iter(current)),"4321")])
+
+    def test_late_voice_cannot_confirm_an_outdated_sixth_prize(self):
+        first={i:(n,.99) for i,n in enumerate(('8230','7369','8941','0570','6896'),1)}
+        updated={**first,5:('6897',.99)}
+        for current in (updated,{**updated,6:('2007',.85)}):
+            with self.subTest(current=current):
+                check=Verify(RIO['Name'])
+                self.assertEqual(len(list(check.video({**first,6:('2006',.85)},0))),5)
+                self.assertEqual(list(check.video(current,1)),[(5,'6897','OCR')])
+                self.assertFalse(list(check.speech({'2006'},0)))
+                if 6 in current:
+                    self.assertEqual(list(check.speech({'2007'},1)),[(6,'2007','OCR + voz')])
+
     def test_seventh_needs_the_matching_reading_even_with_speech_and_retries(self):
         for name in ('PPT','PTM','PT','PTV','PTN','COR','LOOK 11'):
             with self.subTest(name=name):

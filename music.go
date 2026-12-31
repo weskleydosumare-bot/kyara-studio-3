@@ -173,7 +173,11 @@ func (s *Studio) uploadMusic(w http.ResponseWriter, r *http.Request) {
 	defer s.Unlock()
 	previous := s.Music
 	// A faixa pode ter mudado durante o envio. Esperado vazio indica perfil sem faixa.
-	if query.Has("esperado") && query.Get("esperado") != previous.ID {
+	expect := "esperado"
+	if !query.Has(expect) {
+		expect = "faixa"
+	}
+	if query.Has(expect) && query.Get(expect) != previous.ID {
 		http.Error(w, errMusicChanged.Error(), http.StatusConflict)
 		return
 	}

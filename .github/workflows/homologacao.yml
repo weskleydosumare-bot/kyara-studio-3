@@ -5,6 +5,10 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      somente_atualizacao:
+        description: Testar a troca direta do executável e a preservação do perfil no Windows
+        type: boolean
+        default: false
       publicar:
         description: ID da homologação Windows concluída na main para publicar a atualização
         type: string
@@ -14,8 +18,48 @@ on:
 permissions:
   contents: read
 jobs:
-  windows:
+  atualizacao:
     if: github.event_name != 'workflow_dispatch' || inputs.publicar == ''
+    name: Atualização direta no Windows
+    runs-on: windows-latest
+    timeout-minutes: 12
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: 5a2af736e0159c5556430f6dc6a90806001ff26c # v3.0.10
+          path: build/referencia-310
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Conferir o executável oficial avulso e a verificação de integridade
+        run: go test -mod=readonly -count=1 -v -run '^TestAtualizacaoDireta' .
+      - name: Compilar o executável de referência e o da revisão em teste
+        run: |
+          $reference = Join-Path $PWD "build/3.0.10/Kyara-Studio-3.exe"
+          Push-Location "build/referencia-310"
+          try {
+            go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w -H windowsgui" -o $reference .
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally { Pop-Location }
+          go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w -H windowsgui" -o build/candidato/Kyara-Studio-3.exe .
+      - name: Atualizar a 3.0.10 no mesmo perfil e conferir a revisão em teste
+        run: |
+          if ((Get-Content -LiteralPath studio.go -Raw) -notmatch '(?m)^const version = "(\d+\.\d+\.\d+)"\r?$') {
+            throw "Versão da Kyara indisponível."
+          }
+          python checks/atualizacao_direta_windows.py --origem build/3.0.10/Kyara-Studio-3.exe --destino build/candidato/Kyara-Studio-3.exe --versao-origem 3.0.10 --versao-destino $Matches[1]
+  windows:
+    if: github.event_name != 'workflow_dispatch' || (inputs.publicar == '' && !inputs.somente_atualizacao)
     runs-on: windows-latest
     timeout-minutes: 20
     env:
@@ -43,30 +87,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $hash = (Get-FileHash -LiteralPath Kyara-Studio-3.exe -Algorithm SHA512).Hash.ToLowerInvariant()
           "$hash  Kyara-Studio-3.exe" | Set-Content -LiteralPath SHA512.txt -Encoding utf8NoBOM
-      - name: Preparar o Tesseract oficial para o instalador
+      - name: Preparar o Tesseract portátil para o ensaio de OCR
         run: .\installer\preparar_tesseract.ps1
-      - name: Compilar e testar o instalador nativo do Windows
-        run: |
-          $ProgressPreference = "SilentlyContinue"
-          $compiler = Join-Path $env:RUNNER_TEMP "Inno Setup 6.4.3"
-          $download = Join-Path $env:RUNNER_TEMP "innosetup-6.4.3.exe"
-          Invoke-WebRequest -Uri "https://github.com/jrsoftware/issrc/releases/download/is-6_4_3/innosetup-6.4.3.exe" -OutFile $download
-          $compilerHash = (Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash
-          if ($compilerHash -ne "f3c42116542c4cc57263c5ba6c4feabfc49fe771f2f98a79d2f7628b8762723b") {
-            throw "O compilador Inno Setup não passou na verificação SHA-256 ($compilerHash)."
-          }
-          $install = Start-Process -FilePath $download -Wait -PassThru -ArgumentList @(
-            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", ('/DIR="{0}"' -f $compiler)
-          )
-          if ($install.ExitCode) { throw "Falha ao preparar Inno Setup: $($install.ExitCode)" }
-          if ((Get-Content -LiteralPath studio.go -Raw) -notmatch '(?m)^const version = "(\d+\.\d+\.\d+)"\r?$') {
-            throw "Versão da Kyara indisponível."
-          }
-          & (Join-Path $compiler "ISCC.exe") "/DKyaraVersion=$($Matches[1])" /DReserveOCR=1 installer\Kyara-Studio-3.iss
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & .\checks\instalador_windows.ps1 -WithTesseract
-          $hash = (Get-FileHash -LiteralPath dist\Kyara-Studio-3-Setup.exe -Algorithm SHA512).Hash.ToLowerInvariant()
-          "$hash  Kyara-Studio-3-Setup.exe" | Set-Content -LiteralPath dist\SHA512.txt -Encoding utf8NoBOM
       - name: Preparar motor e testar histórico, leitor e OBS simulado
         run: |
           python -m pip install -r motor/requirements.txt "websockets>=14,<17"
@@ -75,7 +97,7 @@ jobs:
             python "checks/${test}_test.py"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
-      - name: Validar a DLL de voz e a inferência Whisper com silêncio
+      - name: Validar a DLL e conferir silêncio e fala em português com Whisper
         working-directory: motor
         run: python ../checks/validar_windows.py voz
       - name: Validar mídias, PaddleOCR nos seis canais e captura sem áudio
@@ -103,22 +125,18 @@ jobs:
           npx playwright install chromium
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node checks/ui.cjs
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
-          name: kyara-windows-${{ github.sha }}
-          path: |
-            Kyara-Studio-3.exe
-            SHA512.txt
+          path: Kyara-Studio-3.exe
+          archive: false
           if-no-files-found: error
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
-          name: kyara-instalador-windows-${{ github.sha }}
-          path: |
-            dist/Kyara-Studio-3-Setup.exe
-            dist/SHA512.txt
+          path: SHA512.txt
+          archive: false
           if-no-files-found: error
   reprise:
-    if: github.event_name != 'workflow_dispatch' || inputs.publicar == ''
+    if: github.event_name != 'workflow_dispatch' || (inputs.publicar == '' && !inputs.somente_atualizacao)
     name: Reprise de extração com Toxiproxy e OBS Portátil
     runs-on: windows-latest
     timeout-minutes: 20
@@ -146,13 +164,10 @@ jobs:
           New-Item -ItemType Directory -Force build\reprise | Out-Null
           go test -c -o build\reprise\reprise.test.exe .
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $hash = (Get-FileHash -LiteralPath build\reprise\reprise.test.exe -Algorithm SHA512).Hash.ToLowerInvariant()
-          "$hash  reprise.test.exe" | Set-Content build\reprise\SHA512.txt -Encoding utf8NoBOM
-          git rev-parse HEAD | Set-Content build\reprise\REVISAO.txt -Encoding utf8NoBOM
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
-          name: kyara-reprise-windows-${{ github.sha }}
-          path: build/reprise/*
+          path: build/reprise/reprise.test.exe
+          archive: false
           if-no-files-found: error
       - name: Preparar Toxiproxy e OBS Portátil oficiais
         run: |
@@ -170,13 +185,17 @@ jobs:
         run: |
           & .\build\reprise\reprise.test.exe '-test.v' '-test.timeout=9m' '-test.run=^TestRepriseComToxiproxy$'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: kyara-reprise-evidencias-${{ github.sha }}
-          path: |
-            build/reprise-evidencias/relatorio.json
-            build/reprise-evidencias/programa.png
+          path: build/reprise-evidencias/relatorio.json
+          archive: false
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          path: build/reprise-evidencias/programa.png
+          archive: false
           if-no-files-found: warn
   publicar-ensaio:
     name: Testar o fluxo de publicação
@@ -190,7 +209,7 @@ jobs:
       - run: python3 checks/publicacao_test.py
   publicar:
     name: Publicar a atualização homologada
-    if: github.event_name == 'workflow_dispatch' && inputs.publicar != ''
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publicar != '' && !inputs.somente_atualizacao
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:
@@ -207,6 +226,6 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Conferir a revisão, preparar um pacote e publicar no GitHub
+      - name: Publicar o executável homologado e seu SHA-512
         shell: bash
         run: bash .github/scripts/publicar-windows.sh

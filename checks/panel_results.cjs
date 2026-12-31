@@ -78,7 +78,7 @@ async function testManualResults(context,base,initial){
   assert.equal(await page.inputValue('#value'),'0033')
   assert.ok(await page.isDisabled('#publish button'))
   assert.equal(await page.isChecked('#replace'),false)
-  assert.deepEqual(posts,[{Op:'result',Focus:pt.Day+'/PT',ExpectedNumber:'0012',Replace:true,
+  assert.deepEqual(posts,[{Op:'result',Focus:pt.Day+'/PT',ExpectedNumber:'0012',ExpectedPending:'',Replace:true,
    Result:{Prize:1,Number:'0033'}}])
   assert.deepEqual(errors,[])
   console.log('Resultados · troca e remoção de rodada, reconexão e confirmação atrasada OK')

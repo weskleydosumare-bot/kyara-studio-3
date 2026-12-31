@@ -2,7 +2,6 @@
 
 import argparse
 import hashlib
-import io
 import json
 import os
 from pathlib import Path
@@ -11,14 +10,13 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
-from zipfile import ZipFile
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / ".github/scripts/publicar-windows.sh"
 REPO = "fixture/kyara"
 RUN = "123456"
 REVISION = "a" * 40
-VERSION = "3.0.9"
+VERSION = "3.0.11"
 TAG = f"v{VERSION}"
 REPO_API = f"repos/{REPO}"
 RUN_API = f"{REPO_API}/actions/runs/{RUN}"
@@ -31,7 +29,7 @@ PUBLIC_URL = f"https://github.com/{REPO}/releases/tag/{TAG}"
 DRAFT_URL = f"https://github.com/{REPO}/releases/tag/untagged-fixture"
 EXE = "Kyara-Studio-3.exe"
 MANIFEST = "SHA512.txt"
-PACKAGE = "Kyara-Studio-3-Windows.zip"
+FILE_IDS = {EXE: 910, MANIFEST: 911}
 EXE_BYTES = b"MZKyara Windows fixture\n"
 EXE_DIGEST = hashlib.sha512(EXE_BYTES).hexdigest()
 BAD_DIGEST = "sha256:" + "0" * 64
@@ -41,13 +39,13 @@ def manifest(digest=EXE_DIGEST):
     return f"{digest}  {EXE}\r\n".encode()
 
 
-def write_artifact(directory, digest=EXE_DIGEST):
-    (directory / EXE).write_bytes(EXE_BYTES)
-    (directory / MANIFEST).write_bytes(manifest(digest))
+def artifact_data(name, digest=EXE_DIGEST):
+    return EXE_BYTES if name == EXE else manifest(digest)
 
 
-def asset(digest):
-    return {"id": 912, "name": PACKAGE, "digest": digest, "state": "uploaded"}
+def asset(name, digest=None):
+    checksum = digest or "sha256:" + hashlib.sha256(artifact_data(name)).hexdigest()
+    return {"id": 100 + FILE_IDS[name], "name": name, "digest": checksum, "state": "uploaded"}
 
 
 def release(*, draft=True, target=REVISION, assets=()):
@@ -71,7 +69,17 @@ def read_api(endpoint, state):
                 "conclusion": "success" if state["approved"] else "failure"}
     if endpoint == RUN_API + "/jobs":
         return {"jobs": [{"name": name, "conclusion": "success"} for name in
-                         ("windows", "Reprise de extração com Toxiproxy e OBS Portátil")]}
+                         ("windows", "Atualização direta no Windows", "Reprise de extração com Toxiproxy e OBS Portátil")]}
+    if endpoint == RUN_API + "/artifacts?per_page=100":
+        return {"artifacts": [
+            {"id": file_id, "name": name, "expired": False,
+             "digest": "sha256:" + hashlib.sha256(artifact_data(name, state["artifact_digest"])).hexdigest()}
+            for name, file_id in FILE_IDS.items()
+        ]}
+    for name, file_id in FILE_IDS.items():
+        if endpoint == f"{REPO_API}/actions/artifacts/{file_id}/zip":
+            data = artifact_data(name, state["artifact_digest"])
+            return data + b"alterado" if state["bad_download"] == name else data
     if endpoint == f"{REPO_API}/compare/{REVISION}...main":
         return {"status": "ahead"}
     if endpoint == f"{REPO_API}/contents/studio.go?ref={REVISION}":
@@ -120,28 +128,27 @@ def api_call(args, state):
         assert state["release"] is None, "Criação duplicada"
         state["created"] = True
         value = state["release"] = release()
-    elif call.method == "POST" and endpoint == f"{UPLOAD}?name={PACKAGE}":
+    elif call.method == "POST" and endpoint in {f"{UPLOAD}?name={name}" for name in FILE_IDS}:
+        name = endpoint.split("?name=", 1)[1]
         current = state["release"]
-        assert current["draft"] and not current["assets"], "Upload sobre um pacote existente"
-        assert call.H == ["Content-Type: application/zip"] and call.input.name == PACKAGE
-        package_bytes = call.input.read_bytes()
-        with ZipFile(io.BytesIO(package_bytes)) as zipped:
-            assert sorted(zipped.namelist()) == sorted([EXE, MANIFEST])
-            assert zipped.read(EXE) == EXE_BYTES and zipped.read(MANIFEST) == manifest()
-        digest = BAD_DIGEST if state["bad_upload_digest"] else "sha256:" + hashlib.sha256(package_bytes).hexdigest()
-        value = asset(digest)
+        assert current["draft"] and all(a["name"] != name for a in current["assets"]), "Upload sobre um arquivo existente"
+        assert call.H == ["Content-Type: application/octet-stream"] and call.input.name == name
+        assert call.input.read_bytes() == artifact_data(name)
+        value = asset(name, BAD_DIGEST if state["bad_upload_digest"] else None)
         current["assets"].append(value)
     elif call.method == "PATCH" and endpoint == RELEASE_API:
         assert call.F == ["draft=false"] and call.f == ["make_latest=true"]
         value = state["release"]
-        assert value["draft"] and len(value["assets"]) == 1
+        assert value["draft"] and sorted(a["name"] for a in value["assets"]) == sorted(FILE_IDS)
         assert state["tag_revision"] in (None, value["target_commitish"]), "Sobrescrita de tag"
         state["tag_revision"] = value["target_commitish"]
         value.update(draft=False, html_url=PUBLIC_URL)
     else:
         raise AssertionError(f"Chamada inesperada: {args}")
 
-    if call.jq:
+    if isinstance(value, bytes):
+        sys.stdout.buffer.write(value)
+    elif call.jq:
         subprocess.run(["jq", "-cr", call.jq], input=json.dumps(value), text=True, check=True)
     else:
         print(value if isinstance(value, str) else json.dumps(value))
@@ -151,10 +158,7 @@ def fake_gh(args):
     state_file = Path(os.environ["PUBLICACAO_FIXTURE"])
     state = json.loads(state_file.read_text())
     try:
-        if args == ["run", "download", RUN, "--name", f"kyara-windows-{REVISION}"]:
-            state["calls"].append(["DOWNLOAD", RUN])
-            write_artifact(Path.cwd(), state["artifact_digest"])
-        elif args[:1] == ["api"]:
+        if args[:1] == ["api"]:
             api_call(args[1:], state)
         else:
             raise AssertionError(f"Comando gh inesperado: {args}")
@@ -170,20 +174,11 @@ def fake_gh(args):
 
 
 class PublicacaoTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        with TemporaryDirectory() as scratch:
-            directory = Path(scratch)
-            write_artifact(directory)
-            for name in (EXE, MANIFEST):
-                os.utime(directory / name, (315532800, 315532800))  # 1980-01-01 UTC
-            subprocess.run(["zip", "-X", "-q", PACKAGE, EXE, MANIFEST], check=True,
-                           cwd=directory, env={"PATH": os.defpath, "TZ": "UTC"})
-            digest = hashlib.sha256((directory / PACKAGE).read_bytes()).hexdigest()
-            cls.good_asset = asset("sha256:" + digest)
+    good_assets = [asset(name) for name in FILE_IDS]
+    uploads = tuple(("POST", f"{UPLOAD}?name={name}") for name in FILE_IDS)
 
     def exercise(self, *, current=None, tag_revision=None, approved=True, artifact_digest=EXE_DIGEST,
-                 bad_upload_digest=False, writes=(), success=True):
+                 bad_upload_digest=False, bad_download=None, writes=(), success=True):
         with TemporaryDirectory() as scratch:
             directory = Path(scratch)
             launcher = directory / "gh"
@@ -193,7 +188,7 @@ class PublicacaoTest(unittest.TestCase):
             state_file = directory / "state.json"
             state_file.write_text(json.dumps({
                 "release": current, "tag_revision": tag_revision, "approved": approved,
-                "artifact_digest": artifact_digest, "bad_upload_digest": bad_upload_digest,
+                "artifact_digest": artifact_digest, "bad_download": bad_download, "bad_upload_digest": bad_upload_digest,
                 "created": False, "calls": [], "unexpected": [],
             }))
             result = subprocess.run(["bash", str(SCRIPT)], cwd=directory, capture_output=True, text=True,
@@ -214,28 +209,32 @@ class PublicacaoTest(unittest.TestCase):
         return state
 
     def test_first_publish_with_draft_hidden_from_tag_and_list(self):
-        state = self.exercise(writes=(("POST", RELEASES), ("POST", f"{UPLOAD}?name={PACKAGE}"),
+        state = self.exercise(writes=(("POST", RELEASES), *self.uploads,
                                       ("PATCH", RELEASE_API)))
         calls = state["calls"]
         self.assertGreater(calls.index(["GET", COMMIT_API]), calls.index(["PATCH", RELEASE_API]))
-        self.assertEqual(state["release"]["assets"], [self.good_asset])
+        self.assertEqual(state["release"]["assets"], self.good_assets)
 
     def test_resumes_empty_draft_by_id(self):
-        state = self.exercise(current=release(), writes=(("POST", f"{UPLOAD}?name={PACKAGE}"),
-                                                         ("PATCH", RELEASE_API)))
+        state = self.exercise(current=release(), writes=(*self.uploads, ("PATCH", RELEASE_API)))
         self.assertIn(["GET", RELEASE_API], state["calls"])
+
+    def test_resumes_draft_between_uploads(self):
+        state = self.exercise(current=release(assets=self.good_assets[:1]),
+                              writes=(self.uploads[1], ("PATCH", RELEASE_API)))
+        self.assertEqual(state["release"]["assets"], self.good_assets)
 
     def test_reuses_matching_asset_and_already_published_release(self):
         for draft in (True, False):
             with self.subTest(draft=draft):
-                state = self.exercise(current=release(draft=draft, assets=[self.good_asset]),
+                state = self.exercise(current=release(draft=draft, assets=self.good_assets),
                                       tag_revision=None if draft else REVISION,
                                       writes=(("PATCH", RELEASE_API),) if draft else ())
                 self.assertIn(["GET", RELEASE_API], state["calls"])
-                self.assertEqual(state["release"]["assets"], [self.good_asset])
+                self.assertEqual(state["release"]["assets"], self.good_assets)
 
     def test_refuses_wrong_revision_or_existing_digest(self):
-        for current in (release(target="b" * 40), release(assets=[asset(BAD_DIGEST)])):
+        for current in (release(target="b" * 40), release(assets=[asset(EXE, BAD_DIGEST)])):
             with self.subTest(current=current):
                 state = self.exercise(current=current, success=False)
                 self.assertEqual(state["release"], current)
@@ -244,10 +243,11 @@ class PublicacaoTest(unittest.TestCase):
         rejected = self.exercise(approved=False, success=False)
         self.assertEqual(rejected["calls"], [["GET", RUN_API]])
         self.exercise(artifact_digest="0" * 128, success=False)
+        self.exercise(bad_download=EXE, success=False)
 
     def test_refuses_bad_digest_from_upload_before_publishing(self):
         state = self.exercise(bad_upload_digest=True, success=False,
-                              writes=(("POST", RELEASES), ("POST", f"{UPLOAD}?name={PACKAGE}")))
+                              writes=(("POST", RELEASES), self.uploads[0]))
         self.assertTrue(state["release"]["draft"])
 
 

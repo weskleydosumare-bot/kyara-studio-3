@@ -33,25 +33,27 @@ type Action struct {
 	Note                                                  string
 	Op, Scene, Focus, Password, Key, Value, Last, Channel string
 	CaptureID, PreviewID, Reader, LiveVideo               string
-	ExpectedNumber                                        string
-	Reset, Replace, Ack, ReleaseLive                      bool
-	Running                                               *bool `json:",omitempty"`
-	ID                                                    int64
-	Settings                                              Preferences
-	ExpectedCrop                                          *[4]float64 `json:",omitempty"`
-	Guess                                                 Guess
-	Guesses                                               []Guess
-	GuessText, GuessRevision, GuessDate                   string
-	GuessBase                                             []Guess
-	GuessTarget                                           string
-	Music                                                 Music
-	ExpectedMusic                                         *Music `json:",omitempty"`
-	Slot                                                  Slot
-	ExpectedSlot                                          *Slot `json:",omitempty"`
-	Schedule                                              []Slot
-	LiveRounds                                            []Slot
-	Result                                                Result
-	Archive                                               []Result
+
+	Reset, Replace, Ack, ReleaseLive    bool
+	Running                             *bool `json:",omitempty"`
+	ID                                  int64
+	Settings                            Preferences
+	ExpectedCrop                        *[4]float64 `json:",omitempty"`
+	Guess                               Guess
+	Guesses                             []Guess
+	GuessText, GuessRevision, GuessDate string
+	GuessBase                           []Guess
+	GuessTarget                         string
+	Music                               Music
+	ExpectedMusic                       *Music `json:",omitempty"`
+	Slot                                Slot
+	ExpectedSlot                        *Slot `json:",omitempty"`
+	Schedule                            []Slot
+	LiveRounds                          []Slot
+	Result                              Result
+	ExpectedNumber                      *string
+	ExpectedPending                     *string
+	Archive                             []Result
 }
 
 func (s *Studio) handle(w http.ResponseWriter, r *http.Request) {
@@ -119,10 +121,10 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 		http.Error(w, "Identificação da live inválida.", 400)
 		return
 	}
-	// Até a gravação, mantenha a versão anterior dos prêmios e das
-	// pendências. Inclusões só mudam o tamanho; edições usam uma cópia.
-	beforeResults, beforePending := s.Results, s.Pending
-	beforeLast, beforeConflict := s.last, s.conflict
+	// Guarde o perfil até a gravação terminar. Alterações no meio de uma lista
+	// usam uma cópia para que a versão anterior possa ser restaurada.
+	previous := s.Data
+	previousLast, previousConflict := s.last, s.conflict
 	persist := false
 	var err error
 	if worker {
@@ -146,7 +148,6 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 				http.Error(w, "Rodadas da live inválidas.", 409)
 				return
 			}
-			s.liveRounds = a.LiveRounds
 		}
 		if a.Rank != nil {
 			if a.Key != "rank"+a.Rank.Region || !s.acceptRanking(*a.Rank, now) {
@@ -206,14 +207,17 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 			s.last = a.Last
 		}
 		if a.Archive != nil {
+			if s.previewID != "" {
+				http.Error(w, "Aguarde o fim da captura para recuperar o arquivo.", http.StatusConflict)
+				return
+			}
+			if a.Key != "archiveLook" || a.Result.Prize != 0 || len(a.Schedule) != 0 || len(a.Archive) != 7 || !s.Settings.Running {
+				http.Error(w, "Arquivo de resultados inválido.", http.StatusConflict)
+				return
+			}
 			if _, err = s.archiveLook(a.Archive, now); err != nil {
 				http.Error(w, err.Error(), http.StatusConflict)
 				return
-			}
-		}
-		for _, slot := range a.Schedule {
-			if slot.Day >= day(now) && slot.Day <= day(now.AddDate(0, 0, 1)) {
-				persist = s.slot(slot) || persist
 			}
 		}
 		if a.Result.Prize > 0 && s.Settings.Running {
@@ -265,6 +269,14 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 				}
 			}
 		}
+		if err == nil && len(a.Schedule) > 0 {
+			s.Schedule = slices.Clone(s.Schedule)
+			for _, slot := range a.Schedule {
+				if slot.Day >= day(now) && slot.Day <= day(now.AddDate(0, 0, 1)) {
+					persist = s.slot(slot) || persist
+				}
+			}
+		}
 	} else {
 		switch a.Op {
 		case "guess":
@@ -285,6 +297,10 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 				err = errMusicChanged
 				break
 			}
+			if a.ExpectedMusic == nil && a.Music.ID != "" && a.Music.ID != v.ID {
+				err = errMusicChanged
+				break
+			}
 			if a.Op == "remove-music" {
 				err = s.saveMusic(Music{Volume: v.Volume})
 				if err == nil && v.ID != "" {
@@ -301,61 +317,15 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 		case "remove":
 			for i, g := range s.Guesses {
 				if g.ID == a.ID {
-					s.Guesses = append(s.Guesses[:i], s.Guesses[i+1:]...)
+					s.Guesses = slices.Delete(slices.Clone(s.Guesses), i, i+1)
 					persist = true
 					break
 				}
 			}
 		case "slot", "unslot":
 			err = s.editSchedule(&a, now)
-		case "accept", "discard":
-			i := slices.IndexFunc(s.Pending, func(q Review) bool {
-				return q.Result.key() == a.Focus && q.Result.Prize == a.Result.Prize
-			})
-			// Painéis antigos enviavam apenas a rodada e a posição.
-			if a.Result.Number != "" && (i < 0 || s.Pending[i].Result.Number != a.Result.Number) {
-				err = errors.New("A pendência mudou ou já foi resolvida. Confira a lista antes de continuar.")
-				break
-			}
-			if i < 0 {
-				break
-			}
-			if a.Op == "accept" {
-				v := s.Pending[i].Result
-				v.Origin = "Conferência manual"
-				if _, err = s.record(v, now, true); err != nil {
-					break
-				}
-			}
-			s.Pending = slices.Delete(slices.Clone(s.Pending), i, i+1)
-			persist = true
-		case "result":
-			a.Result.Origin = "Operador"
-			var found bool
-			for _, x := range s.agenda(now) {
-				if x.key() == a.Focus {
-					a.Result.Slot = x
-					found = true
-				}
-			}
-			if !found {
-				err = errors.New("Selecione uma rodada de hoje.")
-			} else if a.Replace && a.ExpectedNumber != "" && !slices.ContainsFunc(s.Results, func(r Result) bool {
-				return r.key() == a.Focus && r.Prize == a.Result.Prize && r.Number == a.ExpectedNumber
-			}) {
-				err = errors.New("O número publicado mudou. Confira a posição antes de corrigir.")
-			} else {
-				persist, err = s.record(a.Result, now, a.Replace)
-				if err == nil {
-					for i, q := range s.Pending {
-						if q.Result.key() == a.Focus && q.Result.Prize == a.Result.Prize {
-							s.Pending = slices.Delete(slices.Clone(s.Pending), i, i+1)
-							persist = true
-							break
-						}
-					}
-				}
-			}
+		case "accept", "discard", "result":
+			persist, err = s.manualResult(a, now)
 		case "scene":
 			switch a.Scene {
 			case "auto", "espera", "resultados":
@@ -474,8 +444,8 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 	}
 	if persist {
 		if e := s.save(); e != nil {
-			s.Results, s.Pending = beforeResults, beforePending
-			s.last, s.conflict = beforeLast, beforeConflict
+			s.Data = previous
+			s.last, s.conflict = previousLast, previousConflict
 			err = errors.New("Não foi possível gravar os dados no perfil do Windows.")
 		}
 	}
@@ -484,6 +454,9 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 		return
 	}
 	if worker {
+		if a.LiveRounds != nil {
+			s.liveRounds = a.LiveRounds
+		}
 		if a.Ack {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -560,6 +533,64 @@ func (s *Studio) editSchedule(a *Action, now time.Time) error {
 		return errors.New("Não foi possível gravar os dados no perfil do Windows.")
 	}
 	return nil
+}
+
+func (s *Studio) manualResult(a Action, now time.Time) (bool, error) {
+	if a.ExpectedNumber != nil {
+		current := ""
+		for _, saved := range s.Results {
+			if saved.key() == a.Focus && saved.Prize == a.Result.Prize {
+				current = saved.Number
+				break
+			}
+		}
+		if current != *a.ExpectedNumber {
+			return false, errors.New("O resultado mudou. Confira o número publicado antes de continuar.")
+		}
+	}
+	pending := slices.IndexFunc(s.Pending, func(q Review) bool {
+		return q.Result.key() == a.Focus && q.Result.Prize == a.Result.Prize
+	})
+	proposed := ""
+	if pending >= 0 {
+		proposed = s.Pending[pending].Result.Number
+	}
+	if a.Op == "result" {
+		if a.ExpectedPending != nil && proposed != *a.ExpectedPending {
+			return false, errors.New("A pendência mudou. Confira a proposta antes de publicar.")
+		}
+		schedule := s.agenda(now)
+		index := slices.IndexFunc(schedule, func(slot Slot) bool { return slot.key() == a.Focus })
+		if index < 0 {
+			return false, errors.New("Selecione uma rodada de hoje.")
+		}
+		a.Result.Slot = schedule[index]
+		a.Result.Origin = "Operador"
+	} else {
+		if pending < 0 && a.Result.Number == "" && a.ExpectedNumber == nil {
+			// Painéis antigos enviavam apenas a rodada e a posição.
+			return false, nil
+		}
+		if pending < 0 || a.Result.Number != "" && a.Result.Number != proposed {
+			return false, errors.New("A pendência mudou ou já foi resolvida. Confira a lista de resultados.")
+		}
+		a.Result = s.Pending[pending].Result
+		a.Result.Origin = "Conferência manual"
+		a.Replace = true
+	}
+	changed := false
+	if a.Op != "discard" {
+		var err error
+		changed, err = s.record(a.Result, now, a.Replace)
+		if err != nil {
+			return false, err
+		}
+	}
+	if pending >= 0 {
+		s.Pending = slices.Delete(slices.Clone(s.Pending), pending, pending+1)
+		changed = true
+	}
+	return changed, nil
 }
 
 func validCrop(c [4]float64) bool {

@@ -117,11 +117,20 @@ def merge_state(state, daily, today):
     """Compõe o contrato atual do APK e preserva as retiradas e o histórico do serviço."""
     if not state.get("ready"):
         return state
-    published = state["history"] + state["live"]
-    history = {key: row for row in published if (key := row_key(row)) is not None}
-    live = {key: row for row in state["live"] if (key := row_key(row)) is not None and key[1] == today}
     blocked = {draw_key(game, timestamp) for game, timestamp in state.get("withdrawals") or []}
-    blocked.update(row_key(row) for row in published if withheld(row))
+    history = {}
+    for row in state["history"] + state["live"]:
+        key = row_key(row)
+        if key is None:
+            continue
+        # Preserve o registro de retirada mesmo se houver uma cópia antiga em outra lista.
+        if withheld(row):
+            blocked.add(key)
+        elif key in blocked:
+            continue
+        history[key] = row
+    live = {key: row for row in state["live"]
+            if (key := row_key(row)) is not None and key[1] == today and key not in blocked}
     for row in daily:
         key = row_key(row)
         if key is None or key in blocked:

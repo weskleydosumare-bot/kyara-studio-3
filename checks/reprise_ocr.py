@@ -196,7 +196,8 @@ def unpack_obs(archive, directory, port, password):
 
 
 def program_image(ws, board, expected, destination):
-    if ws.get_current_program_scene().current_program_scene_name != PROGRAM:
+    from obs_updater import program_name
+    if program_name(ws) != PROGRAM:
         return None
     items = ws.get_scene_item_list(PROGRAM).scene_items
     if not any(item["sourceName"] == "Tela " + PROGRAM and item["sceneItemEnabled"] for item in items):
@@ -204,7 +205,7 @@ def program_image(ws, board, expected, destination):
     shot = ws.send("GetSourceScreenshot", {
         "sourceName": PROGRAM, "imageFormat": "png", "imageWidth": 1600, "imageHeight": 900,
     })
-    if ws.get_current_program_scene().current_program_scene_name != PROGRAM:
+    if program_name(ws) != PROGRAM:
         return None
     data = base64.b64decode(shot.image_data.split(",", 1)[1], validate=True)
     destination.write_bytes(data)
@@ -231,10 +232,39 @@ def results_from(state):
             if row["Origin"].startswith("OCR")}
 
 
+def confirm_outage(url, token):
+    try:
+        request(url + "/api/worker", {}, token=token, timeout=2)
+    except HTTPError as error:
+        # HTTPError também é URLError. Um servidor que respondeu continua acessível.
+        raise RuntimeError(f"A central respondeu HTTP {error.code} após o corte do proxy.") from error
+    except (URLError, ConnectionError, TimeoutError):
+        return
+    raise RuntimeError("O proxy da central permaneceu acessível.")
+
+
+def verify_capture(proof, recording, expected):
+    if proof["Scene"] != PROGRAM:
+        raise RuntimeError("O Guardian capturou uma cena diferente do Programa de resultados.")
+    slots = Counter((slot["Name"], slot["Time"]) for slot in proof["Rounds"])
+    if slots != Counter((slot["Name"], slot["Time"]) for slot in recording["rounds"]):
+        raise RuntimeError("As rodadas ou horários da captura divergem do gabarito.")
+    prizes = [(slot, prize) for slot in proof["Rounds"] for prize in slot["Prizes"]]
+    actual = Counter((slot["Day"], slot["Name"], p["Prize"], p["Number"]) for slot, p in prizes)
+    wanted = Counter((recording["day"], name, i, n) for (name, i), n in expected.items())
+    if actual != wanted:
+        raise RuntimeError("Os prêmios no relatório do Guardian divergem do gabarito.")
+    if not all(p.get("Reader") == recording["channel"] and p["Origin"].startswith("OCR")
+               for _, p in prizes):
+        raise RuntimeError("Origem ou canal ausente no relatório da reprise.")
+    if proof["Streaming"] or proof["Recording"]:
+        raise RuntimeError("O OBS de ensaio estava transmitindo ou gravando na captura.")
+
+
 def run(manifest, report):
     import main as motor
     from board import Board
-    from obs_updater import StudioOBS
+    from obs_updater import StudioOBS, program_name
     from obsws_python import ReqClient
     from stream_capture import Entrada, Midia
 
@@ -328,7 +358,7 @@ def run(manifest, report):
                     first_preview = await_value("sete prêmios antes da interrupção", first_session, 100, processes)
                     await_value("Programa e OBS conectados antes da interrupção",
                                 lambda: state()["Status"].get("obs") == "Conectado · GDI+ verificado"
-                                and ws.get_current_program_scene().current_program_scene_name == PROGRAM,
+                                and program_name(ws) == PROGRAM,
                                 20, processes)
                     previous = state()
 
@@ -373,13 +403,11 @@ def run(manifest, report):
                     cut = await_value("prévia indisponível e OBS desconectado", lost, 60, processes)
                     report["durante_a_queda"] = {"previa_disponivel": False, "obs": cut.get("obs"),
                                                 "leitor": cut.get("youtube")}
+                    if cut.get("obs", "").startswith("Verifique as fontes"):
+                        raise RuntimeError("A interrupção do WebSocket foi atribuída às fontes do OBS.")
                     proxy.enable("central", False)
-                    try:
-                        request(motor.url + "/api/worker", {}, token=token, timeout=2)
-                    except URLError:
-                        report["etapas"].append("central inacessível pelo proxy")
-                    else:
-                        raise RuntimeError("O proxy da central permaneceu acessível.")
+                    confirm_outage(motor.url, token)
+                    report["etapas"].append("central inacessível pelo proxy")
                     time.sleep(3)
                     interrupted_state = state()
                     if interrupted_state["Status"].get("youtube", "").startswith("Ao vivo") or preview_available(interrupted_state):
@@ -462,10 +490,7 @@ def run(manifest, report):
                         png = reply.read()
                     if hashlib.sha256(png).hexdigest() != digest or not check_pixels(png, board, values)[1]:
                         raise RuntimeError("A captura automática não contém as duas tabelas completas.")
-                    prizes = [p for slot in proof["Rounds"] for p in slot["Prizes"]]
-                    if len(prizes) != 14 or not all(p.get("Reader") == recording["channel"] and
-                                                     p["Origin"].startswith("OCR") for p in prizes):
-                        raise RuntimeError("Origem ou canal ausente no relatório da reprise.")
+                    verify_capture(proof, recording, expected)
                     (output / "programa.png").write_bytes(png)
                     report["captura_automatica"] = proof
                     accepted = [r for r in request(backend + "/__reprise/publicacoes") if 200 <= r["HTTP"] < 300]
@@ -479,6 +504,8 @@ def run(manifest, report):
                                   obs_version=ws.get_version().obs_version,
                                   transmissao=ws.get_stream_status().output_active,
                                   gravacao_obs=ws.get_record_status().output_active)
+                    if report["transmissao"] or report["gravacao_obs"]:
+                        raise RuntimeError("O OBS de ensaio encerrou a validação transmitindo ou gravando.")
                 except Exception:
                     final = state()
                     report["diagnostico"] = {"estado_leitor": final["Status"],

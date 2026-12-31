@@ -726,7 +726,7 @@ func TestCorrecaoDeOutraJanelaPreservaUltimaPublicacao(t *testing.T) {
 	s.Results = []Result{{Slot: round, Prize: 1, Number: "0123", At: now.Add(-time.Minute).UnixMilli()}}
 	change := func(expected, number string, want int) {
 		t.Helper()
-		data, err := json.Marshal(Action{Op: "result", Focus: round.key(), Result: Result{Prize: 1, Number: number}, Replace: true, ExpectedNumber: expected})
+		data, err := json.Marshal(Action{Op: "result", Focus: round.key(), Result: Result{Prize: 1, Number: number}, Replace: true, ExpectedNumber: &expected})
 		if err != nil {
 			t.Fatal(err)
 		}

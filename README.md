@@ -2,11 +2,9 @@
 
 Central local para Windows 10 e 11 de 64 bits. A Kyara acompanha transmissões do YouTube, lê tabelas de sete prêmios e atualiza o OBS Studio por WebSocket v5. O serviço e a interface se comunicam pelo endereço local do próprio computador.
 
-## Instalar no Windows
+## Atualizar no Windows
 
-Baixe o artefato `kyara-instalador-windows` de uma execução aprovada do [GitHub Actions](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/workflows/homologacao.yml), extraia o ZIP e abra **Kyara-Studio-3-Setup.exe**. O instalador em português cria o atalho **Kyara Studio 3** na Área de Trabalho e no menu Iniciar para o usuário atual.
-
-O instalador reaproveita o perfil registrado no Windows ou os dados já configurados na Kyara, inclusive via SentinelX. O arquivo `SHA512.txt` da pasta instalada identifica o executável em uso. Para atualizar uma instalação em uso, abra a seção **Atualização** da própria central. Resultados, preferências e arquivos do OBS Portátil ficam no perfil. O Windows oferece a remoção em **Configurações → Aplicativos**, com preservação dos dados do perfil.
+Na central em operação, abra **Atualização** e clique em **Verificar atualizações**. Quando houver uma versão disponível, use **Atualizar e reabrir** durante uma pausa da apuração. A central troca o executável no mesmo caminho e reabre o perfil atual, inclusive quando ele está na pasta do SentinelX.
 
 ## Compilar
 
@@ -20,12 +18,11 @@ go build -trimpath -buildvcs=false -ldflags="-s -w -H windowsgui" -o Kyara-Studi
 
 A compilação incorpora a interface e o motor. Os arquivos BAT da raiz usam o executável já compilado na mesma pasta. O executável abre a central e prepara o ambiente no perfil do Windows.
 
-Para compilar a mesma entrega do GitHub, execute `installer\preparar_tesseract.ps1` no PowerShell com o 7-Zip instalado. Com o executável já compilado, gere o manifesto e rode o compilador Inno Setup 6.4.3. O instalador é gerado em `dist`. [Inno Setup 6.4.3](https://github.com/jrsoftware/issrc/releases/tag/is-6_4_3)
+O GitHub Actions entrega o executável e o arquivo `SHA512.txt` separadamente. Para conferir uma compilação local, gere o manifesto no diretório do executável.
 
 ```powershell
 $hash = (Get-FileHash -LiteralPath Kyara-Studio-3.exe -Algorithm SHA512).Hash.ToLowerInvariant()
 "$hash  Kyara-Studio-3.exe" | Set-Content -LiteralPath SHA512.txt -Encoding utf8NoBOM
-ISCC.exe /DReserveOCR=1 installer\Kyara-Studio-3.iss
 ```
 
 ## Primeira execução
@@ -44,6 +41,14 @@ ISCC.exe /DReserveOCR=1 installer\Kyara-Studio-3.iss
 | http://127.0.0.1:18863/tv?rodada=PT | Revisão da PT do dia sem trocar a cena |
 | http://127.0.0.1:18863/espera | Espera |
 | http://127.0.0.1:18863/resultados | Resultados |
+
+Em telas pequenas, abra **Menu** para escolher uma seção. Em **Agenda**, escolha **Hoje** ou **Amanhã** e use **Ajustar** na rodada desejada. **Remover** desfaz o horário manual e libera a programação automática. Em **OBS e ajustes**, as edições pendentes permanecem durante a troca de seção até salvar ou descartar. A escolha de canal continua imediata.
+
+Em **Resultados**, filtre as rodadas do dia e use **Baixar TXT** para salvar as posições publicadas do filtro atual. O texto inclui horário, prêmio, número, grupo, bicho e origem. Propostas pendentes ficam fora do arquivo. **Ver placar** abre a revisão da rodada em outra aba e mantém a cena do OBS.
+
+Para resolver uma divergência, compare **Publicado** e **Recebido**. **Confirmar** aceita a proposta e **Descartar** mantém o que estava publicado. Para digitar outro valor, use **Conferir** na linha, informe o novo número e marque a opção de correção. Um lançamento manual também resolve a pendência dessa posição. A troca de rodada ou prêmio limpa a edição. Se outra janela mudar o resultado ou a proposta, confira os dados novamente antes de salvar.
+
+Em **Analisar mídias**, escolha um item da central ou solte um arquivo PNG, JPG, WebP, WAV, MP3, MP4 ou WebM. A prévia exibe tamanho, dimensões, proporção, orientação e duração conforme o formato. Em WAV PCM, também pode mostrar canais, taxa de amostragem e profundidade. A leitura auxiliar do cabeçalho WAV usa os primeiros 64 KiB. Arquivos selecionados no computador ficam no navegador. Para colocar uma faixa na transmissão, use **OBS e ajustes → Música da espera**.
 
 O OBS recebe a saída gráfica em fontes Navegador. A fonte de texto GDI+ `Texto_Resultado` recebe o prêmio mais recente. Ao criar essa fonte, a Kyara a mantém oculta para evitar sobreposição ao placar. A central não inicia uma transmissão pública.
 
@@ -68,7 +73,7 @@ Com **Abrir OBS automaticamente** ativo, um OBS oficial extraído em `OBS PORTAT
 - No Windows, a captura e a prévia rodam em um processo próprio. O OCR recebe o quadro mais recente por memória compartilhada, sem acumular imagens antigas. A captura também entrega os blocos de áudio de três segundos. Use `CAPTURA_ISOLADA=False` em `config.py` para diagnosticar a captura no processo principal.
 - Consultas canceladas, vencidas ou encerradas por reinício eliminam também os subprocessos de Python, yt-dlp e Deno no Windows. Isso evita manter consultas de canais antigos consumindo recursos após a troca.
 - Na live, o leitor valida data, rodada, posição e grupo. Uma leitura visual de alta confiança basta. A partir de 90% de confiança, três quadros consistentes confirmam a posição. Leituras abaixo desse patamar precisam da confirmação por voz. Um título genérico exige que a imagem identifique a data e a rodada. Cada posição validada segue para a central de imediato. A primeira posição pode ativar a rodada no Programa no mesmo pedido. Se o portal publicar antes, a leitura da live confirma o número e a origem da publicação inicial fica registrada.
-- Quando falta um prêmio ou um campo está pouco legível, a Kyara relê apenas os recortes necessários com ampliação e ajuste de contraste. O instalador oficial acompanha o Tesseract portátil e o modelo inglês. A reserva relê dígitos quando o PaddleOCR ainda não resolveu a célula. Os prêmios recuperados precisam de três quadros consistentes ou da confirmação por voz. Confira a disponibilidade em **OCR de reserva** no Leitor da live.
+- Quando falta um prêmio ou um campo está pouco legível, a Kyara relê apenas os recortes necessários com ampliação e ajuste de contraste. Com o Tesseract portátil e o modelo inglês disponíveis no perfil, o OCR de reserva relê dígitos que o PaddleOCR ainda não resolveu. Os prêmios recuperados precisam de três quadros consistentes ou da confirmação por voz. Confira a disponibilidade em **OCR de reserva** no Leitor da live.
 - A leitura evita enviar campos numéricos brancos ao modelo e reaproveita células de alta confiança que mantêm o desenho e o contraste. Os cabeçalhos só são reaproveitados quando seus pixels são idênticos. Mudanças de data, número ou contraste e leituras incertas continuam passando pela inferência. O cache é limitado e fica apenas na memória do leitor.
 - No Rio e na LOOK, o leitor só aceita a centena do 7º prêmio quando lê as duas primeiras milhares completas e o 7º no mesmo quadro. Para conferir a centena, multiplica as duas milhares, descarta os três últimos algarismos e compara os três seguintes, preservando zeros à esquerda. A central também exige os dois primeiros prêmios da mesma rodada. A verificação nunca cria um número ausente. A Federal mantém a regra própria.
 - Para Rio e LOOK, a primeira página válida pode preencher cada posição. Se um 6º ou 7º provisório do OCR divergir dos primeiros prêmios, uma nova leitura válida do OCR ou de um portal que confira com a rodada pode corrigi-lo, preservando a hora da primeira publicação. As demais divergências vão para revisão. As páginas são de terceiros, com disponibilidade e precisão variáveis. O leitor dá prioridade a uma Federal pendente quando encontra uma transmissão da Federal no ar.
@@ -112,7 +117,7 @@ Em **Meus palpites**, digite ou cole uma lista ou roteiro para salvar, exibir e 
 
 Fotos JPG, PNG ou WebP, PDFs e TXTs em UTF-8 ou UTF-16 entram na lista assim que a leitura local termina. Escolha os arquivos, solte-os na área indicada ou cole uma imagem. Cada arquivo aceita até 12 MB e o PDF pode ter até 15 páginas. A lista aceita até 500 palpites e 50 mil caracteres. O painel mostra todos os itens reconhecidos, descarta repetidos e identifica linhas sem leitura. Texto livre, arquivos e dados de contato ficam fora da transmissão; fotos dependem da nitidez e precisam de conferência. O placar continua mostrando até quatro palpites por página a cada 12 segundos.
 
-Edite o texto para alterar ou remover itens. O rascunho local é retomado após recarregar e novas tentativas de salvamento são automáticas quando a central volta. Edições em duas janelas são reunidas sem apagar adições da outra janela. Há até 100 revisões do dia, com desfazer e restauração; itens restaurados que já haviam sido removidos recebem novo horário de cadastro. A conferência mantém BINGO somente no primeiro prêmio, com cadastro anterior à primeira publicação. Combinações exigem todas as partes na mesma rodada; na Federal são consideradas as posições de 1 a 5. Esta adaptação usa apenas a funcionalidade da aba de referência, no perfil e no aplicativo Studio 3 existentes.
+Edite o texto para alterar ou remover itens. Ao recarregar a aba, a central recupera o rascunho local e tenta salvá-lo quando a conexão volta. **Baixar texto** salva uma cópia do campo, inclusive de trechos ainda em edição. Se houver rascunhos de outras janelas no mesmo navegador, use **Outros rascunhos de hoje** para baixar o TXT correspondente e revisar antes de importar. O histórico guarda até 100 revisões do dia. Restaurar um item removido registra um novo horário de cadastro.
 
 Em **Analisar mídias → Verificação dos arquivos do perfil**, confira as 25 ilustrações, os vídeos da espera e dos resultados, a faixa de espera e o alerta de BINGO. A tela usa a mesma seleção de arquivos da saída. Ao abrir, carrega cada imagem e verifica se o navegador consegue ler o início dos vídeos e áudios, sem emitir som. Arquivos opcionais ausentes ficam fora da contagem. Use **Verificar novamente** após substituir um arquivo no perfil. O diagnóstico completo por linha de comando está em [Testes](#testes).
 
@@ -121,6 +126,10 @@ Se a leitura da mídia falhar na transmissão, a central aguarda cinco segundos 
 Use **Áudio da espera** na Mesa para ir a **OBS e ajustes → Música da espera**. O atalho indica o volume configurado, inclusive quando a faixa está em pausa durante uma apuração. Escolha um MP3 ou WAV de até 48 MB. O navegador verifica o início sem emitir som. A central confere a estrutura do arquivo antes de substituir a faixa salva.
 
 Após **Adicionar faixa**, confira a prévia local em **Ouvir aqui**, ajuste o volume, marque **Tocar na espera do OBS** e use **Salvar áudio**. A faixa fica no perfil local e o OBS reproduz o áudio pela fonte Navegador da Kyara. Cada nova faixa começa desativada. Se outra janela mudar a faixa ou os ajustes enquanto você edita, **Carregar ajustes atuais** descarta a seleção e as alterações locais para mostrar o estado salvo.
+
+Em **BINGO e acertos**, escolha **Todos**, **BINGO**, **Outros acertos** ou **Tardios**. Combine a rodada com uma busca por número, palpite ou bicho. Os contadores acompanham a busca e a rodada. Clique em uma linha para comparar o horário de cadastro com a primeira publicação e conferir os números de cada prêmio. **Baixar TXT** inclui todas as páginas do filtro atual, sem o texto livre do editor.
+
+O BINGO exige o 1º prêmio e um cadastro anterior à primeira publicação. Duplas e ternos exigem todas as partes na mesma rodada. O alerta considera a publicação que completa a combinação. Na Federal, a conferência usa os prêmios de 1 a 5. Uma correção mantém o instante da primeira publicação. Para uma posição antiga sem registro de hora, a central usa o horário da rodada.
 
 A central mantém a faixa de espera vigente se a estrutura do novo WAV estiver incompleta. Reimporte o mesmo APK em **Android e visual** para recuperar mídias ausentes ou alteradas. Quando um vídeo de resultados falha temporariamente, a saída tenta recarregá-lo até duas vezes. Se o som de BINGO importado falhar antes de começar, a saída tenta o alerta embutido enquanto o aviso estiver visível.
 
@@ -176,9 +185,9 @@ A homologação do GitHub também executa diariamente às 06h45 de Fortaleza, al
 
 O relatório mostra o total de prêmios publicados por OCR no dia e em cada dupla. Se uma posição perde a origem OCR depois de publicada, a conferência registra a alteração.
 
-Em **Atualização**, a Kyara consulta as versões estáveis do GitHub. Para atualizar diretamente a instalação em uso, selecione o executável `Kyara-Studio-3.exe` e o `SHA512.txt` da mesma entrega. Confira a revisão e use **Instalar e reabrir** durante uma pausa da apuração. A central mantém uma cópia do executável anterior e reabre com o mesmo perfil. Confira seus resultados e os ajustes do OBS após a reabertura.
+Em **Atualização**, a Kyara consulta as versões estáveis do GitHub. Para novas entregas, usa `Kyara-Studio-3.exe` avulso e confere o SHA-256 publicado para esse arquivo. O aplicador confere o SHA-512 antes da troca e valida a reabertura da central. Se o executável novo falhar ao iniciar, tenta restaurar a versão anterior no mesmo caminho.
 
-O botão **Baixar e instalar** usa o ZIP da publicação oficial quando há uma versão estável compatível. A central confere o SHA-256 registrado pelo GitHub e o SHA-512 do executável antes da troca. A opção de conferência por SHA-256 permanece disponível para comprovantes legados.
+A transição de uma versão antiga que ainda espera o ZIP usa **Conferir uma atualização recebida**. Selecione `Kyara-Studio-3.exe` e `SHA512.txt` da mesma entrega oficial e confirme a atualização dentro da central. A conferência por SHA-256 continua disponível para comprovantes antigos.
 
 ## Testes
 
@@ -198,6 +207,10 @@ python checks/media.py "C:\caminho\kiara.webm" "C:\caminho\faixa.mp3"
 python checks/media_test.py -v
 ```
 
+Na nuvem Linux preparada para o projeto, execute `python3 checks/homologar_cloud.py` na raiz. O script compila a central, verifica Go e HTTP e roda a interface no Chromium e as suítes Python com OCR sintético e OBS simulado. Também usa FFmpeg para decodificar as 25 ilustrações, o alerta e o recorte de reprise, confere o gabarito e verifica o SHA-256 do recorte. O ensaio de interface usa a porta local 18876 e um perfil descartável. Cada execução cria `relatorio.txt`, `homologacao.html`, capturas e logs em `build/homologacao-*/`. O HTML abre offline e identifica etapas com falha e testes ignorados. O script retorna código 1 se alguma etapa falhar. A captura simulada inclui parada do produtor, quadro incompleto e cancelamento. O encerramento de processos filhos é testado no Windows.
+
+Para incluir os modelos do leitor no mesmo relatório, execute `python3 checks/homologar_cloud.py --modelos-reais`. Na primeira execução, o ambiente precisa das dependências de `motor/requirements.txt` e de acesso aos pesos do PaddleOCR e do Whisper. O ensaio usa áudio de teste em português, silêncio e tabelas dos seis canais. O resultado aparece nos registros **voz** e **ocr**. O teste de OBS desta rotina usa um servidor simulado. O ensaio de Windows abaixo usa o OBS Portátil.
+
 Para os testes Python em desenvolvimento, use um ambiente virtual separado com Python 3.11. O servidor de ensaio do OBS usa o pacote de desenvolvimento websockets.
 
 ```powershell
@@ -206,12 +219,13 @@ py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe checks\look_test.py
 .\.venv\Scripts\python.exe checks\rio_test.py
 .\.venv\Scripts\python.exe checks\history_test.py
+.\.venv\Scripts\python.exe checks\process_test.py
 .\.venv\Scripts\python.exe checks\reader_test.py
 .\.venv\Scripts\python.exe checks\ocr_test.py
 .\.venv\Scripts\python.exe checks\obs_test.py
 ```
 
-Os utilitários de validação da raiz usam o perfil instalado. `VALIDAR_WINDOWS_OBS.bat` confere conexão e estado da fonte. `VALIDAR_VOZ.bat` testa o modelo com silêncio. `VALIDAR_30_MINUTOS.bat` faz amostragens periódicas da central durante meia hora. Esses testes não confirmam a disponibilidade de fontes externas em sorteios futuros.
+Os utilitários de validação da raiz usam o perfil instalado. `VALIDAR_WINDOWS_OBS.bat` confere conexão e estado da fonte. `VALIDAR_VOZ.bat` verifica três segundos de silêncio e a leitura de 4321 em uma amostra de fala sintética em português. A conferência combina essa leitura com um resultado visual de teste e rejeita 4320. `VALIDAR_30_MINUTOS.bat` faz amostragens periódicas da central durante meia hora. Esses testes não confirmam a disponibilidade de fontes externas em sorteios futuros.
 
 O ensaio do OCR usa quadros sintéticos dos seis layouts e verifica a captura por FFmpeg de um vídeo sem áudio. Com o ambiente do leitor e o modelo de OCR disponíveis, execute `checks/ocr_test.py --real` para repetir as leituras com PaddleOCR. O GitHub Actions fornece o executável que passou pela homologação, acompanhado de `SHA512.txt`.
 

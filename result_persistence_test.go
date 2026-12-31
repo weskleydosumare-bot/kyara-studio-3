@@ -18,6 +18,7 @@ func TestResultadoReverteFalhaDeGravacao(t *testing.T) {
 		return Result{Slot: slot, Prize: position, Number: number, Group: group(number), Origin: "OCR"}
 	}
 	proposal := prize(6, "7280")
+	savedNumber := "0100"
 	for _, tc := range []struct {
 		name    string
 		action  Action
@@ -25,7 +26,7 @@ func TestResultadoReverteFalhaDeGravacao(t *testing.T) {
 		pending int
 	}{
 		{"publicar", Action{Op: "result", Focus: slot.key(), Result: prize(7, "893")}, "893", 2},
-		{"corrigir", Action{Op: "result", Focus: slot.key(), Result: proposal, Replace: true, ExpectedNumber: "0100"}, "7280", 1},
+		{"corrigir", Action{Op: "result", Focus: slot.key(), Result: proposal, Replace: true, ExpectedNumber: &savedNumber}, "7280", 1},
 		{"aceitar", Action{Op: "accept", Focus: slot.key(), Result: proposal}, "7280", 1},
 		{"descartar", Action{Op: "discard", Focus: slot.key(), Result: proposal}, "0100", 1},
 		{"leitura", Action{Result: prize(7, "893")}, "893", 2},

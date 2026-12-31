@@ -16,7 +16,7 @@ function review(z){
  return z
 }
 const start=Date.now();
-let seen=new Set(),until=0,first=true,bingoAudio,connectionTimer;
+let seen=new Set(),until=0,first=true,bingoAudio,connectionTimer,seenDay,activeWin;
 $('#logo').innerHTML=brand
 $('#sample').hidden=!demo
 function trial(z){
@@ -150,6 +150,7 @@ function clearBingo(){
  bingoAudio?.pause()
  bingoAudio=null
  until=0
+ activeWin=undefined
  $('#win').hidden=true
  $('#win').textContent=''
 }
@@ -164,16 +165,28 @@ function playBingoSound(){
  })
 }
 function bingo(z){
- let wins=z.Hits.filter(h=>h.Bingo&&(!z.Focus||key(h.Result)==key(z.Focus)||z.Pair&&key(h.Result)==key(z.Pair)))
- const fresh=wins.filter(h=>!seen.has([key(h.Result),h.Result.Prize,h.Result.At,h.Guess.Kind,h.Guess.Value].join('/'))&&z.Now-h.Result.At<10000&&h.Result.Origin!='Arquivo do canal')
- if((!first&&fresh.length)||(first&&demo=='bingo')){
- let h=fresh[0]||wins[0]
- $('#win').innerHTML=`<div class="burst"></div>${face(h.Result.Group)}<div><h3>${esc(h.Result.Name)} • ${h.Result.Prize}º prêmio • ${h.Result.Number}</h3><strong>BINGO!</strong><b>${h.Guess.Kind} · ${guess(h.Guess)}</b></div>`
- $('#win').hidden=false;until=Date.now()+6500
- if(z.Settings.Alert&&window.self==window.top)playBingoSound()
+ if(seenDay!==z.Day){seen.clear();seenDay=z.Day}
+ const wins=z.Hits.filter(h=>h.Bingo&&(!z.Focus||key(h.Result)===key(z.Focus)||z.Pair&&key(h.Result)===key(z.Pair)))
+ const id=h=>[key(h.Result),h.Result.Prize,h.Result.At,h.Guess.Kind,h.Guess.Value].join('/')
+ // A combinação só existe quando a última posição necessária é publicada.
+ const fresh=wins.find(h=>{
+  if(seen.has(id(h)))return false
+  const parts=h.Prizes ? z.Results.filter(r=>key(r)===key(h.Result)&&h.Prizes.includes(r.Prize)) : [h.Result]
+  if(h.Prizes&&parts.length!==h.Prizes.length)return false
+  if(parts.some(r=>r.Origin==='Arquivo do canal'||r.Origin?.endsWith(' · arquivo')))return false
+  return z.Now-Math.max(...parts.map(r=>r.At))<10000
+ })
+ if((!first&&fresh)||(first&&demo==='bingo')){
+  const h=fresh||wins[0]
+  activeWin=id(h)
+  const prizes=h.Prizes ? h.Prizes.map(n=>n+'º').join(' + ')+' prêmios' : h.Result.Prize+'º prêmio • '+h.Result.Number
+  $('#win').innerHTML=`<div class="burst"></div>${face(h.Result.Group)}<div><h3>${esc(h.Result.Name)} • ${esc(prizes)}</h3><strong>BINGO!</strong><b>${esc(h.Guess.Kind)} · ${esc(guess(h.Guess))}</b></div>`
+  $('#win').hidden=false
+  until=Date.now()+6500
+  if(z.Settings.Alert&&window.self===window.top)playBingoSound()
  }
- for(let h of wins)seen.add([key(h.Result),h.Result.Prize,h.Result.At,h.Guess.Kind,h.Guess.Value].join('/'))
- if(until&&Date.now()>until)clearBingo()
+ for(const hit of wins)seen.add(id(hit))
+ if(until&&(Date.now()>until||!wins.some(hit=>id(hit)===activeWin)))clearBingo()
  first=false
 }
 const prizeTicker=$('#first-prize-ticker')

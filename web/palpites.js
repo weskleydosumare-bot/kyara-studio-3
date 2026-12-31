@@ -1,14 +1,17 @@
-import {$,animals,esc,face,guess,guessGroup,guessLine,html,pad,state,time} from './core.js'
+import {$,animals,downloadText,esc,face,guess,guessGroup,guessLine,html,pad,state,time} from './core.js'
+import {prizeLabel,renderHits} from './acertos.js'
+import {clearDraft,keepDraft,openDraft} from './rascunhos.js'
 
 const editor=$('#guess-sheet'), notice=$('#pick-save-status')
 const selected=new Set()
 let current, originDay, revision, saving=false, dirty=false, blocked=false, enteringFile=false, timer, importedNote='', retries=0
 let baseItems=[],draftChecked=''
-const draftKey=day=>'kyara3:palpites:rascunho:'+day
 const destination=g=>g.Slot||[g.Game,g.Time].filter(Boolean).join(' · ')||'Todas de hoje'
 const scopeKey=g=>JSON.stringify([g.Slot||'',g.Game||'',g.Time||''])
 function rememberDraft(){
- try{if(dirty)localStorage.setItem(draftKey(originDay),JSON.stringify({day:originDay,text:editor.value,revision,base:baseItems}));else localStorage.removeItem(draftKey(originDay))}catch{}
+ if(!dirty){clearDraft();return}
+ if(keepDraft({day:originDay,text:editor.value,revision,base:baseItems})===false)
+  status('Sem espaço para o rascunho local. Use Baixar texto para guardar uma cópia.','error')
 }
 
 function status(message,tone='normal'){
@@ -112,18 +115,32 @@ function groupButtons(){
 
 export function renderPicks(data){
  if(current?.BootID===data.BootID&&data.Now<current.Now)return
- if(current&&current.Day!==data.Day)selected.clear()
+ if(current&&current.Day!==data.Day){
+  selected.clear()
+  $('#number').value=''
+  $('#bet-slot').value=''
+ }
  current=data
  if(data.Picks){
-  if(!originDay||!dirty&&!saving&&data.Picks.Revision!==revision){
+  editor.disabled=false
+  $('#pick-download').disabled=false
+  if(!originDay||!dirty&&!saving&&(data.Picks.Revision!==revision||originDay!==data.Day)){
    adopt(data.Picks,data.Day)
    status(data.Guesses.length?'Lista salva e atualizada na saída.':'Pronto para receber sua lista.')
   }else if(originDay!==data.Day&&!blocked){
    hold('O dia mudou. Seu texto está no campo. Use a lista salva para abrir o novo dia.')
   }
-  if(draftChecked!==data.Day){
+  if(draftChecked!==data.Day&&originDay===data.Day){
    draftChecked=data.Day
-   try{const draft=JSON.parse(localStorage.getItem(draftKey(data.Day))||'null');if(draft?.day===data.Day&&typeof draft.text==='string'&&draft.text.length<=50000&&Array.isArray(draft.base)){editor.value=draft.text;revision=draft.revision;baseItems=draft.base;dirty=true;status('Rascunho local recuperado. Salvando automaticamente…');scheduleSave()}}catch{}
+   const draft=openDraft(data.Day)
+   if(draft){
+    editor.value=draft.text
+    revision=draft.revision
+    baseItems=draft.base
+    dirty=true
+    status('Rascunho local recuperado. Salvando automaticamente…')
+    scheduleSave()
+   }
   }
   $('#pick-page').textContent=data.Guesses.length+' '+(data.Guesses.length===1?'palpite':'palpites')
   html($('#pick-preview'),data.Guesses.length?`<div class="pick-preview-list">${data.Guesses.map(g=>{const group=guessGroup(g);return `<div class="pick-preview-row">${group?face(group):'<span class="pick-star" aria-hidden="true">✦</span>'}<div><b>${esc(g.Kind)}</b><small>${esc(destination(g))}</small></div><strong>${esc(g.Kind==='Grupo'?'G'+g.Value:guess(g))}</strong></div>`}).join('')}</div>`:'<p class="empty">Seus palpites aparecerão aqui assim que você os adicionar.</p>')
@@ -150,7 +167,8 @@ function renderList(){
  const valid=current.Hits.filter(h=>!h.Bingo||h.Result.Prize===1)
  const tardios=current.LateHits||[]
  const hits=new Map(), published=new Map()
- for(const entry of [...valid,...tardios.map(h=>({...h,Late:true}))]){
+ const entries=[...valid,...tardios.map(h=>({...h,Late:true}))]
+ for(const entry of entries){
   if(!hits.has(entry.Guess.ID))hits.set(entry.Guess.ID,[])
   hits.get(entry.Guess.ID).push(entry)
  }
@@ -160,7 +178,8 @@ function renderList(){
  }
  const late=g=>(hits.get(g.ID)||[]).some(h=>h.Late)||!!g.Slot&&(g.PlacedAt||g.ID)>=(published.get(g.Slot)||Infinity)
  const bingos=valid.filter(h=>h.Bingo).length
- html($('#pick-confirmed'),[...valid,...tardios.map(h=>({...h,Late:true}))].map(h=>`<div class="listitem"><div><b>${esc(h.Result.Name)} · ${esc(h.Guess.Kind)} · ${esc(guess(h.Guess))}</b><small>${h.Result.Prize}º prêmio</small></div><strong class="${h.Late?'pick-late':h.Bingo?'pick-bingo':'pick-hit'}">${h.Late?'Registro tardio':h.Bingo?'BINGO':'Acerto'}</strong></div>`).join('')||'<p class="empty">Nenhum acerto confirmado até agora.</p>')
+ renderHits(current,entries,published)
+ html($('#pick-confirmed'),entries.map(h=>`<div class="listitem"><div><b>${esc(h.Result.Name)} · ${esc(h.Guess.Kind)} · ${esc(guess(h.Guess))}</b><small>${prizeLabel(h)}</small></div><strong class="${h.Late?'pick-late':h.Bingo?'pick-bingo':'pick-hit'}">${h.Late?'Registro tardio':h.Bingo?'BINGO':'Acerto'}</strong></div>`).join('')||'<p class="empty">Nenhum acerto confirmado até agora.</p>')
  $('#gcount').textContent=current.Guesses.length
  $('#pick-hit-count').textContent=valid.length-bingos
  $('#pick-bingo-count').textContent=bingos
@@ -175,7 +194,7 @@ function renderList(){
   return true
  })
  html($('#picks'),picks.map(g=>{
-  const details=(hits.get(g.ID)||[]).map(({Bingo,Late,Result:r})=>`<p class="${Late?'pick-late':Bingo?'pick-bingo':'pick-hit'}">${Late?'Acerto tardio':Bingo?'BINGO':'Acerto'} · ${esc(r.Name)} · ${esc(r.Prize)}º prêmio</p>`).join('')
+  const details=(hits.get(g.ID)||[]).map(({Bingo,Late,Result:r,Prizes})=>`<p class="${Late?'pick-late':Bingo?'pick-bingo':'pick-hit'}">${Late?'Acerto tardio':Bingo?'BINGO':'Acerto'} · ${esc(r.Name)} · ${prizeLabel({Result:r,Prizes})}</p>`).join('')
   const note=late(g)&&!details?'<p class="pick-late">Registrado após a primeira publicação</p>':''
   return `<div class="listitem pick-item">${g.Kind==='Grupo'?face(g.Value):''}<div><b>${esc(guess(g))}</b><p>${esc(g.Kind)} · ${esc(destination(g))}</p>${details}${note}</div><button type="button" class="delete" data-pick-delete="${g.ID}" aria-label="Remover ${esc(guess(g))}">×</button></div>`
  }).join('')||`<p class="empty">${current.Guesses.length?'Nenhum palpite neste filtro.':'Nenhum palpite cadastrado hoje.'}</p>`)
@@ -229,13 +248,20 @@ export function attachPicks(){
  document.addEventListener('visibilitychange',()=>{
   if(document.hidden&&dirty&&!blocked){clearTimeout(timer);saveDraft()}
  })
- window.addEventListener('pagehide',()=>{rememberDraft();if(dirty&&!blocked)saveDraft()})
+ window.addEventListener('pagehide',()=>{if(dirty&&!blocked)saveDraft()})
+ $('#pick-download').onclick=()=>downloadText('kyara-palpites-'+originDay+'.txt',editor.value)
  $('#palpites').addEventListener('paste',e=>{if(e.clipboardData?.files.length){e.preventDefault();importFiles(Array.from(e.clipboardData.files))}})
  $('#pick-files').onchange=e=>importFiles(Array.from(e.target.files))
  drop.ondragover=e=>{e.preventDefault();drop.classList.add('dragging')}
  drop.ondragleave=e=>{if(!drop.contains(e.relatedTarget))drop.classList.remove('dragging')}
  drop.ondrop=e=>{e.preventDefault();drop.classList.remove('dragging');importFiles(Array.from(e.dataTransfer.files))}
- $('#pick-reload').onclick=()=>{if(current?.Picks){adopt(current.Picks,current.Day);rememberDraft();groupButtons();status('Lista salva carregada.')}}
+ $('#pick-reload').onclick=()=>{
+  if(!current?.Picks)return
+  adopt(current.Picks,current.Day)
+  clearDraft()
+  status('Lista salva carregada.')
+  renderPicks(current)
+ }
  $('#pick-undo').onclick=async()=>{
   if(saving||!current?.Picks)return
   if(dirty){adopt(current.Picks,current.Day);rememberDraft();renderPicks(current);status('Alteração não salva desfeita.','success');return}
@@ -272,7 +298,7 @@ export function attachPicks(){
   $('#number-form').hidden=!length
   if(length){input.maxLength=length;input.pattern=`[0-9]{${length}}`;input.placeholder='0'.repeat(length);input.value=''}
  }
- $('#bet-slot').onchange=()=>{selected.clear();groupButtons()}
+ $('#bet-slot').onchange=()=>{selected.clear();input.value='';groupButtons()}
  $('#animals').onclick=e=>{
   const button=e.target.closest('button[data-group]')
   if(!button||button.disabled)return

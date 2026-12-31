@@ -40,6 +40,13 @@ type releaseAsset struct {
 	Size   int64  `json:"size"`
 }
 
+func (asset releaseAsset) validFor(tag string) bool {
+	digest, hasSHA256 := strings.CutPrefix(asset.Digest, "sha256:")
+	return (asset.Name == updateExe || asset.Name == updatePackage) &&
+		asset.URL == updateReleases+"/download/"+tag+"/"+asset.Name &&
+		asset.Size >= 2 && asset.Size <= updateLimit && hasSHA256 && validDigest(digest, 32)
+}
+
 func validDigest(value string, bytes int) bool {
 	_, err := hex.DecodeString(value)
 	return len(value) == 2*bytes && err == nil
@@ -125,11 +132,13 @@ func checkRelease(ctx context.Context, client updateHTTP, installed string) (upd
 		}
 	}
 	if info.State == "disponivel" {
-		expectedURL := updateReleases + "/download/" + release.Tag + "/" + updatePackage
 		for _, asset := range release.Assets {
-			if asset.Name == updatePackage && asset.URL == expectedURL && asset.Size > 0 && asset.Size <= updateLimit &&
-				strings.HasPrefix(asset.Digest, "sha256:") && validDigest(strings.TrimPrefix(asset.Digest, "sha256:"), 32) {
-				info.asset, info.Automatic = asset, true
+			if !asset.validFor(release.Tag) {
+				continue
+			}
+			info.asset, info.Automatic = asset, true
+			// Prefira o executável mesmo quando a entrega contém o pacote legado.
+			if asset.Name == updateExe {
 				break
 			}
 		}

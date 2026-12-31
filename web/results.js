@@ -1,12 +1,13 @@
-import {$,animals,esc,face,html,key,pad} from './core.js'
+import {$,animals,date,downloadText,esc,face,html,key,pad} from './core.js'
 
 const round=$('#round'), prize=$('#prize'), number=$('#value'), replace=$('#replace')
 const filter=$('#result-round'), search=$('#result-search')
 const normalize=text=>text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
 const form=$('#publish'), progress=$('#result-progress'), next=$('#result-next')
 const submit=form.querySelector('button'), advance=$('#result-advance'), download=$('#export-results')
+const downloadPlain=$('#export-results-text')
 const positions=$('#result-positions'), prizes=[1,2,3,4,5,6,7]
-let current, results=[], selection, published, draftRound, draftPrize, revision=0
+let current, results=[], selection, published, proposed, draftRound, draftPrize, revision=0
 let offline=false, busy=false, refreshing=false
 
 function positionsForRound(){
@@ -48,10 +49,12 @@ function showPosition(){
  const {saved,pending}=list.find(({position})=>position===+prize.value)||{}
  const unavailable=offline||busy||refreshing||!current
  // A autorização vale apenas para a posição conferida, inclusive a origem e o horário.
- const target=JSON.stringify([current?.BootID,round.value,prize.value,slot?.Time,saved?.Number,saved?.Origin,saved?.At])
+ const target=JSON.stringify([current?.BootID,round.value,prize.value,slot?.Time,saved?.Number,saved?.Origin,saved?.At,pending?.Number])
+ if(selection&&target!==selection&&!busy)number.value=''
  if(target!==selection||unavailable||!saved)replace.checked=false
  selection=target
  published=saved?.Number
+ proposed=pending?.Number
  replace.disabled=unavailable||!saved
  submit.disabled=unavailable||!slot||!!saved&&!replace.checked
  prize.disabled=number.readOnly=!slot
@@ -88,9 +91,9 @@ function showHistory(){
   : 'Nenhum resultado publicado hoje.'
  if($('#result-count').textContent!==summary)$('#result-count').textContent=summary
  $('#clear-results').disabled=!filter.value&&!search.value
- download.disabled=!matches.length
+ download.disabled=downloadPlain.disabled=!matches.length
  const rows=matches.map(r=>`<div class="result-row">
-  <div><b>${esc(r.Name)}</b><small>${esc(r.Time)} · ${r.Prize}º prêmio</small></div>
+  <div><a href="/tv?rodada=${encodeURIComponent(r.Name)}" target="_blank" rel="noopener"><b>${esc(r.Name)}</b></a><small>${esc(r.Time)} · ${r.Prize}º prêmio</small></div>
   <div class="result-number">${face(r.Group)}<div><b>${esc(r.Number)}</b><small>${pad(r.Group)} · ${animals[r.Group]}</small></div></div>
   <small>${esc(r.Origin)}</small>
   <button data-round="${esc(key(r))}" data-position="${r.Prize}" aria-label="Conferir ${r.Prize}º prêmio de ${esc(r.Name)}">Conferir</button>
@@ -117,6 +120,14 @@ function exportResults(){
  link.download='kyara-resultados-'+current.Day+'.csv'
  link.click()
  setTimeout(()=>URL.revokeObjectURL(url),1000)
+}
+
+function exportPlain(){
+ const matches=filteredResults()
+ if(!matches.length)return
+ const lines=['Kyara Studio · Resultados · '+date(current.Day), 'Horários de Brasília',
+  ...matches.map(r=>`${r.Name} · ${r.Time} · ${r.Prize}º · ${r.Number} · ${pad(r.Group)} ${animals[r.Group]} · ${r.Origin}`)]
+ downloadText('kyara-resultados-'+current.Day+'.txt',lines.join('\r\n')+'\r\n')
 }
 
 export function renderResults(data,disconnected=false){
@@ -178,7 +189,8 @@ export function attachResults(send){
   const {approve,drop,key}=b.dataset
   const actions=b.parentElement
   const result={Prize:Number(approve||drop),Number:actions.dataset.number}
-  await commit(approve?'accept':'discard',{Focus:key,Result:result})
+  const saved=results.find(r=>r.Prize===result.Prize&&r.Day+'/'+r.Name===key)
+  await commit(approve?'accept':'discard',{Focus:key,Result:result,ExpectedNumber:saved?.Number||''})
  }
  prize.innerHTML=prizes.map(p=>`<option value="${p}">${p}º prêmio</option>`).join('')
  positions.innerHTML=prizes.map(p=>`<button class="result-position" data-prize="${p}"><b>${p}º</b><small></small></button>`).join('')
@@ -192,6 +204,7 @@ export function attachResults(send){
  showPosition()
  search.oninput=filter.onchange=showHistory
  download.onclick=exportResults
+ downloadPlain.onclick=exportPlain
  $('#clear-results').onclick=()=>{
   search.value=filter.value=''
   showHistory()
@@ -228,7 +241,7 @@ export function attachResults(send){
   if(submit.disabled)return
   const action={
    Result:{Number:number.value,Prize:+prize.value},Focus:round.value,
-   Replace:replace.checked,ExpectedNumber:published
+   Replace:replace.checked,ExpectedNumber:published||'',ExpectedPending:proposed||''
   }
   const edit=revision, boot=current.BootID, sequence=advance.checked&&!action.Replace
   const sent=await commit('result',action,'Posição registrada')

@@ -1,6 +1,5 @@
-import {$, animalImage, animals, bingoSound, esc, html, originalMedia, waitingVideo, waitingTrack} from './core.js'
+import {$, animalImage, animals, bingoSound, esc, html, originalMedia, pad, waitingVideo, waitingTrack} from './core.js'
 import {mediaCrop} from './recorte.js'
-import {seconds} from './quadros.js'
 import {videoMap} from './mapa_video.js'
 
 const stage = $('#media-content')
@@ -12,6 +11,8 @@ let sources = []
 let libraryKey
 let selected
 let preview
+let inspection
+const wavHeaderLimit = 64 * 1024
 
 function detail(label, value) {
  const entry = document.createElement('div')
@@ -21,6 +22,93 @@ function detail(label, value) {
  description.textContent = value
  entry.append(term, description)
  info.append(entry)
+}
+
+function formatSize(size) {
+ if (size === 1) return '1 byte'
+ const units = ['bytes', 'KB', 'MB', 'GB']
+ let unit = 0
+ while (size >= 1024 && unit < units.length - 1) {
+  size /= 1024
+  unit++
+ }
+ return size.toLocaleString('pt-BR', {maximumFractionDigits:2}) + ' ' + units[unit]
+}
+
+function formatDuration(seconds) {
+ const ms = Math.round(seconds * 1000)
+ const hours = Math.floor(ms / 3600000)
+ const minutes = Math.floor(ms / 60000) % 60
+ const fraction = String(ms % 1000).padStart(3, '0').replace(/0+$/, '')
+ return (hours ? pad(hours) + ':' : '') + pad(minutes) + ':' + pad(Math.floor(ms / 1000) % 60)
+  + (fraction ? ',' + fraction : '')
+}
+
+function aspectRatio(width, height) {
+ let a = width, b = height
+ while (b) [a, b] = [b, a % b]
+ return width / a + ':' + height / a
+}
+
+function pcmDetails(data, start, length) {
+ const format = data.getUint16(start, true)
+ // WAVE_FORMAT_EXTENSIBLE identifica PCM pelo GUID do subformato.
+ const extendedPCM = format === 0xfffe && length >= 40 &&
+  data.getUint32(start + 24, true) === 1 && data.getUint32(start + 28) === 0x00001000 &&
+  data.getUint32(start + 32) === 0x800000aa && data.getUint32(start + 36) === 0x00389b71
+ if (format !== 1 && !extendedPCM) return
+ const channels = data.getUint16(start + 2, true)
+ const rate = data.getUint32(start + 4, true)
+ const validBits = extendedPCM ? data.getUint16(start + 18, true) : 0
+ const bits = validBits || data.getUint16(start + 14, true)
+ if (channels && rate && bits) return {channels, rate, bits}
+}
+
+function inspectWav(buffer, size) {
+ const data = new DataView(buffer)
+ const tag = offset => String.fromCharCode(...new Uint8Array(buffer, offset, 4))
+ if (data.byteLength < 12 || tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return {size}
+ // Em WAV gravado por streaming, 0xffffffff indica tamanho desconhecido.
+ const truncated = (start, length) => size > 0 && length !== 0xffffffff && start + length > size
+ if (truncated(8, data.getUint32(4, true))) return {invalid:true}
+ let pcm
+ // Blocos adicionais podem preceder "fmt " e usam alinhamento de dois bytes.
+ for (let pos = 12; pos + 8 <= data.byteLength;) {
+  const length = data.getUint32(pos + 4, true)
+  const start = pos + 8
+  if (truncated(start, length)) return {invalid:true}
+  if (tag(pos) === 'data') {
+   if (!length || start === size) return {invalid:true}
+   break
+  }
+  if (tag(pos) === 'fmt ' && length >= 16 && start + length <= data.byteLength) {
+   pcm = pcmDetails(data, start, length)
+  }
+  pos = start + length + length % 2
+ }
+ return {size, pcm}
+}
+
+async function inspectMedia(file, source, wav, signal) {
+ if (!source) {
+  if (wav) return inspectWav(await file.slice(0, wavHeaderLimit).arrayBuffer(), file.size)
+  return {size:file.size}
+ }
+ const response = await fetch(source, {
+  method: wav ? 'GET' : 'HEAD',
+  headers: wav ? {Range:'bytes=0-' + (wavHeaderLimit - 1)} : {},
+  signal:AbortSignal.any([signal, AbortSignal.timeout(4000)])
+ })
+ if (!response.ok) return {}
+ const length = Number(response.headers.get('Content-Length'))
+ const range = response.headers.get('Content-Range')
+ const size = response.status === 206 ? Number(range?.split('/')[1]) : length
+ // Se o servidor ignorar o Range, não baixe uma segunda cópia da faixa.
+ if (wav && length > 0 && length <= wavHeaderLimit && !response.headers.has('Content-Encoding')) {
+  return inspectWav(await response.arrayBuffer(), size)
+ }
+ await response.body?.cancel()
+ return {size}
 }
 
 function showWaveform(buffer) {
@@ -48,7 +136,9 @@ function showWaveform(buffer) {
  }
  stage.prepend(canvas)
  const peak = Math.max(...bars)
- detail('Canais', buffer.numberOfChannels)
+ if (!Array.from(info.querySelectorAll('dt')).some(term => term.textContent === 'Canais')) {
+  detail('Canais', buffer.numberOfChannels)
+ }
  detail('Pico decodificado', peak ? (20 * Math.log10(peak)).toLocaleString('pt-BR', {maximumFractionDigits:2}) + ' dBFS' : 'Silêncio')
  if (silent.length) notice.textContent = 'Sem variação de sinal nos canais ' + silent.join(', ') + '.'
  else if (peak >= 1) notice.textContent = 'O sinal atingiu o limite digital. Confira a distorção nos trechos em amarelo.'
@@ -84,13 +174,22 @@ function markSelection() {
 
 function clearSource() {
  pauseMedia()
+ inspection?.abort()
+ inspection = undefined
  map.reset()
  if (selected?.file) URL.revokeObjectURL(selected.url)
+ const element = preview
  selected = preview = undefined
+ element?.removeAttribute('src')
+ element?.load?.()
  crop.reset()
  stage.replaceChildren()
  info.replaceChildren()
  $('#media-actions').hidden = true
+ $('#media-name').textContent = 'Prévia local'
+ $('#clear-media').hidden = true
+ notice.textContent = ''
+ notice.removeAttribute('data-error')
 }
 
 function frameProblem() {
@@ -114,18 +213,30 @@ function refreshActions() {
 function selectSource(source) {
  clearSource()
  selected = source
+ const filename = source.filename || source.file?.name ||
+  decodeURIComponent(new URL(source.url, location.href).pathname.split('/').at(-1))
+ const extension = filename.split('.').at(-1)
  const element = document.createElement(source.kind)
  preview = element
  stage.replaceChildren(element)
  $('#media-name').textContent = source.name
+ $('#clear-media').hidden = false
  notice.textContent = 'Carregando prévia…'
  markSelection()
- element.onerror = () => {
+ function fail(message) {
   if (element !== preview) return
   clearSource()
   markSelection()
-  notice.textContent = 'Arquivo indisponível ou formato incompatível. Selecione outra mídia.'
+  notice.dataset.error = 'true'
+  notice.textContent = message
  }
+ element.onerror = () => fail('Arquivo indisponível ou formato incompatível. Selecione outra mídia.')
+ inspection = new AbortController()
+ const details = inspectMedia(source.file, source.file ? '' : source.url,
+  extension.toLowerCase() === 'wav', inspection.signal).catch(() => ({size:source.file?.size}))
+ details.then(meta => {
+  if (meta.invalid) fail('O WAV está incompleto ou sem áudio. Confira o arquivo de origem.')
+ })
  if (source.kind === 'img') {
   element.alt = source.name
   element.onload = () => loaded(element.naturalWidth, element.naturalHeight)
@@ -135,11 +246,22 @@ function selectSource(source) {
   element.playsInline = true
   element.onloadeddata = () => loaded(element.videoWidth, element.videoHeight)
  }
- function loaded(width, height) {
+ async function loaded(width, height) {
+  const {size, pcm, invalid} = await details
   if (element !== preview) return
+  if (invalid) return fail('O WAV está incompleto ou sem áudio. Confira o arquivo de origem.')
   notice.textContent = ''
-  if (source.file) detail('Tamanho', (source.file.size / 1024).toLocaleString('pt-BR', {maximumFractionDigits:1}) + ' KB')
-  if (Number.isFinite(element.duration)) detail('Duração', seconds(element.duration))
+  info.replaceChildren()
+  detail('Arquivo', filename)
+  detail('Formato', extension.toUpperCase())
+  if (Number.isSafeInteger(size) && size > 0) detail('Tamanho', formatSize(size))
+  if (Number.isFinite(element.duration)) detail('Duração', formatDuration(element.duration))
+  if (pcm) {
+   const label = {1:' · Mono', 2:' · Estéreo'}[pcm.channels] || ''
+   detail('Canais', pcm.channels + label)
+   detail('Taxa de amostragem', pcm.rate.toLocaleString('pt-BR') + ' Hz')
+   detail('Profundidade', pcm.bits + ' bits')
+  }
   if (source.kind === 'audio') {
    analyzeAudio(source, element)
    return
@@ -149,7 +271,8 @@ function selectSource(source) {
    return
   }
   if (source.kind === 'video') map.open(element, source.name)
-  detail('Resolução', width + ' × ' + height)
+  detail('Dimensões', width + ' × ' + height + ' px')
+  detail('Proporção', aspectRatio(width, height))
   detail('Orientação', width === height ? 'Quadrada' : width > height ? 'Horizontal' : 'Vertical')
   $('#media-actions').hidden = false
   $('#media-save').textContent = source.kind === 'video' ? 'Baixar quadro PNG' : 'Baixar PNG'
@@ -169,6 +292,7 @@ function openFile(file) {
   clearSource()
   markSelection()
   $('#media-name').textContent = file.name
+  notice.dataset.error = 'true'
   notice.textContent = 'Escolha um arquivo válido em um dos formatos indicados.'
   return
  }
@@ -217,6 +341,10 @@ function captureFrame(sendToLab) {
 export function attachMedia(sendToLab) {
  const input = $('#media-file')
  $('#media-open').onclick = () => input.click()
+ $('#clear-media').onclick = () => {
+  clearSource()
+  markSelection()
+ }
  input.onchange = () => {
   openFile(input.files[0])
   input.value = ''
@@ -230,11 +358,19 @@ export function attachMedia(sendToLab) {
  inspector.ondrop = event => {
   event.preventDefault()
   inspector.classList.remove('dragging')
-  openFile(event.dataTransfer.files[0])
+  if (event.dataTransfer.files.length === 1) openFile(event.dataTransfer.files[0])
+  else {
+   clearSource()
+   markSelection()
+   notice.textContent = 'Solte um arquivo por vez.'
+  }
  }
  $('#midias').onclick = event => {
   const button = event.target.closest('[data-media]')
-  if (button) selectSource(sources.find(source => source.id === button.dataset.media))
+  if (button) {
+   const source = sources.find(item => item.id === button.dataset.media)
+   if (source) selectSource(source)
+  }
  }
  $('#media-save').onclick = () => captureFrame()
  $('#media-ocr').onclick = () => captureFrame(sendToLab)
@@ -247,9 +383,11 @@ export function renderMedia(data) {
  libraryKey = key
  const tracks = [
   {id:'alert', kind:'audio', name:'Alerta de BINGO', url:bingoSound(data.Visual)},
-  {id:'music', kind:'audio', name:'Música da espera', url:waitingTrack(data.Visual, data.Music)?.url},
+  {id:'music', kind:'audio', name:'Música da espera', filename:data.Music?.Name, url:waitingTrack(data.Visual, data.Music)?.url},
   {id:'waiting', kind:'video', name:'Vídeo da espera', url:waitingVideo(data)},
-  {id:'results', kind:'video', name:'Vídeo de resultados', url:originalMedia(data.Visual, 'resultados.mp4')}
+  {id:'results', kind:'video', name:'Vídeo de resultados', url:originalMedia(data.Visual, 'resultados.mp4')},
+  {id:'open', kind:'video', name:'Vinheta de abertura', url:originalMedia(data.Visual, 'abertura.mp4')},
+  {id:'end', kind:'video', name:'Vinheta de encerramento', url:originalMedia(data.Visual, 'encerramento.mp4')}
  ].filter(track => track.url)
  const gallery = animals.slice(1).map((name, index) => ({
   id:'animal-' + index, kind:'img', name, url:animalImage(index + 1, data.Visual)
@@ -263,5 +401,5 @@ export function renderMedia(data) {
  markSelection()
  if (selected?.file) return
  const active = sources.find(source => source.id === selected?.id) || tracks[0]
- if (active.url !== selected?.url) selectSource(active)
+ if (active && active.url !== selected?.url) selectSource(active)
 }
