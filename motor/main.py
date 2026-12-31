@@ -954,10 +954,11 @@ def run():
     if not config.MODO_PLACAR:
         # Primeiro o modelo. Não iniciar duas consultas yt-dlp e o histórico
         # durante o carregamento das DLLs e dos pesos do OCR no Windows.
-        import history
+        import history,archive_look
         threading.Thread(target=refresh,daemon=True).start()
         threading.Thread(target=recover,daemon=True).start()
         threading.Thread(target=history.monitor,args=(lambda:state,report),daemon=True).start()
+        threading.Thread(target=archive_look.monitor,args=(lambda:state,send),daemon=True).start()
         for region in history.PUBLIC:
             threading.Thread(target=history.monitor_ranking,args=(lambda:state,report,region),daemon=True).start()
     live()
