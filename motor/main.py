@@ -1,7 +1,7 @@
 """Serviço local de captura, conferência e integração da Kyara Studio."""
 import json,logging,os,sys,threading,time,re,queue
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from dataclasses import replace
+from dataclasses import dataclass,replace
 from math import ceil
 from pathlib import Path
 from urllib.request import Request,build_opener,ProxyHandler
@@ -11,7 +11,7 @@ import config
 from channel import catalog,catalog_live_ids,merge_catalogs,parse,live_slot,archived_frame,CHANNELS,DATE,ZONE
 from stream_capture import (
     ConsultaYouTubeRestrita, EntregaVideoRestrita, ErroCaptura, Midia, SinalDeVideoPerdido, TempoConsultaYouTube,
-    TransmissaoEncerrada, capturar, encerrar_consultas, resolver, suporta_previa_hls,
+    TransmissaoEncerrada, VerificacaoYouTubeNecessaria, capturar, encerrar_consultas, resolver, suporta_previa_hls,
     url_da_live, url_do_video,
 )
 from preview import Previa
@@ -35,6 +35,45 @@ proof=ProgramProof(config.PASTA.parent/'guardian-programa')
 INTERVALOS_RESTRICAO_YOUTUBE = (15, 30, 60)
 VALIDADE_LIVES_CATALOGO = 330
 live_catalog=None
+
+
+@dataclass(frozen=True)
+class ConsultaEmEspera:
+    until: float
+    next_index: int
+    verification: bool
+
+
+class EsperaYouTube:
+    """Coordena as recusas de consulta do leitor e da conferência de gravações."""
+    def __init__(self):
+        self.lock=threading.Lock()
+        self.channels={}
+
+    def pending(self,channel,now):
+        with self.lock:
+            wait=self.channels.get(channel)
+            if wait and now<wait.until:
+                return wait
+
+    def refused(self,channel,error,now):
+        verification=isinstance(error,VerificacaoYouTubeNecessaria)
+        with self.lock:
+            previous=self.channels.get(channel)
+            if previous and now<previous.until:
+                wait=replace(previous,verification=True) if verification and not previous.verification else previous
+            else:
+                index=previous.next_index if previous else 0
+                delay=INTERVALOS_RESTRICAO_YOUTUBE[index]
+                next_index=min(index+1,len(INTERVALOS_RESTRICAO_YOUTUBE)-1)
+                wait=ConsultaEmEspera(now+delay,next_index,verification)
+            self.channels[channel]=wait
+            return wait
+
+    def resolved(self,channel):
+        with self.lock:
+            self.channels.pop(channel,None)
+
 
 def send(**data):
     req=Request(url+'/api/worker',json.dumps(data,ensure_ascii=False).encode(),
@@ -262,7 +301,8 @@ def recover_recording(channel,item,reader,frames,*,capture_id=None,stop=None):
     if summary and not stop.is_set():capture_status(channel,capture_id,'ocrCheck','Gravação · '+summary)
     return {name:len({prize for prize,_ in check.sent}) for name,check in checks.items()}
 
-def recover():
+def recover(espera_youtube=None):
+    if espera_youtube is None:espera_youtube=EsperaYouTube()
     finished=set()
     retries={}
     pending={}
@@ -295,6 +335,9 @@ def recover():
             if live_priority():
                 time.sleep(2)
                 continue
+            if wait := espera_youtube.pending(reader,time.monotonic()):
+                pending[key]=(wait.until,task)
+                break
             stop=ArchiveStop(channel,capture_id,item['Day'])
             try:
                 frames=archived_frame(item['Video'],(.96,.94,.92,.89,.84,.78,.70,.60),parada=stop)
@@ -307,10 +350,15 @@ def recover():
             except Exception as ex:
                 if stop.is_set():continue
                 attempts=retries.get(key,0)
+                now=time.monotonic()
+                verification=isinstance(ex,VerificacaoYouTubeNecessaria)
+                wait=espera_youtube.refused(reader,ex,now) if verification else None
                 if attempts<3:
-                    pending[key]=(time.monotonic()+(30<<attempts),task)
+                    due=now+(30<<attempts)
+                    pending[key]=(max(due,wait.until) if wait else due,task)
                     retries[key]=attempts+1
-                    capture_status(channel,capture_id,'archive','Gravação indisponível · nova tentativa')
+                    label='Gravação · YouTube exige verificação de acesso' if verification else 'Gravação indisponível · nova tentativa'
+                    capture_status(channel,capture_id,'archive',label)
                 else:
                     capture_status(channel,capture_id,'archive','Gravação indisponível · aguardando atualização das fontes')
                 log.warning("Arquivo %s",type(ex).__name__)
@@ -788,37 +836,36 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
         capture_status(channel,capture_id,'voice','Em espera' if enabled else 'Desativada',PreviewID=preview_id)
         capture_status(channel,capture_id,'ocr','Em espera',PreviewID=preview_id)
 
-def live():
+def live(espera_youtube=None):
+    if espera_youtube is None:espera_youtube=EsperaYouTube()
     retry_at={}
     known_live={}
     checked_announcements={}
-    restrictions={}
     video_restrictions={}
-    restriction_lock=threading.Lock()
     previous_capture=None
     resume=None
     def probe(c,stop,*,exclude='',unfinished=False,reconnect=None):
-        with restriction_lock:
-            if time.monotonic()<restrictions.get(c,(0,0))[1]:
-                return None,None,False
+        if espera_youtube.pending(c,time.monotonic()):
+            return None,None,False
 
         route='canal'
         def consult(address,**options):
             nonlocal route
             route='vídeo' if address.startswith('https://www.youtube.com/watch?') else 'canal'
-            result=resolver(address,parada=stop,**options)
+            return resolver(address,parada=stop,**options)
+
+        def accepted(media,slot):
             if not stop.is_set():
-                with restriction_lock:
-                    restrictions.pop(c,None)
-            return result
+                espera_youtube.resolved(c)
+            return media,slot,False
 
         def usable(media):
             if not media or media.id==exclude or stop.is_set():return None
-            if config.MODO_PLACAR:return media,None,False
+            if config.MODO_PLACAR:return accepted(media,None)
             if retry_at.get((c,media.id),0)>time.monotonic():return None
             slot=identify_live(media,state)
             if slot and (not unfinished or not slot.get('OCRHeader') and not complete(slot)):
-                return media,slot,False
+                return accepted(media,slot)
 
         try:
             if reconnect is not None:
@@ -835,7 +882,7 @@ def live():
                     if slot is None and not config.MODO_PLACAR:
                         slot=identify_live(refreshed,state)
                     if slot is not None or config.MODO_PLACAR:
-                        return replace(refreshed,announced=media.announced),slot,False
+                        return accepted(replace(refreshed,announced=media.announced),slot)
                 elif unfinished:
                     return usable(replace(refreshed,announced=bool(target))) or (None,None,False)
                 return None,None,False
@@ -892,12 +939,7 @@ def live():
         except Exception as exc:
             if stop.is_set():return None,None,False
             if isinstance(exc,ConsultaYouTubeRestrita):
-                with restriction_lock:
-                    index,due=restrictions.get(c,(0,0))
-                    now=time.monotonic()
-                    if now>=due:
-                        delay=INTERVALOS_RESTRICAO_YOUTUBE[index]
-                        restrictions[c]=(min(index+1,len(INTERVALOS_RESTRICAO_YOUTUBE)-1),now+delay)
+                espera_youtube.refused(c,exc,time.monotonic())
             log.warning('Consulta %s · %s · %s',c,route,str(exc) if isinstance(exc,ErroCaptura) else type(exc).__name__)
             return None,None,True
     with ThreadPoolExecutor(max_workers=3) as pool:
@@ -990,15 +1032,17 @@ def live():
                         current=source,item,reader
                 if not current:
                     now=time.monotonic()
-                    with restriction_lock:
-                        waits=[restrictions[c][1] for c in candidates
-                               if c in restrictions and restrictions[c][1]>now]
+                    waits=[blocked for c in candidates if (blocked:=espera_youtube.pending(c,now))]
                     label=''
                     if waits:
-                        label='Consulta ao YouTube restrita em alguns canais · nova tentativa automática'
+                        label='Consulta ao YouTube restrita'
+                        if len(waits)!=len(candidates):label+=' em alguns canais'
+                        if any(wait.verification for wait in waits):label+=' · verificação de acesso'
                         if len(waits)==len(candidates):
-                            retry_after=min(waits)
-                            label=f'Consulta ao YouTube restrita · próxima tentativa em {ceil(retry_after-now)} s'
+                            retry_after=min(wait.until for wait in waits)
+                            label+=f' · próxima tentativa em {ceil(retry_after-now)} s'
+                        else:
+                            label+=' · nova tentativa automática'
                     if resume:
                         reader,media,_=resume
                         capture_status(channel,capture_id,'youtube',label or 'Reconectando ao mesmo vídeo',
@@ -1174,6 +1218,7 @@ def control_obs(obs):
 def run():
     global state,board
     state=send()
+    espera_youtube=EsperaYouTube()
     obs=StudioOBS(url)
     threading.Thread(target=control_obs,args=(obs,),daemon=True).start()
     if not config.MODO_PLACAR:
@@ -1194,12 +1239,12 @@ def run():
         # durante o carregamento das DLLs e dos pesos do OCR no Windows.
         import history,archive_look
         threading.Thread(target=refresh,daemon=True).start()
-        threading.Thread(target=recover,daemon=True).start()
+        threading.Thread(target=recover,args=(espera_youtube,),daemon=True).start()
         threading.Thread(target=history.monitor,args=(lambda:state,report),daemon=True).start()
         threading.Thread(target=archive_look.monitor,args=(lambda:state,send),daemon=True).start()
         for region in history.PUBLIC:
             threading.Thread(target=history.monitor_ranking,args=(lambda:state,report,region),daemon=True).start()
-    live()
+    live(espera_youtube)
 
 if __name__=='__main__':
     whisper=None

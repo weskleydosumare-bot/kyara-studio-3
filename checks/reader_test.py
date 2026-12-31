@@ -773,19 +773,25 @@ def testar_repeticao_de_segmento_hls():
 
 def testar_partida_do_motor():
     events=[]
+    recovery_waits=[]
     snapshot={'prefs':{'Voice':True},'day':lk['Day']}
     class Model:
         tesseract='tesseract'
         def __init__(self):events.append('OCR')
     class Thread:
-        def __init__(self,*,target,**kwargs):self.name=target.__name__
+        def __init__(self,*,target,args=(),**kwargs):
+            self.name=target.__name__
+            if self.name=='recover':recovery_waits.append(args[0])
         def start(self):events.append(self.name)
     def report(key,value):events.append(key+'/'+value)
+    def start_live(espera):
+        assert recovery_waits==[espera]
+        events.append('live')
     with patch.object(main,'send',return_value=snapshot),patch.object(main,'url','http://127.0.0.1:18863',create=True), \
          patch.object(main,'report',report),patch.object(main,'status',report),patch.object(main,'Board',Model), \
          patch.object(main,'preparar_voz',lambda:events.append('DLL')),patch.object(main,'state',{}), \
          patch.object(main,'board',None,create=True),patch.object(main.threading,'Thread',Thread), \
-         patch.object(main,'live',lambda:events.append('live')),patch.object(main.config,'MODO_PLACAR',False):
+         patch.object(main,'live',start_live),patch.object(main.config,'MODO_PLACAR',False):
         main.run()
     assert events.index('control_obs')<events.index('DLL')<events.index('OCR')<events.index('engine/Pronto')
     assert events.count('portal_monitor')==2 and events.index('portal_monitor')<events.index('OCR')
@@ -1125,6 +1131,132 @@ def testar_restricao_na_busca_inicial():
 
 testar_restricao_na_busca_inicial()
 print('Busca inicial distingue 403 e 429, espaça as consultas recusadas e mantém outro canal disponível.')
+
+
+def testar_retomada_depois_da_verificacao():
+    from copy import deepcopy
+    from types import SimpleNamespace
+    from stream_capture import url_do_video
+
+    class EndTest(BaseException):
+        pass
+
+    reader = CHANNELS[5]
+    video = 'PTN0123-xyz'
+    slot = dict(Day=day, Name='PTN', Time='18:20', Video=video, Source='Canal · '+reader)
+    snapshot = dict(day=day, slots=[slot], captureID='cap-verificacao', focus=None, pair=None,
+                    results=[], prefs=dict(Running=True, Channel=reader))
+    original = deepcopy(snapshot)
+    watch = url_do_video(video)
+    channel = 'https://www.youtube.com/'+reader+'/live'
+    payload = json.dumps(dict(live_status='is_live', id=video,
+                              title='PTN 18:20 23/12/2026', url='http://127.0.0.1/test.ts'))
+    calls, labels, played = [], [], []
+    clock = SimpleNamespace(now=0, time=time.time)
+    clock.monotonic = lambda: clock.now
+
+    def advance(seconds):
+        clock.now += seconds
+        if clock.now > 75:
+            raise EndTest
+
+    clock.sleep = advance
+
+    def query(command, **_):
+        address = command[-1]
+        calls.append((clock.now,address))
+        if address == channel:
+            return subprocess.CompletedProcess(command, 1, '', 'ERROR: Not currently live')
+        assert address == watch
+        if sum(a == watch for _,a in calls) < 3:
+            return subprocess.CompletedProcess(command, 1, '', "ERROR: HTTP Error 403: Sign in to confirm you’re not a bot")
+        return subprocess.CompletedProcess(command, 0, payload, '')
+
+    def report(key,label,**data):
+        if key == 'youtube':
+            labels.append(label)
+        return True
+
+    def play(media,preferred,item,actual,*_args,**_options):
+        played.append((media.id,preferred,actual,item['Time']))
+        raise EndTest
+
+    with patch.object(main,'state',snapshot), patch.object(main,'report',report), \
+         patch.object(main,'monitor',play), patch.object(main,'time',clock), \
+         patch.object(main,'live_order',return_value=[reader]), patch.object(main,'live_catalog',None), \
+         patch.object(main.config,'INTERVALO_LIVE',15), patch.object(main.config,'MODO_PLACAR',False), \
+         patch('stream_capture.executar_consulta',query), patch.object(main.log,'warning'):
+        try:
+            main.live()
+        except EndTest:
+            pass
+    assert calls == [(at,address) for at in (0,15,45) for address in (channel,watch)], calls
+    assert labels == [f'Consulta ao YouTube restrita · verificação de acesso · próxima tentativa em {delay} s'
+                      for delay in (15,30)], labels
+    assert played == [(video,reader,reader,slot['Time'])] and snapshot == original
+
+
+testar_retomada_depois_da_verificacao()
+print('Verificação de acesso respeita a espera mesmo quando o canal responde sem live e retoma o anúncio autorizado.')
+
+
+def testar_gravacao_aguarda_verificacao():
+    import queue
+    from types import SimpleNamespace
+    from channel import archived_frame
+    from stream_capture import VerificacaoYouTubeNecessaria
+
+    reply = subprocess.CompletedProcess(['yt-dlp'],1,'','ERROR: [youtube] Faça login para continuar.')
+    with patch('stream_capture.executar_consulta',return_value=reply):
+        try:
+            list(archived_frame('PTN0123-xyz'))
+        except VerificacaoYouTubeNecessaria:
+            pass
+        else:
+            raise AssertionError('O arquivo precisa reconhecer o mesmo pedido de verificação do leitor.')
+
+    class EndTest(BaseException):
+        pass
+
+    reader=CHANNELS[5]
+    slot=dict(Day=day, Name='PTN', Time='18:20', Video='PTN0123-xyz', Source='Canal · '+reader)
+    snapshot=dict(day=day, captureID='cap-arquivo', results=[], stage='Espera',
+                  prefs=dict(Running=True,Channel=reader))
+    espera=main.EsperaYouTube()
+    espera.refused(reader,VerificacaoYouTubeNecessaria('Verificação de acesso'),0)
+    clock=SimpleNamespace(now=0)
+    clock.monotonic=lambda:clock.now
+    received=False
+
+    def next_task(timeout=None):
+        nonlocal received
+        if not received:
+            received=True
+            return reader,snapshot['captureID'],slot
+        if timeout is None:
+            raise EndTest
+        clock.now+=timeout
+        raise queue.Empty
+
+    attempts=[]
+
+    def read_frames(video,*_args,**_options):
+        attempts.append((clock.now,video))
+        return []
+
+    with patch.object(main,'state',snapshot), patch.object(main,'time',clock), \
+         patch.object(main,'historical',SimpleNamespace(get=next_task)), patch.object(main,'active',threading.Event()), \
+         patch.object(main,'archived_frame',read_frames), patch.object(main,'recover_recording',return_value={'PTN':7}), \
+         patch.object(main,'capture_status'):
+        try:
+            main.recover(espera)
+        except EndTest:
+            pass
+    assert attempts==[(15,slot['Video'])], attempts
+
+
+testar_gravacao_aguarda_verificacao()
+print('A conferência de gravações respeita a espera de acesso do leitor.')
 
 
 def testar_entrada_ao_vivo_do_catalogo():
