@@ -120,6 +120,50 @@ restart_when_obs_closes()
 print('OBS v5 · abertura automática retomada após queda, com intervalo e respeito à configuração')
 
 
+def retry_identification_with_updated_settings():
+    attempts = 0
+    accept = False
+    elapsed = 0
+
+    def identify(ws):
+        nonlocal attempts
+        attempts += 1
+        if accept:
+            return on_socket(ws)
+        ws.send(json.dumps({'op': 0, 'd': {'rpcVersion': 1, 'authentication': {
+            'challenge': 'ensaio-identificacao', 'salt': 'ensaio-local',
+        }}}))
+        assert json.loads(ws.recv())['op'] == 1
+        ws.close(code=4009, reason='AuthenticationFailed')
+
+    with serve(identify, '127.0.0.1', 0) as server, \
+         patch.object(obs_updater, 'time', SimpleNamespace(monotonic=lambda: elapsed)):
+        Thread(target=server.serve_forever, daemon=True).start()
+        info = {'prefs': {'Running': True, 'Launch': False, 'Switch': True,
+                          'Port': server.socket.getsockname()[1], 'Source': 'Texto_Resultado'},
+                'password': 'senha-de-ensaio-antiga', 'scene': 'espera', 'text': ''}
+        adapter = StudioOBS('http://127.0.0.1:18863')
+        try:
+            expected = 'Falha na identificação do OBS · confira a senha'
+            assert adapter.sync(info) == expected
+            elapsed = 3
+            assert adapter.sync(info) == expected and attempts == 1
+            elapsed = 16
+            assert adapter.sync(info) == expected and attempts == 2
+            elapsed = 17
+            accept = True
+            info['password'] = 'senha-de-ensaio-atualizada'
+            assert adapter.sync(info) == 'Conectado' and attempts == 3
+            assert adapter.sync(info) == 'Conectado' and attempts == 3
+        finally:
+            adapter.close()
+            server.shutdown()
+
+
+retry_identification_with_updated_settings()
+print('OBS v5 · falha de identificação, intervalo e reconexão imediata ao corrigir ajustes OK')
+
+
 def abrir_a_copia_portatil():
     with TemporaryDirectory() as base:
         perfil = Path(base)
