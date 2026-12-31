@@ -7,7 +7,7 @@ const form=$('#publish'), progress=$('#result-progress'), next=$('#result-next')
 const submit=form.querySelector('button'), advance=$('#result-advance'), download=$('#export-results')
 const downloadPlain=$('#export-results-text')
 const positions=$('#result-positions'), prizes=[1,2,3,4,5,6,7]
-let current, results=[], selection, published, proposed, draftRound, draftPrize, revision=0
+let current, results=[], selection, activePosition, published, proposed, draftRound, draftPrize, revision=0
 let offline=false, busy=false, refreshing=false
 
 function positionsForRound(){
@@ -49,10 +49,13 @@ function showPosition(){
  const {saved,pending}=list.find(({position})=>position===+prize.value)||{}
  const unavailable=offline||busy||refreshing||!current
  // A autorização vale apenas para a posição conferida, inclusive a origem e o horário.
- const target=JSON.stringify([current?.BootID,round.value,prize.value,slot?.Time,saved?.Number,saved?.Origin,saved?.At,pending?.Number])
- if(selection&&target!==selection&&!busy)number.value=''
+ const position=slot?JSON.stringify([current.BootID,round.value,prize.value]):''
+ const target=JSON.stringify([position,slot?.Time,saved?.Number,saved?.Origin,saved?.At,pending?.Number])
+ // Uma rodada temporariamente ausente não deve apagar o rascunho.
+ if(position&&position===activePosition&&!busy&&(published!==saved?.Number||proposed!==pending?.Number))number.value=''
  if(target!==selection||unavailable||!saved)replace.checked=false
  selection=target
+ activePosition=position
  published=saved?.Number
  proposed=pending?.Number
  replace.disabled=unavailable||!saved

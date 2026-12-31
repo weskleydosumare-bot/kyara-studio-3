@@ -129,7 +129,8 @@ async function testResultWorkflow(context,base,initial){
   assert.equal(await page.evaluate(()=>document.activeElement.id),'value')
   await page.check('#result-advance')
   await page.fill('#value','0034')
-  assert.deepEqual(await publish(),{Op:'result',Focus:draw,Replace:false,Result:{Prize:2,Number:'0034'}})
+  assert.deepEqual(await publish(),{Op:'result',Focus:draw,Replace:false,Result:{Prize:2,Number:'0034'},
+   ExpectedNumber:'',ExpectedPending:''})
   assert.ok(await page.isDisabled('#result-next'))
   assert.equal(await page.inputValue('#prize'),'2')
   await reply.fulfill({status:409,body:'Perfil indisponível.'})
@@ -138,7 +139,8 @@ async function testResultWorkflow(context,base,initial){
   assert.equal(await page.inputValue('#prize'),'2')
   assert.equal(await page.inputValue('#value'),'0034')
 
-  assert.deepEqual(await publish(),{Op:'result',Focus:draw,Replace:false,Result:{Prize:2,Number:'0034'}})
+  assert.deepEqual(await publish(),{Op:'result',Focus:draw,Replace:false,Result:{Prize:2,Number:'0034'},
+   ExpectedNumber:'',ExpectedPending:''})
   data.Now+=1000
   data.Results.push(result(2,'0034'))
   await reply.fulfill({json:data})
