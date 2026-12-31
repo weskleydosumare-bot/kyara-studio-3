@@ -99,6 +99,8 @@ Edite o texto para alterar ou remover itens. O rascunho local é retomado após 
 
 Em **OBS e ajustes → Música da espera**, adicione um MP3 ou WAV de até 48 MB, confira em **Ouvir aqui**, ajuste o volume e marque **Tocar na espera do OBS**. A faixa fica no perfil local e pausa na apuração. O OBS reproduz pelo áudio da fonte Navegador da Kyara. Um navegador comum usa o botão **Ouvir aqui** para a prévia local.
 
+A central mantém a faixa de espera vigente se a estrutura do novo WAV estiver incompleta. Reimporte o mesmo APK em **Android e visual** para recuperar mídias ausentes ou alteradas. Quando um vídeo de resultados falha temporariamente, a saída tenta recarregá-lo até duas vezes. Se o som de BINGO importado falhar antes de começar, a saída tenta o alerta embutido enquanto o aviso estiver visível.
+
 O vídeo opcional fica em `media/kiara.webm` dentro do perfil ativo, fora do Git e do executável. A reprodução é local, sem áudio e em repetição. Para preparar uma mídia própria com FFmpeg, abra o PowerShell no perfil e execute os comandos abaixo.
 
 ```powershell

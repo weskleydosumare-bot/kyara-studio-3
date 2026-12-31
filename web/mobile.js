@@ -70,6 +70,8 @@ export function attachMobile(render) {
    if (!response.ok) throw Error(await response.text())
    visualDirty = false
    render(await response.json())
+   const preview = $('#original-preview')
+   if (!preview.hidden && preview.error) preview.load()
    status.textContent = 'Mídias importadas para este perfil.'
   } catch (error) { status.textContent = error.message }
  }
@@ -88,13 +90,21 @@ export function attachMobile(render) {
    status.textContent = 'Visual salvo.'
   } catch (error) { status.textContent = error.message }
  }
- $('#original-clip').onchange = () => {
-  const video = $('#original-preview')
-  const file = $('#original-clip').value
-  video.pause()
-  video.hidden = !file
-  if (file) video.src = '/media/original/' + file
-  else { video.removeAttribute('src'); video.load() }
+ $('#original-clip').onchange = syncPreview
+}
+
+let previewBundle = ''
+function syncPreview() {
+ const video = $('#original-preview')
+ const file = $('#original-clip').value
+ const src = file ? '/media/original/' + file + '?v=' + encodeURIComponent(previewBundle) : ''
+ if ((video.getAttribute('src') || '') === src) return
+ video.pause()
+ video.hidden = !src
+ if (src) video.src = src
+ else {
+  video.removeAttribute('src')
+  video.load()
  }
 }
 
@@ -110,6 +120,8 @@ export function renderMobile(state) {
   .filter(([file]) => present.includes(file)).map(([file, title]) =>
    '<option value="' + file + '">' + title + '</option>').join(''))
  if (present.includes(previous)) select.value = previous
+ previewBundle = visual.Bundle || ''
+ syncPreview()
  $('#original-ready').textContent = present.length ? present.length + ' mídias disponíveis neste perfil.' : 'Nenhuma mídia importada.'
 }
 

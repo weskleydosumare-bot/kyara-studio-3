@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
@@ -56,6 +57,51 @@ func musicType(header []byte) string {
 	return ""
 }
 
+// Leia os blocos RIFF antes de substituir a faixa existente. O tamanho total
+// correto não garante que o WAV tenha amostras ou que o bloco data esteja inteiro.
+func completeWAV(file io.ReaderAt, written int64, declared uint32) bool {
+	const unknown = 0xffffffff
+	limit := written
+	if declared != unknown {
+		limit = int64(declared) + 8
+	}
+	if limit > written || limit < 44 {
+		return false
+	}
+	blocks := bufio.NewReader(io.NewSectionReader(file, 12, limit-12))
+	var block [8]byte
+	var alignment int64
+	for left := limit - 12; left >= 8; {
+		if _, err := io.ReadFull(blocks, block[:]); err != nil {
+			return false
+		}
+		left -= 8
+		size := int64(binary.LittleEndian.Uint32(block[4:]))
+		switch string(block[:4]) {
+		case "fmt ":
+			format, err := blocks.Peek(16)
+			if size < 16 || err != nil || binary.LittleEndian.Uint16(format[2:]) == 0 || binary.LittleEndian.Uint32(format[4:]) == 0 {
+				return false
+			}
+			alignment = int64(binary.LittleEndian.Uint16(format[12:]))
+		case "data":
+			if size == unknown {
+				size = left
+			}
+			return alignment > 0 && size >= alignment && size <= left
+		}
+		size += size % 2 // Os blocos começam em uma posição par.
+		if size > left {
+			return false
+		}
+		if _, err := blocks.Discard(int(size)); err != nil {
+			return false
+		}
+		left -= size
+	}
+	return false
+}
+
 func (s *Studio) uploadMusic(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Origin") != "http://"+s.address || r.Header.Get("Content-Type") != "application/octet-stream" {
 		http.Error(w, "Origem inválida.", http.StatusForbidden)
@@ -83,6 +129,10 @@ func (s *Studio) uploadMusic(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Escolha um arquivo MP3 ou WAV válido.", http.StatusUnsupportedMediaType)
 		return
 	}
+	var riffSize uint32
+	if contentType == "audio/wav" {
+		riffSize = binary.LittleEndian.Uint32(header[4:8])
+	}
 	id := rand.Text()
 	destination := s.musicPath(id)
 	if err := os.MkdirAll(filepath.Dir(destination), 0700); err != nil {
@@ -95,11 +145,16 @@ func (s *Studio) uploadMusic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer os.Remove(temp.Name())
-	_, copyErr := io.Copy(temp, body)
+	written, copyErr := io.Copy(temp, body)
+	incomplete := copyErr == nil && contentType == "audio/wav" && !completeWAV(temp, written, riffSize)
 	closeErr := temp.Close()
 	var tooLarge *http.MaxBytesError
 	if errors.As(copyErr, &tooLarge) {
 		http.Error(w, "O arquivo excede 48 MB.", http.StatusRequestEntityTooLarge)
+		return
+	}
+	if incomplete && closeErr == nil {
+		http.Error(w, "O arquivo WAV está incompleto.", http.StatusUnsupportedMediaType)
 		return
 	}
 	if copyErr != nil || closeErr != nil || os.Rename(temp.Name(), destination) != nil {
