@@ -5,10 +5,10 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -32,12 +32,36 @@ type mobileAttempt struct {
 }
 type mobileService struct {
 	sync.Mutex
+	bind                                netip.AddrPort
+	port                                int
 	server                              *http.Server
 	fingerprint, code, address, problem string
 	until                               time.Time
 	devices                             map[string]mobileDevice
 	tickets                             map[string]mobileTicket
 	attempts                            map[string]mobileAttempt
+}
+
+func (m *mobileService) addresses() []string {
+	if m.bind.IsValid() {
+		return []string{m.bind.Addr().String()}
+	}
+	return mobileAddresses()
+}
+
+// O painel também precisa dos pareamentos com a conexão desativada.
+// Chamar sob o bloqueio de mobileService.
+func (s *Studio) loadMobileDevices() error {
+	devices := map[string]mobileDevice{}
+	b, err := os.ReadFile(filepath.Join(s.dir, "mobile-pareamentos.json"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err == nil && (json.Unmarshal(b, &devices) != nil || devices == nil) {
+		return errors.New("Não foi possível ler os pareamentos no PC")
+	}
+	s.mobile.devices = devices
+	return nil
 }
 
 func (s *Studio) startMobile() error {
@@ -51,20 +75,20 @@ func (s *Studio) startMobile() error {
 	if err != nil {
 		return err
 	}
-	devices := map[string]mobileDevice{}
-	if b, err := os.ReadFile(filepath.Join(s.dir, "mobile-pareamentos.json")); err == nil {
-		if err = json.Unmarshal(b, &devices); err != nil || devices == nil {
-			return errors.New("Pareamentos ilegíveis; confira o perfil no PC")
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	if err := s.loadMobileDevices(); err != nil {
 		return err
 	}
-	ln, err := net.Listen("tcp4", fmt.Sprintf("0.0.0.0:%d", mobilePort))
+	address := &net.TCPAddr{Port: mobilePort}
+	if m.bind.IsValid() {
+		address = net.TCPAddrFromAddrPort(m.bind)
+	}
+	ln, err := net.ListenTCP("tcp4", address)
 	if err != nil {
 		return errors.New("A porta da conexão Android está ocupada")
 	}
-	m.devices, m.tickets, m.attempts = devices, map[string]mobileTicket{}, map[string]mobileAttempt{}
+	m.tickets, m.attempts = map[string]mobileTicket{}, map[string]mobileAttempt{}
 	m.fingerprint, m.problem = fingerprint, ""
+	m.port = ln.Addr().(*net.TCPAddr).Port
 	server := &http.Server{Handler: s.mobileHandler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 8 * time.Second,
 		WriteTimeout: 8 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 8192,
 		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{certificate}}}

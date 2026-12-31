@@ -1,9 +1,13 @@
 import {$,esc,brand,pad,guess,animals,date,key,state,face,html,time,partner} from './core.js'
-import {enterMaintenance,renderMaintenance} from './guardian.js'
+import {enterMaintenance,renderMaintenance,prepareSample} from './guardian.js'
 import {attachPicks,renderPicks} from './palpites.js'
 import {attachMusic,renderMusic,pauseLocalMusic} from './music.js'
 import {attachMobile,renderMobile,enterMobile} from './mobile.js'
+import {attachChecks,renderCheckStatus} from './homologacao.js'
+import {attachMedia,renderMedia,pauseMedia} from './midias.js'
 const tabs={mesa:['Mesa de transmissão','M3 4h18v13H3z M8 21h8M12 17v4M10 8l5 3-5 3z'],agenda:['Agenda','M4 5h16v16H4zM4 10h16M8 3v4M16 3v4M8 14h2M14 14h2M8 17h2'],palpites:['Meus palpites','M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z'],resultados:['Resultados','M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1'],acertos:['BINGO','M6 3h12v6a6 6 0 1 1-12 0zM6 5H2v2q0 5 5 5M18 5h4v2q0 5-5 5M12 15v5M8 21h8'],leitor:['Leitor da live','M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6M3 12h18'],ajustes:['OBS e ajustes','M3 6h6m4 0h8M3 17h10m4 0h4M9 3h4v6H9zM13 14h4v6h-4z'],guardian:['Kyara Guardian','M12 2l8 4v5c0 5-4 8-8 11-4-3-8-6-8-11V6zM8 12l3 3 5-6'],mobile:['Android e visual','M7 2h10v20H7z M10 18h4'],atualizacao:['Atualização','M4 12a8 8 0 1 1 3 6M4 4v8h7']}
+tabs.midias=['Analisar mídias','M3 4h18v16H3zM10 8l6 4-6 4z']
+tabs.homologacao=['Homologação','M9 4H5v17h14V4h-4M9 3h6v4H9z M8 14l3 3 5-6']
 const icon=k=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="${tabs[k][1]}"/></svg>`
 $('#mark').innerHTML=brand
 $('nav').innerHTML=Object.keys(tabs).map(k=>`<button data-go="${k}">${icon(k)}${tabs[k][0]}</button>`).join('')
@@ -19,11 +23,13 @@ function go(page){
   abortFrameRequest()
  }
  if(page!='ajustes')pauseLocalMusic()
+ if(page!=='midias')pauseMedia()
  document.querySelectorAll('main>section').forEach(el=>el.hidden=el.id!=page)
  document.querySelectorAll('nav button').forEach(el=>el.classList.toggle('selected',el.dataset.go==page))
  $('#title').textContent=tabs[page][0];location.hash=page;window.scrollTo(0,0)
  if(z&&entering&&page=='ajustes')settings()
  if(z)renderSignal()
+ if(page==='midias'&&!z)renderMedia({})
  if(page=='leitor')image()
  enterMaintenance(page)
  enterMobile(page==='mobile')
@@ -70,7 +76,7 @@ function channelLabel(){
 function status(key,name,page){
  let t=key==='youtube'?channelLabel():z.Status[key]||'Em espera'
  if(!z.Settings.Running&&key!='engine')t='Pausado'
- let style=/^Pronto|^Conectado|^Ao vivo|^Ouvindo|^\d/.test(t)?'ok':/Falha|Verifique|Prévia indisponível|Central desconectada/.test(t)?'fail':''
+ let style=/^Pronto|^Conectado|^Ao vivo|^Ouvindo|^\d/.test(t)?'ok':/Falha|Verifique|Prévia indisponível|Central desconectada|Consulta ao YouTube restrita/.test(t)?'fail':''
  return `<button data-go="${page}" class="st ${style}"><span><i></i>${name}</span><b>${esc(t)}</b></button>`
 }
 function render(data){
@@ -133,6 +139,8 @@ function render(data){
  $('#retry').disabled=z.Status.engine.startsWith('Instalando')
 }
 function renderSignal(){
+ if(tab==='midias')renderMedia(z)
+ if(tab==='homologacao')renderCheckStatus(disconnected ? null : z)
  const label=channelLabel(),reader=z.Settings.Running&&z.Status.reader
  const alternative=reader&&reader!==z.Settings.Channel
  $('#channel').href='https://www.youtube.com/'+(reader||z.Settings.Channel)+'/live'
@@ -160,6 +168,11 @@ async function poll(){
 attachPicks()
 attachMusic(send,request,toast)
 attachMobile(render)
+attachChecks()
+attachMedia(file=>{
+ go('guardian')
+ prepareSample(file)
+})
 document.addEventListener('click',e=>{
  const b=e.target.closest('button');if(!b)return
  const d=b.dataset

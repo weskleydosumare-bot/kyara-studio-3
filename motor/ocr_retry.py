@@ -114,11 +114,25 @@ def find_tesseract():
     return None
 
 
+def _tesseract_page(image):
+    """Uniformiza a altura da tinta mesmo quando a célula tem muito espaço em branco."""
+    import cv2
+    from PIL import Image, ImageOps
+
+    _, _, stats, _ = cv2.connectedComponentsWithStats((image < 128).astype('uint8'))
+    # Ignore linhas verticais da grade. O maior dígito define a escala,
+    # sem ampliar mais de 2 vezes fragmentos pequenos ou o ponto dos milhares.
+    height = max((h for _, _, w, h, _ in stats[1:] if w * 6 >= h), default=0)
+    if height >= 12 and height != 24:
+        scale = 24 / height
+        interpolation = cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC
+        image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=interpolation)
+    return ImageOps.expand(Image.fromarray(image), border=5, fill=255)
+
+
 def recognize_digits(executable, images):
     """Obtém um resultado por célula, inclusive quando uma página fica em branco."""
-    from PIL import Image
-
-    pages = [Image.fromarray(image) for image in images]
+    pages = [_tesseract_page(image) for image in images]
     buffer = BytesIO()
     pages[0].save(buffer, format="TIFF", save_all=True, append_images=pages[1:])
     command = [executable, "stdin", "stdout", "-l", "eng", "--psm", "7", "--dpi", "150",

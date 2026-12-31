@@ -90,6 +90,8 @@ jobs:
             $env:PATH = "C:\ProgramData\chocolatey\bin;" + $env:PATH
           }
           python checks/ocr_test.py --real --tesseract-dir build/tesseract
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python checks/ocr_reserva_test.py --tesseract-dir build/tesseract
       - name: Testar a reabertura e a recuperação do executável no Windows
         run: python checks/atualizacao_windows.py
       - name: Conferir mesa e transmissão no Chromium

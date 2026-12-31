@@ -99,6 +99,8 @@ Edite o texto para alterar ou remover itens. O rascunho local é retomado após 
 
 Em **OBS e ajustes → Música da espera**, adicione um MP3 ou WAV de até 48 MB, confira em **Ouvir aqui**, ajuste o volume e marque **Tocar na espera do OBS**. A faixa fica no perfil local e pausa na apuração. O OBS reproduz pelo áudio da fonte Navegador da Kyara. Um navegador comum usa o botão **Ouvir aqui** para a prévia local.
 
+A central mantém a faixa de espera vigente se a estrutura do novo WAV estiver incompleta. Reimporte o mesmo APK em **Android e visual** para recuperar mídias ausentes ou alteradas. Quando um vídeo de resultados falha temporariamente, a saída tenta recarregá-lo até duas vezes. Se o som de BINGO importado falhar antes de começar, a saída tenta o alerta embutido enquanto o aviso estiver visível.
+
 O vídeo opcional fica em `media/kiara.webm` dentro do perfil ativo, fora do Git e do executável. A reprodução é local, sem áudio e em repetição. Para preparar uma mídia própria com FFmpeg, abra o PowerShell no perfil e execute os comandos abaixo.
 
 ```powershell
@@ -109,6 +111,8 @@ ffmpeg -i video.mp4 -map 0:v:0 -an -vf "scale=624:768:force_original_aspect_rati
 ## Conferência da leitura
 
 Em **Leitor da live**, **Ao vivo** indica que a sessão atual tem uma imagem recente. Se o quadro faltar ou atingir dez segundos, a central indica **Prévia indisponível** enquanto aguarda outro quadro. A imagem e o aviso voltam automaticamente quando o vídeo retorna. O placar e a leitura do OCR continuam independentes da prévia.
+
+Se o YouTube negar acesso ou limitar consultas, o Leitor mostra **Consulta ao YouTube restrita**. O canal afetado recebe novas tentativas após 15, 30 e até 60 segundos. O intervalo vale na busca e na retomada, com o vídeo em recuperação preservado.
 
 O campo **Última conferência do OCR** registra as posições aceitas na live ou na gravação. A central compara os resultados com os portais do Rio e da LOOK, inclusive quando o OCR publicou primeiro. Uma divergência fica em revisão e preserva o resultado exibido. O motor faz novas tentativas após falhas transitórias. Quando a opção de abrir o OBS está ativa, o leitor volta a tentar abri-lo quando a conexão local é recusada.
 
@@ -154,6 +158,10 @@ Em **Atualização**, a Kyara consulta as versões estáveis do GitHub. **Baixar
 Para uma entrega do GitHub Actions, selecione `Kyara-Studio-3.exe` e o `SHA512.txt` do mesmo ZIP. A tela confere o executável no navegador e libera **Instalar e reabrir**. A conferência antiga por SHA-256 continua disponível para entregas em formato legado.
 
 ## Testes
+
+Em **Analisar mídias → Mapa do vídeo**, a central gera seis miniaturas de um MP4 ou WebM local. Selecione uma miniatura para ir ao trecho, salvar um quadro PNG ou enviá-lo ao laboratório de OCR. O mapa compara o fim decodificado com a duração lida pelo navegador. Quadros espaçados antes de um fim confirmado são válidos. Se a leitura confirmar apenas uma parte do vídeo, o mapa marca os pontos seguintes como **Sem quadro**.
+
+Em **Homologação**, a central verifica as cenas de ensaio e as mídias do perfil e exporta o resultado em JSON. Sem confirmação dos tempos dos quadros, o teste de vídeo fica **Inconclusivo**. O ensaio por amostragem mantém a cena atual do OBS.
 
 Para os testes Python em desenvolvimento, use um ambiente virtual separado com Python 3.11. O servidor de ensaio do OBS usa o pacote de desenvolvimento websockets.
 

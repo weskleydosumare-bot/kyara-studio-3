@@ -1,7 +1,27 @@
 export const $=s=>document.querySelector(s);
+export function downloadJSON(filename, data) {
+ const link = document.createElement('a')
+ link.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type:'application/json'}))
+ link.download = filename
+ link.click()
+ setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
 export const animals=['','Avestruz','Águia','Burro','Borboleta','Cachorro','Cabra','Carneiro','Camelo','Cobra','Coelho','Cavalo','Elefante','Galo','Gato','Jacaré','Leão','Macaco','Porco','Pavão','Peru','Touro','Tigre','Urso','Veado','Vaca'];
 export const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const pad=n=>String(n).padStart(2,'0');
+export function originalMedia(visual, file) {
+ if (!visual?.OriginalMedia || !visual.Present?.includes(file)) return ''
+ return '/media/original/' + file + '?v=' + encodeURIComponent(visual.Bundle || '')
+}
+export function animalImage(group, visual) {
+ return originalMedia(visual, 'animal-' + pad(group) + '.png') || '/bichos/' + pad(group) + '.png'
+}
+export function waitingVideo(data) {
+ return originalMedia(data.Visual, 'espera.mp4') || (data.VideoReady ? '/media/kiara.webm' : '')
+}
+export function bingoSound(visual) {
+ return originalMedia(visual, 'bingo.wav') || '/bingo.wav'
+}
 export const face=g=>`<img class="face" src="/bichos/${pad(g)}.png" alt="${animals[+g]}">`;
 export const date=d=>d.split('-').reverse().join('/');
 export const key=a=>a.Day+'/'+a.Name;
