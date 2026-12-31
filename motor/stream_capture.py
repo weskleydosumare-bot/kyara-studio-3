@@ -37,10 +37,8 @@ TUNEL_RESTRITO = re.compile(
     r"\btunnel connection failed(?::|,\s*response)\s*(403|429)\b",
     re.IGNORECASE,
 )
-ACESSO_RESTRITO = re.compile(
-    r"\b(?:(?P<limite>too many requests)|sign in|not a bot|fa[çc]a login)\b",
-    re.IGNORECASE,
-)
+VERIFICACAO_ACESSO = re.compile(r"\b(?:sign in|not a bot|fa[çc]a login)\b", re.IGNORECASE)
+LIMITE_CONSULTAS = re.compile(r"\btoo many requests\b", re.IGNORECASE)
 
 
 class ErroCaptura(RuntimeError):
@@ -53,6 +51,10 @@ class TempoConsultaYouTube(ErroCaptura):
 
 class ConsultaYouTubeRestrita(ErroCaptura):
     """A fonte recusou acesso ao vídeo."""
+
+
+class VerificacaoYouTubeNecessaria(ConsultaYouTubeRestrita):
+    """O YouTube pediu verificação de acesso antes da reprodução."""
 
 
 class EntregaVideoRestrita(ErroCaptura):
@@ -180,6 +182,17 @@ def executar_consulta(comando, *, timeout, parada=None, check=False, **opcoes):
             retirar_processo(processo)
 
 
+def recusa_consulta_youtube(erro):
+    if tunel := TUNEL_RESTRITO.search(erro):
+        return ConsultaYouTubeRestrita(f"O proxy restringiu a consulta ao YouTube (HTTP {tunel[1]}).")
+    if VERIFICACAO_ACESSO.search(erro):
+        return VerificacaoYouTubeNecessaria("O YouTube restringiu esta consulta (verificação de acesso).")
+    if http := HTTP_RESTRITO.search(erro):
+        return ConsultaYouTubeRestrita(f"O YouTube restringiu esta consulta (HTTP {http[1]}).")
+    if LIMITE_CONSULTAS.search(erro):
+        return ConsultaYouTubeRestrita("O YouTube restringiu esta consulta (limite de consultas).")
+
+
 def resolver(url, *, so_live=True, parada=None, confirmar_fim=False):
     comando = [
         sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-playlist",
@@ -198,13 +211,8 @@ def resolver(url, *, so_live=True, parada=None, confirmar_fim=False):
         return None
     if proc.returncode:
         erro_texto = proc.stderr.lower()
-        if tunel := TUNEL_RESTRITO.search(erro_texto):
-            raise ConsultaYouTubeRestrita(f"O proxy restringiu a consulta ao YouTube (HTTP {tunel[1]}).")
-        if http := HTTP_RESTRITO.search(erro_texto):
-            raise ConsultaYouTubeRestrita(f"O YouTube restringiu esta consulta (HTTP {http[1]}).")
-        if recusa := ACESSO_RESTRITO.search(erro_texto):
-            motivo = 'limite de consultas' if recusa['limite'] else 'verificação de acesso'
-            raise ConsultaYouTubeRestrita(f"O YouTube restringiu esta consulta ({motivo}).")
+        if recusa := recusa_consulta_youtube(erro_texto):
+            raise recusa
         if so_live and confirmar_fim and FIM_LIVE.search(proc.stderr):
             raise TransmissaoEncerrada("A live foi encerrada na fonte.")
         if so_live and SEM_LIVE.search(proc.stderr):

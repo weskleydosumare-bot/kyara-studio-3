@@ -115,15 +115,20 @@ def catalog_live_ids(entries):
 
 def archived_frame(video, fractions=(.96,.92,.88), *, parada=None):
     import cv2, numpy as np, config
-    from stream_capture import Entrada, entrada_ffmpeg, executar_consulta, url_do_video
+    from stream_capture import Entrada, entrada_ffmpeg, executar_consulta, recusa_consulta_youtube, url_do_video
     from urllib.parse import urlsplit
     watch=url_do_video(video)
     if not watch:return
     p=executar_consulta([sys.executable,'-m','yt_dlp','--ignore-config','--no-playlist','--no-warnings',
        '--skip-download','-J','--socket-timeout','8','--extractor-retries','0','--js-runtimes','deno',
        '-f','bv[height<=720]/b[height<=720]','--',
-       watch],parada=parada,creationflags=background_flags(),timeout=35,check=True)
+       watch],parada=parada,creationflags=background_flags(),timeout=35,
+       text=True,encoding='utf-8',errors='replace')
     if p is None:return
+    if p.returncode:
+        if recusa := recusa_consulta_youtube(p.stderr):
+            raise recusa
+        p.check_returncode()
     info=json.loads(p.stdout)
     if info.get('live_status')!='was_live' or not info.get('duration'):return
     source=info.get('url','')
