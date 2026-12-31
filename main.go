@@ -464,9 +464,10 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 		if suppressed {
 			text = ""
 		}
+		resume, completed := s.liveRecovery(now, z.Schedule)
 		json.NewEncoder(&body).Encode(map[string]any{"prefs": s.Settings, "captureID": s.captureID, "password": s.password,
 			"scene": z.Scene, "stage": z.Stage, "mode": z.Mode, "proofEnabled": !s.manual && !suppressed, "focus": z.Focus, "pair": z.Pair, "latest": latest, "text": text, "textSuppressed": suppressed,
-			"day": z.Day, "slots": z.Schedule, "results": z.Results, "now": z.Now, "resumeLive": s.resumableLive(now, z.Schedule)})
+			"day": z.Day, "slots": z.Schedule, "results": z.Results, "now": z.Now, "resumeLive": resume, "completedLive": completed})
 	} else {
 		json.NewEncoder(&body).Encode(s.state(now))
 	}
