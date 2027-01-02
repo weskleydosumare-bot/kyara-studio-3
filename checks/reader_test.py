@@ -111,7 +111,7 @@ assert merge_catalogs({CHANNELS[4]:cats[CHANNELS[4]]},day)[0]['Time']=='14:15'
 assert merge_catalogs({c:cats[c] for c in (CHANNELS[4],CHANNELS[0])},day)[0]['Time']=='14:15'
 print('6 canais, data curta, Federal, LOOK, maioria, desempate e fonte única OK')
 
-from board import Board
+from board import Board, XERIFAO_HEADINGS
 reader=Board.__new__(Board)
 fed=dict(Name='FEDERAL',Time='20:00',Day=day)
 for title,count in [('LOTERIA FEDERAL 23/12/2026',1),('LOTERIA FEDERAL 22/12/2026',0),
@@ -209,14 +209,15 @@ for ch in range(5):
     for title in ('FEDERAL 22/12/2026','FEDERAL 21:30 23/12/2026','LOOK 20:00'):
         assert not reader.read(None,fed,None,CHANNELS[ch],fed)[0]
 title='PPT 09:20 23/12/26'
-sixth=[(title,.99),('',.1),('',.1)]+lines*3
+header_count=len(XERIFAO_HEADINGS)
+sixth=[(title,.99)]+[('',.1)]*(header_count-1)+lines*3
 reader.scan_sixth=lambda frame,crop:sixth
 assert len(reader.read(None,ppt,None,CHANNELS[5])[0])==7
-sixth[17:19]=[('9999',.99),('25',.99)]
+sixth[header_count+14:header_count+16]=[('9999',.99),('25',.99)]
 assert 1 not in reader.read(None,ppt,None,CHANNELS[5])[0]
 sixth[1]=('LOOK 09:20 23/12/26',.99)
 assert not reader.read(None,ppt,None,CHANNELS[5])[0]
-sixth=[('FEDERAL 23/12/2026',.99),('',.1),('',.1)]+lines*3
+sixth=[('FEDERAL 23/12/2026',.99)]+[('',.1)]*(header_count-1)+lines*3
 assert len(reader.read(None,fed,None,CHANNELS[5])[0])==7
 sat=dict(fed,Day='2026-12-26',Time='21:30')
 lk=dict(sat,Name='LOOK 21',Time='21:20')
@@ -499,21 +500,21 @@ for status in (403, 429):
         else:
             raise AssertionError('A recusa do túnel precisa ser identificada como falha de acesso.')
 
-# O segundo recorte da faixa de 900 x 506 precisa incluir a última coluna do ano.
+# Um recorte largo precisa incluir a última coluna do ano.
 import types
 def full_header():
     frame=np.zeros((506,900,3),dtype=np.uint8)
     frame[105,390]=255
     def predict(boxes,batch):
-        assert len(boxes)==45 and batch==15
-        return [('FEDERAL 20:00 23/12/2026' if box.max() else 'FEDERAL 20:00 23/12/20',.99)
-                for box in boxes[:3]]+lines*3
+        assert len(boxes)==header_count+42 and batch==15
+        return [('FEDERAL 20:00 23/12/2026' if box.max() else 'FEDERAL 20:00 23/12/202',.99)
+                for box in boxes[:header_count]]+lines*3
     b=Board.__new__(Board)
     b.predict=predict
     cv=types.SimpleNamespace(INTER_CUBIC=1,resize=lambda image,size,interpolation:image)
     with patch.dict(sys.modules,cv2=cv):
         assert len(b.read(frame,fed,None,CHANNELS[5],fed)[0])==7
-    wrong=[('FEDERAL 20:00 23/12/2026',.99),('FEDERAL 20:00 23/12/2025',.99),('',0)]
+    wrong=[('FEDERAL 20:00 23/12/2026',.99),('FEDERAL 20:00 23/12/2025',.99)]+[('',0)]*(header_count-2)
     assert not Board.sixth(wrong+lines*3,fed)[0]
 full_header()
 print('Data inteira no sexto canal e rejeição de ano conflitante OK')
