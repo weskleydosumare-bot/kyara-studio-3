@@ -16,6 +16,29 @@ PAIRED={
   4: ((266,38,450,53),(307,355),(362,386),[73,98,123,148,173,198,225],10)
 }
 
+# O quadro compacto do Bom Palpite começa a primeira fileira logo
+# abaixo da faixa azul das colunas. As linhas do quadro antigo ficam mais baixas.
+BOM_COMPACT_CENTERS=(57,81,106,130,154,178,202)
+BOM_COMPACT_RIO=((85,16,160,30),(39,81),(92,115),BOM_COMPACT_CENTERS,9)
+BOM_COMPACT_LOOK=((318,16,400,30),(278,322),(332,355),BOM_COMPACT_CENTERS,9)
+BOM_COMPACT_SHORT_RIO=(104,16,144,30)
+BOM_COMPACT_SHORT_LOOK=(335,16,384,30)
+
+
+def bom_compact_table(frame):
+    if getattr(frame,'ndim',0)!=3 or not frame.size:return False
+    import cv2
+    small=cv2.resize(frame,(480,270),interpolation=cv2.INTER_AREA)
+    for left,right,title_color,other_color in ((16,82,1,2),(253,317,2,1)):
+        title=small[15:25,left:right].mean(axis=(0,1))
+        blue,green,red=small[35:43,left:right].mean(axis=(0,1))
+        cells=small[46:50,left:right]
+        if (title[title_color]-title[other_color]<45 or min(blue,green)-red<24
+                or (cells.min(axis=2)>175).mean()<.65):
+            return False
+    return True
+
+
 # Dupla com sete fileiras brancas, abaixo da faixa do JB Palpites.
 # A altura da primeira fileira é diferente da gravação da Federal de 23/12.
 JB_CENTERS=(80,104,127,151,175,198,222)
@@ -322,6 +345,7 @@ class Board:
 
         if k==5:
             return self.read_sixth(frame,slots,crops,reserve,live=live,on_read=on_read)
+        bom_compact=k==0 and bom_compact_table(frame)
         jb=k==4 and jb_double_table(frame)
         scanned={}
         def scan(layout,area,extra):
@@ -343,6 +367,11 @@ class Board:
             areas=crops[::-1] if k==2 and not federal else crops
             if k==2 and not federal:
                 layouts.insert(0,FELICIDADE_QUADRO_LARGO)
+            if bom_compact and not federal:
+                # Usar uma única geometria evita ler a linha seguinte
+                # como se fosse a posição atual no recorte antigo.
+                layouts=[BOM_COMPACT_LOOK] if look else [BOM_COMPACT_RIO]
+                areas=[None]
             if jb:
                 # Nesse formato o cabeçalho contém data e hora nas duas colunas.
                 # O recorte antigo perde o início da sigla e a base da data.
@@ -354,12 +383,17 @@ class Board:
                 for layout in layouts:
                     extra=()
                     if k==0 and not federal:
-                        extra=((335,13,377,27),(104,13,144,27)) if layout is PAIRED[0] else ((104,13,144,27),)
+                        if layout is BOM_COMPACT_LOOK:
+                            extra=(BOM_COMPACT_SHORT_LOOK,BOM_COMPACT_SHORT_RIO)
+                        elif layout is BOM_COMPACT_RIO:
+                            extra=(BOM_COMPACT_SHORT_RIO,)
+                        else:
+                            extra=((335,13,377,27),(104,13,144,27)) if layout is PAIRED[0] else ((104,13,144,27),)
                     if k==2 and not federal:
                         extra=(FELICIDADE_DATA_LARGA if layout is FELICIDADE_QUADRO_LARGO else (291,41,339,51),)
                     for area in areas:
                         cells=scan(layout,area,extra)
-                        paired=same_frame and layout is PAIRED.get(k)
+                        paired=same_frame and (layout is PAIRED.get(k) or layout is BOM_COMPACT_LOOK)
                         passes.append((cells,paired))
                         yield self.decode(cells.raw,slot,k,announced,same_frame=paired,**options)
                 if hasattr(frame, 'shape'):
