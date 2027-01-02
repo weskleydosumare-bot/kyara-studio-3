@@ -8,8 +8,18 @@ revision=$(jq -er --arg repo "$GH_REPO" '
     and .status == "completed" and .conclusion == "success")
   | .head_sha | select(test("^[0-9a-f]{40}$"))' <<< "$run_info")
 jobs=$(gh api "repos/$GH_REPO/actions/runs/$WINDOWS_RUN/jobs")
-jq -e '[.jobs[] | select(.conclusion == "success") | .name]
-  | contains(["windows", "Atualização direta no Windows", "Reprise de extração com Toxiproxy e OBS Portátil"])' <<< "$jobs" > /dev/null
+if ! jq -e '
+  def aprovou($tarefa; $etapa):
+    any(.jobs[]; .name == $tarefa and .conclusion == "success"
+      and any(.steps[]?; .name == $etapa and .conclusion == "success"));
+  any(.jobs[]; .name == "Atualização direta no Windows" and .conclusion == "success")
+  and aprovou("windows"; "Validar mídias, PaddleOCR nos seis canais e captura sem áudio")
+  and aprovou("Reprise de extração com Toxiproxy e OBS Portátil";
+    "Verificar publicação única e imagem do Programa após a queda")
+' <<< "$jobs" > /dev/null; then
+  printf '%s\n' 'A publicação exige a aprovação do OCR, do Programa do OBS Portátil e da atualização direta.' >&2
+  exit 1
+fi
 ancestry=$(gh api "repos/$GH_REPO/compare/$revision...main" --jq .status)
 [[ "$ancestry" == ahead || "$ancestry" == identical ]]
 version=$(gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GH_REPO/contents/studio.go?ref=$revision" \
