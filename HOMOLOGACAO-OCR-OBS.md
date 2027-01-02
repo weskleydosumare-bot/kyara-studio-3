@@ -14,9 +14,23 @@ A reconexão preserva o ID da transmissão em andamento. Quando o YouTube confir
 | --- | --- | --- |
 | OCR em resultados reais | A leitura da Federal e da LOOK em 23/12/2026 foi conferida no acompanhamento operacional. Em 02/01/2027, o Guardian registrou origem OCR em 13 prêmios das rodadas das 09h20: sete da LOOK 09 e seis da PPT. Ambas terminaram com sete posições únicas. | Confirma leitura útil do OCR em apurações observadas. Os demais prêmios podem ter sido recebidos primeiro por outra fonte. |
 | Leitor → Programa do OBS | As capturas da apuração de 29/12/2026 mostram posições aparecendo no Leitor e depois na cena **Kyara 3 \| Resultados** do Programa do OBS, até o placar completo. Em 02/01/2027, uma imagem do Programa guardada no perfil local mostrou PTM e LOOK 11 com sete posições cada. | Confirma a composição no Programa real. A origem das posições de 02/01 às 11h20 foi o portal; essa imagem não é apresentada como prova de OCR nessa rodada. |
-| Reprise automatizada | A [homologação Windows da `main`](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/runs/53310167860) aprovou a reprise de extração com Toxiproxy e OBS Portátil, os testes Windows e a atualização direta. A [documentação da reprise](README.md#reprise-de-uma-extra%C3%A7%C3%A3o-com-falha-de-conex%C3%A3o) explica o quadro, o gabarito e a captura do Programa usados no ensaio. | É um teste reproduzível com vídeo de ensaio; não substitui a observação de uma queda espontânea em live pública. |
+| Reprise automatizada | O ensaio de recuperação confirmou 14 publicações únicas de OCR e as 14 posições no Programa do OBS Portátil. A execução da v3.0.17 aprovou a reprise, os testes Windows e a atualização direta. [PR #24](https://github.com/weskleydosumare-bot/kyara-studio-3/pull/24) · [Execução da v3.0.17](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/runs/53310167860) · [Como reproduzir](README.md#reprise-de-uma-extra%C3%A7%C3%A3o-com-falha-de-conex%C3%A3o) | A reprise verifica o comportamento nas condições do ensaio. Uma queda espontânea em live pública exige evidência própria. |
 
 As imagens de operação, os relatórios locais e os ajustes do OBS permanecem no computador do operador. Este repositório publica o registro e os testes reproduzíveis, sem copiar mídia pessoal, palpites ou credenciais.
+
+## Lives inéditas
+
+Cada live é inédita na data e no horário em que começa. Identifique a ocorrência pelo canal, pelo ID do vídeo e pela data e hora do início. As rodadas exibidas na mesma transmissão conservam suas identidades e seus horários.
+
+Uma reconexão ao mesmo ID continua a live em andamento e preserva as posições já publicadas. Uma gravação pertence à ocorrência original. A reprise de ensaio serve à regressão, com a origem do material identificada.
+
+Na prova de uma live, confira a origem da primeira publicação de cada prêmio e a captura original do Programa do OBS. A confirmação posterior pelo OCR preserva a origem inicial da posição.
+
+## Verificação de regressão para atualizações
+
+Use a aprovação registrada acima como base para cada atualização. Na revisão que fornece o executável, confira o OCR nos seis canais, a publicação única e a imagem do Programa do OBS Portátil na reprise com falha de conexão e a atualização direta preservando o perfil.
+
+O fluxo de publicação exige as etapas de OCR e do Programa concluídas com sucesso no GitHub Actions. Uma etapa ausente, ignorada ou com falha bloqueia a entrega oficial mesmo quando a tarefa aparece como aprovada.
 
 ## Revisão instalada e limites
 

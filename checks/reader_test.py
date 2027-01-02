@@ -1345,23 +1345,29 @@ def testar_entrada_ao_vivo_do_catalogo():
 
     preferred = CHANNELS[1]
     video, upcoming, private = 'PTV0123-xyz', 'ABC0123-xyz', 'DEF0123-xyz'
+    previous = 'PTX0123-xyz'
+    previous_watch = url_do_video(previous)
     public_watch = url_do_video(video)
     channel_live = 'https://www.youtube.com/'+preferred+'/live'
     slot = dict(Day=day,Name='PTV',Time='16:20',Source='Estimativa · histórico',Video='')
-    for case in ('ao vivo','programada','vencida','outro leitor','recusada'):
+    for case in ('ao vivo','programada','vencida','outro leitor','recusada',
+                 'título antigo','título antigo sem catálogo','título futuro','título antigo após conclusão'):
         snapshot = dict(day=day,captureID='cap-atual',slots=[slot],focus=slot,pair=None,results=[],
                         prefs=dict(Channel=preferred,Running=True))
+        transition = case=='título antigo após conclusão'
+        if transition:snapshot['completedLive']=dict(Day=day,Reader=preferred,Video=previous)
         original = deepcopy(snapshot)
         entries = [dict(id=upcoming,live_status='is_upcoming'),
                    dict(id=private,live_status='is_live',availability='private')]
-        if case!='programada':
+        if case not in ('programada','título antigo sem catálogo'):
             entries.append(dict(id=video,live_status='is_live',title='Ao vivo'))
         calls, playing, reports = [], [], []
         clock = SimpleNamespace(now=0,time=time.time)
         clock.monotonic = lambda: clock.now
 
-        def end_wait(_seconds):
-            raise EndTest
+        def end_wait(seconds):
+            if not transition or clock.now>=35:raise EndTest
+            clock.now+=seconds
 
         clock.sleep = end_wait
 
@@ -1372,14 +1378,20 @@ def testar_entrada_ao_vivo_do_catalogo():
             if key=='youtube':reports.append(label)
             return dict(slots=[])
 
-        def resolve(address,*,parada):
+        def resolve(address,*,parada,confirmar_fim=False):
             calls.append(address)
+            if transition and address==previous_watch:
+                assert confirmar_fim
+                return None
             if case=='recusada' or address==channel_live and case=='ao vivo':
                 raise ConsultaYouTubeRestrita('Acesso recusado no ensaio.')
-            return Midia(video,(),title='PTV 16:20 23/12/2026')
+            date = {'título antigo':'22/12/2026','título antigo sem catálogo':'22/12/2026',
+                    'título antigo após conclusão':'22/12/2026',
+                    'título futuro':'24/12/2026'}.get(case,'23/12/2026')
+            return Midia(video,(),title='PTV 16:20 '+date)
 
         def monitor(media,channel,item,reader,*_args,**_kwargs):
-            playing.append((media.id,channel,reader,item['Time']))
+            playing.append((media.id,channel,reader,item))
             raise EndTest
 
         with patch.object(main,'state',snapshot), patch.object(main,'time',clock), \
@@ -1392,9 +1404,18 @@ def testar_entrada_ao_vivo_do_catalogo():
             if case=='outro leitor':snapshot['captureID']='cap-novo'
             try:main.live()
             except EndTest:pass
-        expected = public_watch if case in ('ao vivo','recusada') else channel_live
-        assert calls==[expected],(case,calls)
-        assert playing==([] if case=='recusada' else [(video,preferred,preferred,slot['Time'])]),(case,playing)
+        expected = public_watch if case in ('ao vivo','recusada','título antigo','título futuro') else channel_live
+        if transition:assert calls==[previous_watch,previous_watch,channel_live],calls
+        else:assert calls==([expected,channel_live] if case=='título futuro' else [expected]),(case,calls)
+        if case in ('recusada','título antigo sem catálogo','título futuro'):
+            assert not playing,(case,playing)
+        else:
+            [(media_id,channel,reader,item)]=playing
+            assert (media_id,channel,reader)==(video,preferred,preferred)
+            if case=='título antigo' or transition:
+                assert item==dict(Day=day,Name='',Video=video,OCRHeader=True,PublicLive=True)
+            else:
+                assert item['Time']==slot['Time'] and not item.get('OCRHeader')
         if case=='recusada':assert reports[-1].startswith('Consulta ao YouTube restrita'),reports
         assert snapshot['slots']==original['slots'] and snapshot['prefs']==original['prefs']
 
