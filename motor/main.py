@@ -896,11 +896,19 @@ def live(espera_youtube=None):
                 if stop.is_set() or not browser_playback_enabled(c,state):
                     raise
                 if isinstance(exc,TempoConsultaYouTube):
-                    browser_video=confirmed_live()
-                    same_video=address==url_do_video(browser_video)
+                    catalog_video=confirmed_live()
+                    same_video=address==url_do_video(catalog_video)
                     channel_search=route=='canal' and reconnect is None
-                    if not (same_video or channel_search):
+                    # O vídeo já capturado pode continuar ao vivo mesmo que
+                    # o catálogo também tenha vencido. O player do Chrome
+                    # exige a URL exata e o indicador Ao vivo antes de ler.
+                    same_capture=(reconnect is not None and
+                                  reconnect[2]==reconnect[0].id and
+                                  browser_video==reconnect[0].id and
+                                  address==url_do_video(reconnect[0].id))
+                    if not (same_video or channel_search or same_capture):
                         raise
+                    if not same_capture:browser_video=catalog_video
                 elif not browser_video and route=='canal' and reconnect is None:
                     # Uma live pública confirmada pode começar fora da agenda.
                     try:

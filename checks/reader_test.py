@@ -1475,6 +1475,50 @@ testar_chrome_nao_descarta_live_atrasada()
 print('Um anúncio atrasado continua elegível enquanto faltar prêmio; vídeo antigo completo não prende o Leitor.')
 
 
+def testar_chrome_recupera_video_ja_capturado_apos_timeout():
+    from types import SimpleNamespace
+    from stream_capture import TempoConsultaYouTube, url_do_video
+
+    class EndTest(BaseException):
+        pass
+
+    channel = CHANNELS[0]
+    video = 'JB_0123-xyz'
+    slot = dict(Day=day, Name='PTN', Time='18:20',
+                Source='Canal · '+channel, Video=video)
+    snapshot = dict(day=day, captureID='cap', slots=[slot], results=[],
+                    focus=slot, pair=None, stage='Preparação',
+                    resumeLive=dict(Day=day, Reader=channel, Video=video),
+                    prefs=dict(Channel=channel, Running=True, BrowserPlayback=True))
+    played = []
+
+    def resolve(address, **_):
+        assert address == url_do_video(video)
+        raise TempoConsultaYouTube('Consulta vencida')
+
+    def monitor(media, *_args, **_kwargs):
+        played.append((media.id, media.browser))
+        raise EndTest
+
+    clock = SimpleNamespace(time=main.time.time, monotonic=main.time.monotonic,
+                            sleep=lambda _: (_ for _ in ()).throw(EndTest()))
+    with patch.object(main, 'state', snapshot), patch.object(main, 'resolver', resolve), \
+         patch.object(main, 'monitor', monitor), patch.object(main, 'time', clock), \
+         patch.object(main, 'capture_status', return_value=True), \
+         patch.object(main, 'catalog_live_video', return_value=None), \
+         patch.object(main, 'os', SimpleNamespace(name='nt')), \
+         patch.object(main.config, 'MODO_PLACAR', False):
+        try:
+            main.live()
+        except EndTest:
+            pass
+    assert played == [(video, True)], played
+
+
+testar_chrome_recupera_video_ja_capturado_apos_timeout()
+print('O Chrome recupera o mesmo vídeo já capturado quando o yt-dlp excede o prazo.')
+
+
 def testar_url_do_mesmo_video_sem_quadro():
     from copy import deepcopy
     from types import SimpleNamespace
