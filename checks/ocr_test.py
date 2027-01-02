@@ -141,7 +141,56 @@ def jb_novo(*,model=False,wrong_date=False,empty=False):
 JB_SLOTS=[dict(Day='2026-12-28',Name=name,Time='21:30') for name in ('COR','LOOK 21')]
 
 
+BOM_COMPACT_SLOTS = [dict(RIO, Name=name, Time='14:20') for name in ('PT', 'LOOK 14')]
+
+
+def bom_compact(*, model=False, positions=7):
+    """Desenha as duas faixas altas e as células compactas em um quadro de ensaio."""
+    image = np.full((720, 1280, 3), 249, dtype=np.uint8)
+    labels = {}
+
+    def field(x, y, text, *, heading=False):
+        if model:
+            scale = .98 if heading else .90
+            color = (255, 255, 255) if heading else (0, 0, 0)
+            (w, h), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, 2)
+            cv2.putText(image, text, (x-w//2, y+h//2), cv2.FONT_HERSHEY_SIMPLEX,
+                        scale, color, 2, cv2.LINE_AA)
+        else:
+            marker = len(labels) + 16
+            labels[marker] = text
+            image[y-4:y+4, x-4:x+4] = marker
+
+    for left, right, x, group, band, title, values in (
+        (30, 614, 158, 278, (80, 142, 10), 'PT 14:20', NUMBERS),
+        (670, 1253, 798, 916, (6, 10, 190), 'LOOK 14:20', JB_RIGHT),
+    ):
+        cv2.rectangle(image, (left, 34), (right, 83), band, -1)
+        cv2.rectangle(image, (left, 88), (right, 119), (127, 134, 10), -1)
+        field((left+right)//2, 61, title, heading=True)
+        for index, number in enumerate(values[:positions]):
+            y = 153 + 64*index
+            field(x, y, number)
+            field(group, y, str(animal(number)).zfill(2))
+    return image, labels
+
+
 class OCRTests(unittest.TestCase):
+    def test_bom_compact_reads_each_position_in_both_tables(self):
+        for count in (1, 7):
+            with self.subTest(positions=count):
+                image, labels = bom_compact(positions=count)
+                reader = marked_board(labels)
+                both = reader.read_all(image, BOM_COMPACT_SLOTS, channel=CHANNELS[0],
+                                       announced=BOM_COMPACT_SLOTS[0], live=True)
+                for (rows, detail), numbers in zip(both, (NUMBERS, JB_RIGHT), strict=True):
+                    self.assertEqual([(i, row[0]) for i, row in sorted(rows.items())],
+                                     list(enumerate(numbers[:count], 1)), detail)
+        for announced in (None, dict(BOM_COMPACT_SLOTS[0], Day='2026-12-22')):
+            with self.subTest(announced=announced):
+                both = reader.read_all(image, BOM_COMPACT_SLOTS, channel=CHANNELS[0], announced=announced, live=True)
+                self.assertFalse(any(rows for rows, _ in both))
+
     def test_jb_dupla_mais_baixa(self):
         from board import jb_double_table
         for wrong,empty in ((False,False),(True,False),(False,True)):
@@ -1067,6 +1116,12 @@ def native(model_dir):
             found=[rows[i][0] for i in sorted(rows)]
             assert found==list((NUMBERS,JB_RIGHT)[index]),(index,found,msg)
         print('JB Palpites · Coruja 21h30 e LOOK 21h20 · 14/14 nos dois recortes',flush=True)
+        image,_=bom_compact(model=True)
+        both=reader.read_all(image,BOM_COMPACT_SLOTS,channel=CHANNELS[0],announced=BOM_COMPACT_SLOTS[0],live=True)
+        for (rows,msg),numbers in zip(both,(NUMBERS,JB_RIGHT),strict=True):
+            found=[rows[i][0] for i in sorted(rows)]
+            assert found==list(numbers),(msg,found)
+        print('Bom Palpite · quadro compacto PT e LOOK · 14/14 nos dois recortes',flush=True)
         from PIL import Image
         from palpites_ocr import LocalReader, pdf_text, run as read_guess_file
 
