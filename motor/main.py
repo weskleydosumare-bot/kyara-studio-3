@@ -647,11 +647,14 @@ def browser_playback_enabled(reader,snapshot):
 
 
 def browser_slot(reader,video,snapshot):
-    # Aceitar somente o anúncio do canal selecionado para a rodada próxima.
+    # O anúncio e o ID exato identificam a rodada. Uma live atrasada ainda
+    # pode divulgar prêmios, independentemente da hora prevista na agenda.
+    # Depois de completa, manter apenas a janela curta já usada na espera.
     now=time.time()
     return next((slot for slot in snapshot['slots']
                  if slot.get('Source')=='Canal · '+reader and slot['Day']==snapshot['day']
-                 and slot.get('Video')==video and -1800<=slot_time(slot)-now<=900),None)
+                  and slot.get('Video')==video and
+                  (not complete(slot) or -1800<=slot_time(slot)-now<=900)),None)
 
 
 def live_complete(confirmed):

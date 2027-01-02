@@ -1456,6 +1456,25 @@ testar_chrome_apos_verificacao()
 print('O Chrome autorizado aceita live pública do canal preferencial após verificação ou prazo excedido com catálogo válido.')
 
 
+def testar_chrome_nao_descarta_live_atrasada():
+    channel = CHANNELS[0]
+    video = 'JB_0123-xyz'
+    slot = dict(Day=day, Name='PTN', Time='18:20',
+                Source='Canal · '+channel, Video=video)
+    snapshot = dict(day=day, slots=[slot], results=[])
+    late = main.slot_time(slot) + 60 * 60
+
+    with patch.object(main, 'state', snapshot), patch.object(main.time, 'time', return_value=late):
+        assert main.browser_slot(channel, video, snapshot) == slot
+        assert main.browser_slot(channel, 'OUTRO-video', snapshot) is None
+        snapshot['results'] = [dict(Day=day, Name='PTN', Prize=i) for i in range(1, 8)]
+        assert main.browser_slot(channel, video, snapshot) is None
+
+
+testar_chrome_nao_descarta_live_atrasada()
+print('Um anúncio atrasado continua elegível enquanto faltar prêmio; vídeo antigo completo não prende o Leitor.')
+
+
 def testar_url_do_mesmo_video_sem_quadro():
     from copy import deepcopy
     from types import SimpleNamespace
