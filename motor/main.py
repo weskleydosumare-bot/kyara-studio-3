@@ -17,7 +17,7 @@ from stream_capture import (
 )
 from preview import Previa
 from obs_updater import StudioOBS, SCENES
-from programa import ProgramProof
+from programa import ProgramProof, write_atomic
 from voice_runtime import preparar_voz
 from board import Board, Verify, OcrAudit
 from detector import normalizar,EXTENSO,NUMEROS_PT
@@ -616,11 +616,11 @@ def select_live(jobs,keep_watching=None):
         if not pending or now>=grace:return identified or ready[0],errors
     return None,errors
 
-def announced_video(channel,snapshot,recent=(),*,exclude='',unfinished=False):
+def announced_video(channel,snapshot,recent=(),*,excluded=(),unfinished=False):
     now=time.time()
     slots=(slot for slot in snapshot['slots'] if slot['Day']==snapshot['day']
            and slot.get('Source')=='Canal · '+channel and url_do_video(slot.get('Video'))
-           and slot['Video']!=exclude and (not unfinished or not complete(slot)))
+           and slot['Video'] not in excluded and (not unfinished or not complete(slot)))
     closest=min(slots,key=lambda slot:(slot['Video'] in recent,abs(slot_time(slot)-now)),default=None)
     if closest:return closest['Video']
 
@@ -867,6 +867,16 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
 
 def live(espera_youtube=None):
     if espera_youtube is None:espera_youtube=EsperaYouTube()
+    closed_file=config.PASTA.parent/'lives-encerradas.json'
+    closed=frozenset()
+    try:
+        saved_ids=json.loads(closed_file.read_text(encoding='utf-8'))
+        if not isinstance(saved_ids,list):raise ValueError('Lista de vídeos esperada')
+        closed=frozenset(video for video in saved_ids if isinstance(video,str) and url_do_video(video))
+    except FileNotFoundError:
+        pass
+    except (OSError,ValueError) as exc:
+        log.warning('Leitura das lives encerradas · %s',type(exc).__name__)
     retry_at={}
     known_live={}
     checked_announcements={}
@@ -876,15 +886,15 @@ def live(espera_youtube=None):
     def probe(c,stop,*,exclude='',unfinished=False,reconnect=None):
         if espera_youtube.pending(c,time.monotonic()):
             return None,None,False
+        excluded=closed | {exclude}
 
         def confirmed_live():
             snapshot=state
             now=time.monotonic()
             current_ids={s.get('Video') for s in (snapshot.get('focus'),snapshot.get('pair'))
                          if s and s.get('Source')=='Canal · '+c}
-            excluded={video for (reader,video),due in retry_at.items() if reader==c and due>now}
-            excluded.add(exclude)
-            return catalog_live_video(c,snapshot,current_ids,excluded,now)
+            cooling={video for (reader,video),due in retry_at.items() if reader==c and due>now}
+            return catalog_live_video(c,snapshot,current_ids,excluded | cooling,now)
 
         route='canal'
         def consult(address,browser_video=None,**options):
@@ -916,10 +926,11 @@ def live(espera_youtube=None):
                     except (OSError,ValueError,SubprocessError):
                         live_ids=()
                     now=time.monotonic()
-                    available=[video for video in live_ids if video!=exclude and retry_at.get((c,video),0)<=now]
+                    available=[video for video in live_ids if video not in excluded and retry_at.get((c,video),0)<=now]
                     if len(available)==1:
                         browser_video=available[0]
-                if url_do_video(browser_video) and not stop.is_set() and browser_playback_enabled(c,state):
+                if (browser_video not in excluded and url_do_video(browser_video) and not stop.is_set()
+                        and browser_playback_enabled(c,state)):
                     return Midia(browser_video,(),browser=True)
                 raise
 
@@ -929,7 +940,7 @@ def live(espera_youtube=None):
             return media,slot,False
 
         def usable(media):
-            if not media or media.id==exclude or stop.is_set():return None
+            if not media or media.id in excluded or stop.is_set():return None
             if config.MODO_PLACAR:return accepted(media,None)
             if retry_at.get((c,media.id),0)>time.monotonic():return None
             announced=browser_slot(c,media.id,state) if media.browser else None
@@ -941,10 +952,11 @@ def live(espera_youtube=None):
             if reconnect is not None:
                 media,slot,target=reconnect
                 video=target or media.id
+                if video in excluded:return None,None,False
                 browser_video=video if (browser_playback_enabled(c,state) and (
                     (media.browser or bool(slot and not slot.get('OCRHeader'))) and video==media.id
                     or browser_slot(c,video,state)
-                    or video==catalog_live_video(c,state,set(),{exclude},time.monotonic())
+                    or video==catalog_live_video(c,state,set(),excluded,time.monotonic())
                 )) else None
                 if target==media.id:
                     refreshed=consult(url_do_video(target),browser_video,confirmar_fim=True)
@@ -952,7 +964,7 @@ def live(espera_youtube=None):
                     address=url_do_video(target) if target else 'https://www.youtube.com/'+c+'/live'
                     refreshed=consult(address,browser_video)
                 if (stop.is_set() or not refreshed or refreshed.local or not url_do_video(refreshed.id)
-                        or target and refreshed.id!=target):
+                        or refreshed.id in excluded or target and refreshed.id!=target):
                     return None,None,False
                 if refreshed.id==media.id:
                     if slot is None and not config.MODO_PLACAR:
@@ -972,11 +984,11 @@ def live(espera_youtube=None):
             announced=None
             active_id=None
             if not config.MODO_PLACAR:
-                announced=announced_video(c,snapshot,recent,exclude=exclude,unfinished=unfinished)
+                announced=announced_video(c,snapshot,recent,excluded=excluded,unfinished=unfinished)
                 active_id=confirmed_live()
             hint=active_id or announced or known_live.get(c)
             direct=url_do_video(hint)
-            if hint==exclude or direct==url or retry_at.get((c,hint),0)>now:
+            if hint in excluded or direct==url or retry_at.get((c,hint),0)>now:
                 direct=None
             browser_video=hint if (direct and browser_playback_enabled(c,snapshot)
                                   and (hint==active_id or browser_slot(c,hint,snapshot))) else None
@@ -1042,7 +1054,7 @@ def live(espera_youtube=None):
                 saved=snapshot.get('resumeLive') or (not config.MODO_PLACAR and snapshot.get('completedLive')) or {}
                 reader,video_id=saved.get('Reader'),saved.get('Video')
                 resume=(reader,Midia(video_id,()),None) if (
-                    saved.get('Day')==day and reader in CHANNELS and url_do_video(video_id)
+                    saved.get('Day')==day and reader in CHANNELS and url_do_video(video_id) and video_id not in closed
                 ) else None
             started=time.monotonic()
             retry_after=None
@@ -1061,7 +1073,7 @@ def live(espera_youtube=None):
                         routes=[None,media.id]
                         if can_advance:
                             checked=checked_announcements.setdefault(reader,{})
-                            hint=announced_video(reader,snapshot,checked,exclude=media.id,unfinished=True)
+                            hint=announced_video(reader,snapshot,checked,excluded=closed | {media.id},unfinished=True)
                             if hint:routes.insert(1,hint)
                         target=routes[(attempts-2)%len(routes)]
                         if target and target!=media.id:
@@ -1088,8 +1100,13 @@ def live(espera_youtube=None):
                             wait([jobs[target]],timeout=.2)
                     current,errors=select_live(jobs,current_capture)
                 except TransmissaoEncerrada:
+                    if media.id not in closed:
+                        closed=closed | {media.id}
+                        try:
+                            write_atomic(closed_file,json.dumps(sorted(closed)).encode('utf-8'))
+                        except OSError as exc:
+                            log.warning('Registro das lives encerradas · %s',type(exc).__name__)
                     if not current_capture():continue
-                    retry_at[(reader,media.id)]=time.monotonic()+60
                     known_live.pop(reader,None)
                     resume=None
                     current,errors=None,0

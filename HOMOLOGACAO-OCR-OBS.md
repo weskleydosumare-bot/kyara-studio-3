@@ -2,6 +2,12 @@
 
 **Estado registrado em 02/01/2027: aprovado para o fluxo de leitura dos resultados e exibição no Programa do OBS, nas condições observadas.** Esta aprovação não deve ser reiniciada a cada atualização do Leitor. Uma nova revisão exige uma checagem de regressão, sem apagar as evidências anteriores.
 
+## Projeto original aprovado
+
+A especificação original fornecida pelo operador prevê um monitor em segundo plano no Windows, com o OBS iniciado pela central ou por outro programa. O monitor aguarda o WebSocket v5 do OBS e consulta a URL `/live` do canal a cada 15 segundos enquanto aguarda o início. A captura por yt-dlp e FFmpeg fornece o quadro ao recorte do OpenCV e ao PaddleOCR. A transcrição local usa faster-whisper com blocos de 3 segundos. Um resultado pode ser publicado por OCR de alta confiança ou pela concordância entre OCR e voz. Cada posição validada é enviada uma vez à fonte GDI+ `Texto_Resultado`. [Implementação inicial](https://github.com/weskleydosumare-bot/kyara-studio-3/tree/7896f9d/motor)
+
+A reconexão preserva o ID da transmissão em andamento. Quando o YouTube confirma o encerramento, o Leitor registra o ID no perfil e o exclui das próximas buscas de live, inclusive após reabrir a central. O vídeo gravado permanece disponível para conferência como arquivo. [Teste de regressão do Leitor](checks/reader_test.py)
+
 ## Evidências
 
 | Área | O que foi observado | Alcance da evidência |

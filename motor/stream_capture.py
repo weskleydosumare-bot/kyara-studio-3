@@ -228,7 +228,8 @@ def resolver(url, *, so_live=True, parada=None, confirmar_fim=False):
         live_status = info.get("live_status")
         is_live = live_status == "is_live" if live_status else info.get("is_live")
         if so_live and not is_live:
-            if confirmar_fim and (live_status in ("post_live", "was_live") or info.get("was_live") is True):
+            ended = live_status in ("post_live", "was_live") if live_status else info.get("was_live") is True
+            if confirmar_fim and ended and url == url_do_video(info.get("id")):
                 raise TransmissaoEncerrada("A live foi encerrada na fonte.")
             return None
         formatos = info.get("requested_formats") or [info]
