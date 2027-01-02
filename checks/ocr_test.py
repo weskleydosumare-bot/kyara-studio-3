@@ -511,6 +511,28 @@ class OCRTests(unittest.TestCase):
                 self.assertEqual([pt_rows[i][0] for i in sorted(pt_rows)],list(expected))
                 self.assertEqual([look_rows[i][0] for i in sorted(look_rows)],['0994',*expected[1:]] if valid else [])
 
+    def test_xerifao_reads_final_sixth_prize_when_the_header_border_interferes(self):
+        border = np.array([200, 0, 140], dtype=np.uint8)
+        for wrong_day in (False, True):
+            with self.subTest(wrong_day=wrong_day):
+                frame, labels, expected = table(5, RIO, wrong_date=wrong_day)
+                frame[84:131, 55:93] = border
+                reader = marked_board(labels)
+                predict = reader.predict
+
+                def recognize(images, batch_size):
+                    return [
+                        ('PPT 09:20 0/01/02', .67)
+                        if label.startswith('PPT') and np.any(np.all(image == border, axis=2))
+                        else (label, score)
+                        for image, (label, score) in zip(images, predict(images, batch_size))
+                    ]
+
+                reader.predict = recognize
+                (rows, _), = reader.read_all(frame, [RIO], channel=CHANNELS[5], live=True)
+                published = [number for _, number, _ in Verify(RIO['Name']).video(rows, 0)]
+                self.assertEqual(published, [] if wrong_day else list(expected))
+
     def test_silent_visual_confirmation_does_not_count_duplicate_frames(self):
         check=Verify(RIO['Name'])
         sample={1:('0194',.92)}
