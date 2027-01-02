@@ -12,3 +12,7 @@ Antes de iniciar ou retomar uma etapa, execute `python checks/conferir_github.py
 Localize a central Windows existente. Confirme a versão, a revisão da entrega e o estado da apuração. Faça a atualização no painel **Atualização → Instalar e reabrir**, usando o executável e o SHA-512 da mesma revisão, em uma pausa da apuração. Depois da reabertura, confira a versão e a preservação do perfil, dos resultados e dos ajustes do OBS.
 
 Não gere ZIP, instalador ou uma instalação paralela para atualizar a Kyara. Se a sessão não der acesso à central instalada, informe o acesso pendente e identifique separadamente os testes que passaram no código ou em outro ambiente.
+
+## Homologação de OCR e OBS
+
+Use o [registro de homologação aprovado](HOMOLOGACAO-OCR-OBS.md) como base. Em cada atualização, confira a regressão de OCR e do Programa do OBS Portátil na revisão do executável. Registre a origem inicial das posições e respeite a identidade de cada live inédita.

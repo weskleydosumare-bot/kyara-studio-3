@@ -33,6 +33,9 @@ FILE_IDS = {EXE: 910, MANIFEST: 911}
 EXE_BYTES = b"MZKyara Windows fixture\n"
 EXE_DIGEST = hashlib.sha512(EXE_BYTES).hexdigest()
 BAD_DIGEST = "sha256:" + "0" * 64
+OCR_STEP = "Validar mídias, PaddleOCR nos seis canais e captura sem áudio"
+REPLAY_JOB = "Reprise de extração com Toxiproxy e OBS Portátil"
+PROGRAM_STEP = "Verificar publicação única e imagem do Programa após a queda"
 
 
 def manifest(digest=EXE_DIGEST):
@@ -61,6 +64,15 @@ class TagNotFound(Exception):
     pass
 
 
+def completed_job(name, steps=()):
+    return {
+        "name": name,
+        "conclusion": "success",
+        "steps": [{"name": step, "conclusion": conclusion}
+                  for step, conclusion in steps if conclusion is not None],
+    }
+
+
 def read_api(endpoint, state):
     current = state["release"]
     if endpoint == RUN_API:
@@ -68,8 +80,11 @@ def read_api(endpoint, state):
                 "head_branch": "main", "head_sha": REVISION, "status": "completed",
                 "conclusion": "success" if state["approved"] else "failure"}
     if endpoint == RUN_API + "/jobs":
-        return {"jobs": [{"name": name, "conclusion": "success"} for name in
-                         ("windows", "Atualização direta no Windows", "Reprise de extração com Toxiproxy e OBS Portátil")]}
+        return {"jobs": [
+            completed_job("windows", [(OCR_STEP, state["ocr_conclusion"])]),
+            completed_job("Atualização direta no Windows"),
+            completed_job(REPLAY_JOB, [(PROGRAM_STEP, state["obs_conclusion"])]),
+        ]}
     if endpoint == RUN_API + "/artifacts?per_page=100":
         return {"artifacts": [
             {"id": file_id, "name": name, "expired": False,
@@ -178,7 +193,8 @@ class PublicacaoTest(unittest.TestCase):
     uploads = tuple(("POST", f"{UPLOAD}?name={name}") for name in FILE_IDS)
 
     def exercise(self, *, current=None, tag_revision=None, approved=True, artifact_digest=EXE_DIGEST,
-                 bad_upload_digest=False, bad_download=None, writes=(), success=True):
+                 bad_upload_digest=False, bad_download=None, ocr_conclusion="success",
+                 obs_conclusion="success", writes=(), success=True):
         with TemporaryDirectory() as scratch:
             directory = Path(scratch)
             launcher = directory / "gh"
@@ -189,6 +205,7 @@ class PublicacaoTest(unittest.TestCase):
             state_file.write_text(json.dumps({
                 "release": current, "tag_revision": tag_revision, "approved": approved,
                 "artifact_digest": artifact_digest, "bad_download": bad_download, "bad_upload_digest": bad_upload_digest,
+                "ocr_conclusion": ocr_conclusion, "obs_conclusion": obs_conclusion,
                 "created": False, "calls": [], "unexpected": [],
             }))
             result = subprocess.run(["bash", str(SCRIPT)], cwd=directory, capture_output=True, text=True,
@@ -244,6 +261,13 @@ class PublicacaoTest(unittest.TestCase):
         self.assertEqual(rejected["calls"], [["GET", RUN_API]])
         self.exercise(artifact_digest="0" * 128, success=False)
         self.exercise(bad_download=EXE, success=False)
+
+    def test_requires_ocr_and_program_step_evidence(self):
+        for step in ("ocr_conclusion", "obs_conclusion"):
+            for conclusion in (None, "skipped"):
+                with self.subTest(step=step, conclusion=conclusion):
+                    state = self.exercise(**{step: conclusion}, success=False)
+                    self.assertEqual(state["calls"], [["GET", RUN_API], ["GET", RUN_API + "/jobs"]])
 
     def test_refuses_bad_digest_from_upload_before_publishing(self):
         state = self.exercise(bad_upload_digest=True, success=False,
