@@ -64,6 +64,27 @@ func TestVerificacaoEstimativaEPosicoes(t *testing.T) {
 	}
 }
 
+func TestVerificacaoDistingueEstimativaNaDupla(t *testing.T) {
+	now := time.Date(2027, 1, 2, 8, 15, 0, 0, zone)
+	yesterday := day(now.AddDate(0, 0, -1))
+	rio := Slot{"PT", "14:20", yesterday, "Estimativa · histórico", ""}
+	look := Slot{"LOOK 14", "14:23", yesterday, "Canal", ""}
+	schedule := []Slot{rio, look}
+	rows := verificationFixture(look)
+	d := verifyResultDay(now, yesterday, schedule, rows)
+	if len(d.Pairs) != 1 || d.Pairs[0].State != "Conferir estimativas" || d.Missing != 0 || d.EstimatedMissing != 7 {
+		t.Fatal("faltas apenas na rodada estimada", d)
+	}
+	d = verifyResultDay(now, yesterday, schedule, rows[:6])
+	if len(d.Pairs) != 1 || d.Pairs[0].State != "Incompleta" || d.Missing != 1 || d.EstimatedMissing != 7 {
+		t.Fatal("falta em rodada confirmada", d)
+	}
+	d = verifyResultDay(now, yesterday, schedule, append(rows, verificationFixture(rio)...))
+	if len(d.Pairs) != 1 || d.Pairs[0].State != "Completa" || d.Missing != 0 || d.EstimatedMissing != 0 {
+		t.Fatal("duas rodadas completas", d)
+	}
+}
+
 func TestVerificacaoSextoNaoInventaResultado(t *testing.T) {
 	now := time.Date(2026, 12, 26, 15, 0, 0, 0, zone)
 	slot := Slot{"PPT", "09:20", day(now), "Canal", ""}

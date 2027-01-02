@@ -71,7 +71,8 @@ def capturar_chrome(video, parada):
             if len(dados) != tamanho or parada.is_set():
                 break
             imagem = cv2.imdecode(np.frombuffer(dados, dtype=np.uint8), cv2.IMREAD_COLOR)
-            if imagem is None:
+            # Só quadros com conteúdo renovam o prazo do player.
+            if imagem is None or not np.any(imagem != imagem[0, 0]):
                 continue
             agora = time.monotonic()
             prazo = agora + 15
