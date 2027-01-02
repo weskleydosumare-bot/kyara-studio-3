@@ -63,7 +63,7 @@ function renderGuardian(report){
  bar.setAttribute('aria-valuenow',federal.Prizes)
  html(bar,Array.from({length:7},(_,i)=>'<span'+(i<federal.Prizes?' class="filled"':'')+'></span>').join(''))
  $('#guardian-ultima').textContent=report.OCRCheck || 'Aguardando uma leitura do dia.'
- $('#guardian-pendentes').textContent=report.Pending ? report.Pending+' resultados aguardam revisão.' : 'Nenhum resultado aguardando revisão.'
+ $('#guardian-pendentes').textContent=report.Pending ? (report.Pending===1?'1 resultado':report.Pending+' resultados')+' em conferência.' : 'Nenhum resultado em conferência.'
  html($('#guardian-componentes'),componentRows(report.Components))
  html($('#guardian-canais'),componentRows(report.Channels))
  $('#guardian-journal-status').hidden=report.JournalOK

@@ -54,6 +54,7 @@ type Action struct {
 	Result                              Result
 	ExpectedNumber                      *string
 	ExpectedPending                     *string
+	ReviewSources                       []string
 	Archive                             []Result
 }
 
@@ -221,7 +222,9 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 				return
 			}
 		}
-		if a.Result.Prize > 0 && s.Settings.Running {
+		if a.Op == "reconcile-result" {
+			persist, err = s.reconcileResult(a, now, live)
+		} else if a.Result.Prize > 0 && s.Settings.Running {
 			if a.Result.Origin == "" {
 				a.Result.Origin = "Leitura"
 			}
@@ -260,7 +263,7 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 				var ok bool
 				ok, err = s.recordPrize(a.Result, now, repair, live && ocr)
 				persist = persist || ok
-				if ok && repair {
+				if ok {
 					s.Pending = slices.DeleteFunc(slices.Clone(s.Pending), func(v Review) bool {
 						return v.Result.key() == a.Result.key() && v.Result.Prize == a.Result.Prize
 					})
@@ -465,6 +468,9 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 		http.Error(w, err.Error(), 409)
 		return
 	}
+	if persist && a.Op == "reconcile-result" {
+		log.Printf("Conferência automática · %s %dº · %s", a.Result.Name, a.Result.Prize, a.Result.Number)
+	}
 	if worker {
 		if a.LiveRounds != nil {
 			s.liveRounds = a.LiveRounds
@@ -489,7 +495,7 @@ func (s *Studio) handleWithClock(w http.ResponseWriter, r *http.Request, clock f
 		resume, completed := s.liveRecovery(now, z.Schedule)
 		json.NewEncoder(&body).Encode(map[string]any{"prefs": s.Settings, "captureID": s.captureID, "previewID": s.previewID, "password": s.password,
 			"scene": z.Scene, "stage": z.Stage, "mode": z.Mode, "proofEnabled": !s.manual && !suppressed, "focus": z.Focus, "pair": z.Pair, "latest": latest, "text": text, "textSuppressed": suppressed,
-			"day": z.Day, "slots": z.Schedule, "results": z.Results, "now": z.Now, "resumeLive": resume, "completedLive": completed})
+			"day": z.Day, "slots": z.Schedule, "results": z.Results, "pending": z.Pending, "now": z.Now, "resumeLive": resume, "completedLive": completed})
 	} else {
 		json.NewEncoder(&body).Encode(s.state(now))
 	}
@@ -603,6 +609,88 @@ func (s *Studio) manualResult(a Action, now time.Time) (bool, error) {
 		changed = true
 	}
 	return changed, nil
+}
+
+func (s *Studio) reconcileResult(a Action, now time.Time, live bool) (bool, error) {
+	r := a.Result
+	if !s.Settings.Running || !r.valid() || r.Day != day(now) || r.Prize < 1 || r.Prize > 7 ||
+		a.ExpectedNumber == nil || a.ExpectedPending == nil || !digits.MatchString(r.Number) {
+		return false, errors.New("Conferência automática inválida.")
+	}
+	position := func(v Result) bool { return v.key() == r.key() && v.Prize == r.Prize }
+	pending := slices.IndexFunc(s.Pending, func(review Review) bool { return position(review.Result) })
+	if pending < 0 || s.Pending[pending].Result.Number != *a.ExpectedPending {
+		return false, nil
+	}
+	index := slices.IndexFunc(s.Results, position)
+	current := ""
+	if index >= 0 {
+		current = s.Results[index].Number
+		r.Slot = s.Results[index].Slot
+	} else {
+		r.Slot = s.Pending[pending].Result.Slot
+	}
+	if current != *a.ExpectedNumber {
+		return false, nil
+	}
+	confirmedByLive := live && strings.HasPrefix(r.Origin, "OCR") && r.Number == current
+	if !confirmedByLive {
+		if !validReviewSources(a.ReviewSources) || !r.rio() && !r.look() || r.start().After(now) {
+			return false, errors.New("A conferência exige confirmação de dois portais.")
+		}
+		if r.Number != current {
+			if index >= 0 && slices.Contains([]string{"Operador", "Conferência manual"}, s.Results[index].Origin) {
+				return false, nil
+			}
+			if !s.reviewMatchesBoard(r) {
+				return false, nil
+			}
+			region := "Rio"
+			if r.look() {
+				region = "LOOK"
+			}
+			r.Origin = region + " · " + strings.Join(a.ReviewSources, " + ")
+			if _, err := s.recordPrize(r, now, index >= 0, false); err != nil {
+				return false, err
+			}
+		}
+	}
+	s.Pending = slices.Delete(slices.Clone(s.Pending), pending, pending+1)
+	return true, nil
+}
+
+func validReviewSources(sources []string) bool {
+	if len(sources) < 2 || len(sources) > 3 {
+		return false
+	}
+	for i, source := range sources {
+		if !slices.Contains([]string{"Certo", "Fácil", "Loterias"}, source) || slices.Contains(sources[:i], source) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Studio) reviewMatchesBoard(candidate Result) bool {
+	if candidate.Prize == 6 {
+		return s.sixthMatches(candidate)
+	}
+	if candidate.productSeventh() {
+		return s.seventhMatches(candidate)
+	}
+	board := Studio{Data: Data{Results: []Result{candidate}}}
+	for _, saved := range s.Results {
+		if saved.key() == candidate.key() && saved.Prize != candidate.Prize {
+			board.Results = append(board.Results, saved)
+		}
+	}
+	for _, saved := range board.Results {
+		if saved.Prize == 6 && !board.sixthMatches(saved) ||
+			saved.productSeventh() && candidate.Prize <= 2 && !board.seventhMatches(saved) {
+			return false
+		}
+	}
+	return true
 }
 
 func validCrop(c [4]float64) bool {

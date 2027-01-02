@@ -16,7 +16,7 @@ import (
 	_ "time/tzdata"
 )
 
-const version = "3.0.19"
+const version = "3.0.20"
 const handle = "@BomPalpiteOficial"
 
 const (
@@ -279,6 +279,11 @@ func (s *Studio) snapshot(now time.Time, display bool) State {
 			z.Results = append(z.Results, r)
 		}
 	}
+	for _, pending := range s.Pending {
+		if pending.Result.Day == z.Day {
+			z.Pending = append(z.Pending, pending)
+		}
+	}
 	pairs := pairedSlots(z.Schedule)
 	if display {
 		z.Partners = make(map[string]string, len(pairs))
@@ -408,11 +413,6 @@ func (z *State) addHit(hit Hit, firstPublished int64) {
 }
 
 func (s *Studio) fillDisplay(z *State, now time.Time) {
-	for _, pending := range s.Pending {
-		if pending.Result.Day == z.Day {
-			z.Pending = append(z.Pending, pending)
-		}
-	}
 	z.Guesses = guessesForDay(s.Guesses, z.Day)
 	z.Picks = s.guessSheet(z.Day, z.Guesses)
 	firstPublished := make(map[string]int64)

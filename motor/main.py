@@ -206,24 +206,32 @@ def refresh():
             delay=15
         due=time.time()+delay
 
-def store(channel,slot,prize,number,origin,capture_id=None,preview_id='',*,live_rounds=None):
+def store(channel,slot,prize,number,origin,capture_id=None,preview_id='',*,live_rounds=None,review=None):
     if not watching(channel,capture_id) or slot['Day']!=state['day']:return
     focus={'LiveRounds':live_rounds} if live_rounds else {}
+    confirmation={'Op':'reconcile-result','ExpectedNumber':number,'ExpectedPending':review} if review is not None else {}
     return send(Channel=channel,CaptureID=capture_id or '',PreviewID=preview_id,Ack=True,
-                Result={**slot,'Prize':prize,'Number':number,'Origin':origin},**focus)
+                Result={**slot,'Prize':prize,'Number':number,'Origin':origin},**focus,**confirmation)
 
 def publish(channel,slot,check,hits,archive=False,*,capture_id=None,preview_id='',live_rounds=None):
     accepted=[]
     for prize,number,origin in hits:
+        snapshot=state
+        review=None
         if any(r['Day']==slot['Day'] and r['Name']==slot['Name'] and r['Prize']==prize and r['Number']==number
-               for r in state['results']):
-            accepted.append((prize,number,origin))
-            continue
+               for r in snapshot['results']):
+            if preview_id and not archive:
+                review=next((r['Number'] for q in snapshot.get('pending',()) if (r:=q['Result'])['Day']==slot['Day']
+                             and r['Name']==slot['Name'] and r['Prize']==prize),None)
+            if review is None:
+                accepted.append((prize,number,origin))
+                continue
+        options={'review':review} if review is not None else {}
         for delay in (0,.25,.75):
             if delay:time.sleep(delay)
             try:
                 response=store(channel,slot,prize,number,'Arquivo do canal' if archive else origin,
-                               capture_id,preview_id,live_rounds=live_rounds)
+                               capture_id,preview_id,live_rounds=live_rounds,**options)
             except OSError as exc:
                 log.warning('Publicação OCR %s %s',slot['Name'],type(exc).__name__)
                 continue
@@ -396,10 +404,14 @@ def portal_monitor(key,portal):
                 to_review={k for k,r in saved.items() if k[0] in due and now-slot_time(due[k[0]])<=5400
                            and r['Origin'].startswith(('OCR','Arquivo do canal'))
                            and reviewed.get(k,('',False))[0]!=r['Number']}
-                if missing or to_review:
-                    # A primeira página válida preenche lacunas ou confere o OCR da mesma posição.
+                pending={(r['Name'],r['Prize']):r['Number'] for q in snapshot.get('pending',())
+                         if (r:=q['Result'])['Day']==snapshot['day'] and r['Name'] in due}
+                confirmations={}
+                if missing or to_review or pending:
+                    # Lacunas continuam com a primeira página válida. Divergências
+                    # exigem concordância por posição entre portais distintos.
                     for source in ('Certo','Fácil','Loterias'):
-                        if not (missing or to_review) or not watching(channel,capture_id):break
+                        if not (missing or to_review or pending) or not watching(channel,capture_id):break
                         try:
                             body=get_one(source,portal.SOURCES[source])
                             if not body:continue
@@ -410,6 +422,9 @@ def portal_monitor(key,portal):
                         for name,prizes in rounds.items():
                             for i,number in sorted(prizes.items()):
                                 position=name,i
+                                if position in pending:
+                                    confirmations.setdefault(position,{})[source]=number
+                                    continue
                                 if position in to_review and number==saved[position]['Number']:
                                     reviewed[position]=(number,True)
                                     to_review.discard(position)
@@ -422,6 +437,13 @@ def portal_monitor(key,portal):
                                         reviewed[position]=(saved[position]['Number'],False)
                                         to_review.discard(position)
                                     missing.discard(position)
+                for (name,i),sources in confirmations.items():
+                    if len(sources)<2 or len(set(sources.values()))!=1 or not watching(channel,capture_id):continue
+                    position=name,i
+                    send(Op='reconcile-result',Channel=channel,CaptureID=capture_id,Ack=True,
+                         Result={**due[name],'Prize':i,'Number':next(iter(sources.values()))},
+                         ExpectedNumber=saved.get(position,{}).get('Number',''),ExpectedPending=pending[position],
+                         ReviewSources=list(sources))
                 count=7*len(due)
                 matched=sum(same and pos in saved and saved[pos]['Number']==number
                             for pos,(number,same) in reviewed.items())
@@ -815,12 +837,16 @@ def monitor(media,channel,slot,reader,find_replacement=None,*,capture_id=None,pr
             area=snapshot['prefs']['Crop'] if reader==channel else None
             visible={}
             confirmed={}
+            pending={(r['Name'],r['Prize']) for q in snapshot.get('pending',()) if (r:=q['Result'])['Day']==slot['Day']}
+            recheck={(r['Name'],r['Prize'],r['Number']) for r in snapshot['results']
+                     if r['Day']==slot['Day'] and (r['Name'],r['Prize']) in pending}
 
             def read_position(a,reading):
                 rows,msg=reading
                 if a['Name'] not in checks:
                     checks[a['Name']]=Verify(a['Name'])
                 check=checks[a['Name']]
+                check.sent.difference_update((i,n) for name,i,n in recheck if name==a['Name'] and rows.get(i,('',0))[0]==n)
                 hits=list(check.video(rows,pts))
                 for vals,t in heard:hits.extend(check.speech(vals,t))
                 if rows:

@@ -256,6 +256,77 @@ func TestReview(t *testing.T) {
 	}
 }
 
+func TestConferenciaAutomaticaResolveApenasComEvidencia(t *testing.T) {
+	now := time.Date(2027, 1, 2, 16, 20, 0, 0, zone)
+	round := Slot{Day: day(now), Name: "PTM", Time: "11:20"}
+	portals := []string{"Certo", "Fácil"}
+	for _, test := range []struct {
+		name, observed, expected, origin string
+		sources                          []string
+		live, changedReview, complete    bool
+		status                           int
+	}{
+		{name: "OCR confirma o primeiro prêmio", observed: "3013", expected: "3013", live: true, status: 204},
+		{name: "dois portais preservam o primeiro prêmio", observed: "3013", expected: "3013", sources: portals, status: 204},
+		{name: "dois portais confirmam a correção", observed: "0036", expected: "0036", sources: portals, status: 204},
+		{name: "um portal", observed: "3013", sources: []string{"Certo"}, status: 409},
+		{name: "portal repetido", observed: "3013", sources: []string{"Certo", "Certo"}, status: 409},
+		{name: "pendência mudou", observed: "3013", sources: portals, changedReview: true, status: 204},
+		{name: "centena incompatível", observed: "0036", sources: portals, complete: true, status: 204},
+		{name: "preserva decisão do operador", observed: "0036", sources: portals, origin: "Operador", status: 204},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := &Studio{Data: defaults(), dir: t.TempDir(), address: "127.0.0.1:18863", token: "teste", status: map[string]string{}}
+			saved := Result{Slot: round, Prize: 1, Number: "3013", Origin: "Rio · Certo", At: round.start().UnixMilli()}
+			if test.origin != "" {
+				saved.Origin = test.origin
+			}
+			s.Results = []Result{saved, {Slot: round, Prize: 2, Number: "0036"}}
+			if test.complete {
+				s.Results = append(s.Results, Result{Slot: round, Prize: 7, Number: "108"})
+			}
+			proposed := "0036"
+			s.Pending = []Review{{Result: Result{Slot: round, Prize: 1, Number: proposed, Origin: "OCR"}}}
+			if test.changedReview {
+				proposed = "0001"
+			}
+			a := Action{Op: "reconcile-result", ExpectedNumber: &saved.Number, ExpectedPending: &proposed,
+				ReviewSources: test.sources, Ack: true, Result: Result{Slot: round, Prize: 1, Number: test.observed}}
+			if test.live {
+				s.captureID, s.previewID = "captura", "previa"
+				a.Channel, a.CaptureID, a.PreviewID = s.Settings.Channel, s.captureID, s.previewID
+				a.Result.Origin = "OCR em 3 quadros"
+			}
+			b, _ := json.Marshal(a)
+			req := httptest.NewRequest("POST", "http://"+s.address+"/api/worker", strings.NewReader(string(b)))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-Kyara", s.token)
+			w := httptest.NewRecorder()
+			s.handleWithClock(w, req, func() time.Time { return now })
+			if w.Code != test.status {
+				t.Fatalf("HTTP %d: %s", w.Code, w.Body.String())
+			}
+			if test.expected == "" {
+				if len(s.Pending) != 1 || s.Results[0] != saved {
+					t.Fatalf("dados alterados sem confirmação: %+v, %+v", s.Pending, s.Results)
+				}
+				return
+			}
+			if len(s.Pending) != 0 || s.Results[0].Number != test.expected {
+				t.Fatalf("conferência incompleta: %+v, %+v", s.Pending, s.Results)
+			}
+			if test.expected == saved.Number && s.Results[0] != saved ||
+				test.expected != saved.Number && (s.Results[0].FirstAt != saved.At || s.Results[0].Origin != "Rio · Certo + Fácil") {
+				t.Fatalf("origem ou horário incorreto: %+v", s.Results[0])
+			}
+			reopened := &Studio{dir: s.dir}
+			if err := reopened.load(); err != nil || len(reopened.Pending) != 0 || reopened.Results[0] != s.Results[0] {
+				t.Fatalf("conferência não persistida: %v, %+v", err, reopened.Data)
+			}
+		})
+	}
+}
+
 func TestPendenciaDeOutraJanelaPreservaNovaLeitura(t *testing.T) {
 	now := time.Date(2026, 12, 28, 16, 0, 0, 0, zone)
 	round := Slot{Day: day(now), Name: "PT", Time: "14:20"}
