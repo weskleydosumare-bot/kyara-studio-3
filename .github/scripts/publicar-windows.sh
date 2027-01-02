@@ -12,8 +12,9 @@ if ! jq -e '
   def aprovou($tarefa; $etapa):
     any(.jobs[]; .name == $tarefa and .conclusion == "success"
       and any(.steps[]?; .name == $etapa and .conclusion == "success"));
-  any(.jobs[]; .name == "Atualização direta no Windows" and .conclusion == "success")
+  aprovou("Atualização direta no Windows"; "Atualizar a 3.0.10 no mesmo perfil e conferir a revisão em teste")
   and aprovou("windows"; "Validar mídias, PaddleOCR nos seis canais e captura sem áudio")
+  and aprovou("windows"; "Conferir mesa e transmissão no Chromium")
   and aprovou("Reprise de extração com Toxiproxy e OBS Portátil";
     "Verificar publicação única e imagem do Programa após a queda")
 ' <<< "$jobs" > /dev/null; then

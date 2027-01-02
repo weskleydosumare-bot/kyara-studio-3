@@ -15,4 +15,4 @@ Não gere ZIP, instalador ou uma instalação paralela para atualizar a Kyara. S
 
 ## Homologação de OCR e OBS
 
-Use o [registro de homologação aprovado](HOMOLOGACAO-OCR-OBS.md) como base. Em cada atualização, confira a regressão de OCR e do Programa do OBS Portátil na revisão do executável. Registre a origem inicial das posições e respeite a identidade de cada live inédita.
+Use o [registro de homologação aprovado](HOMOLOGACAO-OCR-OBS.md) como base. Antes de integrar ou publicar uma revisão, confira a regressão de OCR e o intervalo de 300 ms nas consultas do Programa do OBS Portátil durante a apuração. Registre a origem inicial das posições e respeite a identidade de cada live inédita.

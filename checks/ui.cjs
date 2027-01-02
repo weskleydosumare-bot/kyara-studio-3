@@ -645,25 +645,36 @@ async function test(){
   const live={...initial,Now:Date.parse(initial.Day+'T13:00:00-03:00'),Scene:'resultados',Stage:'Apuração',Focus:liveRound,Pair:null,
    Results:[{...liveRound,Prize:1,Number:'4034',Group:9,Origin:'OCR',At:initial.Now}]}
   const seventh={...liveRound,Prize:7,Number:'356',Group:14,Origin:'OCR',At:initial.Now+1}
-  await page.goto('about:blank')
+  const liveProgram=await context.newPage()
+  await liveProgram.addInitScript(()=>{
+   window.obsstudio={}
+   window.programPollDelays=[]
+   const schedule=window.setTimeout.bind(window)
+   window.setTimeout=(callback,ms,...args)=>{
+    if(callback.name==='update')window.programPollDelays.push(ms)
+    return schedule(callback,ms,...args)
+   }
+  })
   let requests=0,stalled
   const stallOnce=route=>{
    requests++
    if(requests===2){stalled=route;return}
    return route.fulfill({json:requests===1?live:{...live,Results:[...live.Results,seventh]}})
   }
-  await page.route('**/api/state',stallOnce)
+  await liveProgram.route('**/api/state',stallOnce)
   try{
-   await page.goto(base+'/resultados')
-   await page.locator('#board').getByText('4034',{exact:true}).waitFor()
-   await page.locator('#board').getByText('Em apuração',{exact:true}).waitFor()
-   await page.locator('#board').getByText('356',{exact:true}).waitFor({timeout:10000})
+   await liveProgram.goto(base+'/resultados')
+   await liveProgram.locator('#board').getByText('4034',{exact:true}).waitFor()
+   await liveProgram.locator('#board').getByText('Em apuração',{exact:true}).waitFor()
+   assert.equal(await liveProgram.evaluate(()=>window.programPollDelays[0]),300)
+   await liveProgram.locator('#board').getByText('356',{exact:true}).waitFor({timeout:10000})
+   assert.equal(await liveProgram.evaluate(()=>window.programPollDelays.at(-1)),300)
    assert.ok(requests>=3)
   }finally{
    if(stalled)await stalled.abort().catch(()=>{})
-   await page.unroute('**/api/state',stallOnce)
+   await liveProgram.close()
   }
-  console.log('Placar recebe novo prêmio automaticamente após consulta travada')
+  console.log('Programa consulta a central em 300 ms na apuração e retoma após consulta travada')
 
   const laterRound={...liveRound,Name:'LOOK 14',Time:'14:23'}
   const beforePair={...live,Now:Date.parse(initial.Day+'T14:19:00-03:00'),
