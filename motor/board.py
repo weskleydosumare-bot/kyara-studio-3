@@ -42,6 +42,10 @@ FELICIDADE_QUADRO_LARGO=((173,18,347,38),(161,217),(221,249),
                        [84,106,128,150,172,191,209],9)
 FELICIDADE_DATA_LARGA=(294,43,347,58)
 
+# Recortes do cabeçalho do Xerifão nas coordenadas de 900 × 506. O recorte
+# interno evita a borda colorida da faixa que prejudica a leitura da data.
+XERIFAO_HEADINGS=((55,87,415,119),(55,90,415,122),(55,98,415,130),(101,90,390,114))
+
 # Recortes da Federal de 23/12. Independem dos novos layouts de Rio e LOOK.
 FEDERAL={
     **LAYOUTS,
@@ -195,10 +199,9 @@ class Board:
     def sixth_boxes(self,frame,crop,right=False):
         import cv2
         im=cv2.resize(self.cropped(frame,crop),(900,506),interpolation=cv2.INTER_CUBIC)
-        # A faixa estreita cortava os dois últimos dígitos do ano da Federal.
-        # Variar só a altura, mantendo a data inteira nos três recortes.
         x=450 if right else 0
-        boxes=[trim_header(im[top:top+32,55+x:415+x]) for top in (87,90,98)]
+        boxes=[trim_header(im[top:bottom,left+x:right_edge+x])
+               for left,top,right_edge,bottom in XERIFAO_HEADINGS]
         for offset in (0,5,10):
             for row in range(7):
                 mid=164+round(row*49.5)+offset
@@ -207,7 +210,7 @@ class Board:
 
     def scan_sixth(self,frame,crop,right=False):
         boxes=self.sixth_boxes(frame,crop,right)
-        return self.predict_cells(boxes,15,range(3,len(boxes)))
+        return self.predict_cells(boxes,15,range(len(XERIFAO_HEADINGS),len(boxes)))
 
     @staticmethod
     def sixth_title(title):
@@ -217,7 +220,11 @@ class Board:
     def sixth_headers(values,slot,*,live=False):
         from channel import parse
         heads=[]
-        for title,score in values[:3]:
+        inner_index=len(XERIFAO_HEADINGS)-1
+        for index,(title,score) in enumerate(values[:len(XERIFAO_HEADINGS)]):
+            inner=index==inner_index
+            # Títulos longos podem ter o ano cortado no recorte interno.
+            if inner and heads:break
             if score<.86:continue
             title=Board.sixth_title(title)
             if live:
@@ -230,6 +237,7 @@ class Board:
                 expected=(slot['Name'],slot['Day'],slot['Time'])
             if not identity:continue
             if identity!=expected:
+                if inner:continue
                 return [],'Cabeçalhos divergentes'
             heads.append((title,score))
         return heads, '' if heads else 'Aguardando cabeçalho de '+slot['Name']
@@ -244,7 +252,7 @@ class Board:
     @staticmethod
     def sixth_positions(values,slot,heading,*,live):
         variants={}
-        for start in (3,17,31):
+        for start in range(len(XERIFAO_HEADINGS),len(values),14):
             rows,_=Board.decode([heading]+values[start:start+14],slot,5,live=live)
             for i,(n,conf) in rows.items():
                 scores=variants.setdefault(i,{})
@@ -254,6 +262,9 @@ class Board:
 
     def read_sixth(self,frame,slots,crops,reserve,*,live,on_read=None):
         scanned={}
+        headings=range(len(XERIFAO_HEADINGS))
+        middle=range(headings.stop+14,headings.stop+28)
+
         def attempts(slot):
             passes=[]
             for right in ((True,False) if slot['Name'].startswith('LOOK ') else (False,)):
@@ -262,7 +273,7 @@ class Board:
                     if key not in scanned:
                         raw=self.scan_sixth(frame,area,True) if right else self.scan_sixth(frame,area)
                         images=lambda area=area,right=right:self.sixth_boxes(frame,area,right)
-                        scanned[key]=CropReads(raw,images,self.predict,reserve,numeric=range(3,len(raw)))
+                        scanned[key]=CropReads(raw,images,self.predict,reserve,numeric=range(headings.stop,len(raw)))
                     cells=scanned[key]
                     passes.append(cells)
                     yield self.sixth(cells.raw,slot,live=live)
@@ -272,18 +283,18 @@ class Board:
                 recovered=not heads
                 if recovered:
                     if detail=='Cabeçalhos divergentes' or not all(
-                        self.can_retry_header([self.sixth_title(title)],slot,live=live)
-                        for title,_ in cells.raw[:3]
+                        self.can_retry_header([self.sixth_title(cells.raw[i][0])],slot,live=live)
+                        for i in headings[:-1]
                     ):
                         continue
-                    if not any(number_text(cells.raw[17+2*(p-1)][0],p,slot['Name']=='FEDERAL') for p in range(1,8)):
+                    if not any(number_text(cells.raw[i][0],p,slot['Name']=='FEDERAL')
+                               for p,i in enumerate(middle[::2],1)):
                         continue
-                    processed=cells.retry(range(3))
-                    heads,_=self.sixth_headers([processed.get(i,cell) for i,cell in enumerate(cells.raw[:3])],slot,live=live)
+                    processed=cells.retry(headings)
+                    heads,_=self.sixth_headers([processed.get(i,cells.raw[i]) for i in headings],slot,live=live)
                     if not heads:continue
-                middle=range(17,31)
                 _,ambiguous=self.sixth_positions(cells.raw,slot,heads[0],live=live)
-                yield self.reread(cells,(0,*middle),[heads[0],*cells.raw[17:31]],slot,5,
+                yield self.reread(cells,(0,*middle),[heads[0],*cells.raw[middle.start:middle.stop]],slot,5,
                                   live=live,header_recovered=recovered,excluded=ambiguous)
         readings=[]
         for slot in slots:

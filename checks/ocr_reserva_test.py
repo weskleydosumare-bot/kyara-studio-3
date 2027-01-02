@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 
 from ocr_test import CHANNELS, FED, JB_RIGHT, LOOK, NUMBERS, RIO, jb_novo, table
-from board import Board, FEDERAL, JB_LOOK, JB_RIO, LAYOUTS, PAIRED, animal, number_text
+from board import Board, FEDERAL, JB_LOOK, JB_RIO, LAYOUTS, PAIRED, XERIFAO_HEADINGS, animal, number_text
 import ocr_retry
 from ocr_retry import prepare_crop, recognize_digits
 
@@ -23,8 +23,9 @@ def boards():
         for slot in (RIO, LOOK, FED):
             image, _, numbers = table(channel, slot, model=True)
             if channel == 5:
-                # A grade central do Xerifão vem após três títulos e a primeira grade.
-                cells = reader.sixth_boxes(image, None)[17:31]
+                # A grade central do Xerifão vem após os títulos e a primeira grade.
+                first = len(XERIFAO_HEADINGS) + 14
+                cells = reader.sixth_boxes(image, None)[first:first+14]
             else:
                 layout = LAYOUTS[channel]
                 if slot == FED:
