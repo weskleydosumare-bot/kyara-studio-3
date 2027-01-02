@@ -188,6 +188,52 @@ assert '1 divergente' in audit.summary(records)
 assert 'portal' not in audit.summary([records[1]])
 print('Alternância no mesmo quadro, título datado, vinheta, recorte e auditoria independente OK')
 
+
+def testar_conferencia_automatica_de_posicao():
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    class EndTest(BaseException):
+        pass
+
+    slot=dict(Day=day,Name='PTM',Time='11:20')
+    channel=CHANNELS[5]
+    numbers=('3013','0036','9247','0319','2415','5030','108')
+    rows=[dict(slot,Prize=i,Number=n,Origin='Rio · Certo') for i,n in enumerate(numbers,1)]
+    pending=dict(slot,Prize=1,Number='0036',Origin='OCR')
+    snapshot=dict(day=day,slots=[slot],results=rows,pending=[dict(Result=pending)],
+                  prefs=dict(Channel=channel,Running=True),captureID='cap')
+
+    def stop(_seconds):
+        raise EndTest
+
+    clock=SimpleNamespace(time=lambda:main.slot_time(slot)+60,sleep=stop)
+    for third in ('3013','0036'):
+        sources={'Certo':'3013','Fácil':'3013','Loterias':third}
+        portal=SimpleNamespace(SOURCES=sources,parse_page=lambda source,body,stamp:{'PTM':{1:sources[source]}})
+        with patch.object(main,'state',snapshot), patch.object(main,'time',clock), \
+             patch('look.get_one',return_value=b'placar'), patch.object(main,'capture_status'), \
+             patch.object(main,'send',return_value=True) as send:
+            try:main.portal_monitor('rio',portal)
+            except EndTest:pass
+        if third=='3013':
+            send.assert_called_once_with(Op='reconcile-result',Channel=channel,CaptureID='cap',Ack=True,
+                                         Result=dict(slot,Prize=1,Number='3013'),ExpectedNumber='3013',
+                                         ExpectedPending='0036',ReviewSources=['Certo','Fácil','Loterias'])
+        else:
+            send.assert_not_called()
+
+    hits=[(1,'3013','OCR')]
+    with patch.object(main,'state',snapshot), patch.object(main,'send',return_value=True) as send:
+        assert main.publish(channel,slot,Verify('PTM'),hits,capture_id='cap',preview_id='imagem')==hits
+    assert send.call_args.kwargs['Op']=='reconcile-result'
+    assert send.call_args.kwargs['ExpectedPending']=='0036'
+    assert send.call_args.kwargs['ExpectedNumber']=='3013'
+
+
+testar_conferencia_automatica_de_posicao()
+print('Conferência automática · portais concordantes e OCR da live, com preservação da divergência real.')
+
 from channel import live_slot
 from concurrent.futures import Future
 assert len(CHANNELS)==len(set(CHANNELS))==6

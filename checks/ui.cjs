@@ -44,6 +44,8 @@ async function testResults(context,initial){
   await page.setViewportSize({width:390,height:844})
   await page.goto(base+'/#mesa')
   await page.waitForSelector('#status button')
+  await page.locator('#error').getByRole('button',{name:'Ver resultados'}).waitFor()
+  assert.match(await page.locator('#error').innerText(),/1 posição em conferência automática/)
   assert.equal(await page.evaluate(()=>scrollY),0)
   await page.click('#menu-toggle')
   await page.keyboard.press('Escape')

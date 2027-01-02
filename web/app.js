@@ -124,9 +124,9 @@ function renderAlert(){
  const failure=Status.engine.startsWith('Falha')
  $('#error').hidden=!Conflict&&!review&&!failure
  const message=Conflict||(review
-  ? (Pending.length===1?'1 posição aguarda':Pending.length+' posições aguardam')+' conferência.'
+  ? (Pending.length===1?'1 posição':Pending.length+' posições')+(z.Settings.Running?' em conferência automática.':' aguardando conferência.')
   : failure?Status.engine+' · consulte Leitor da live.':'')
- html($('#error'),esc(message)+(review?' <button data-go="resultados" class="link">Conferir resultados</button>':''))
+ html($('#error'),esc(message)+(review?' <button data-go="resultados" class="link">Ver resultados</button>':''))
 }
 function render(data){
  const init=!z
