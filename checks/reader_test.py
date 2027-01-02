@@ -1,6 +1,7 @@
 """Validação offline. Usa dados sintéticos e não se conecta ao OBS ou ao YouTube."""
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'motor'))
 from board import Verify,animal
 from channel import parse,schedule
@@ -426,7 +427,7 @@ print('A dupla termina antes da troca para o próximo vídeo anunciado no mesmo 
 from concurrent.futures import ThreadPoolExecutor
 import json
 import subprocess
-from stream_capture import ErroCaptura,executar_consulta,resolver
+from stream_capture import ErroCaptura,TransmissaoEncerrada,executar_consulta,resolver
 
 video_url='https://www.youtube.com/watch?v=AbC_0123-xY'
 for live_status in ('is_upcoming','was_live','post_live','not_live','is_live',None):
@@ -434,6 +435,16 @@ for live_status in ('is_upcoming','was_live','post_live','not_live','is_live',No
     process=subprocess.CompletedProcess([],0,json.dumps(info),'')
     with patch('stream_capture.executar_consulta',return_value=process):
         assert bool(resolver(video_url))==(live_status in ('is_live',None))
+
+for video,live_status,ended in [('AbC_0123-xY','was_live',True),('AbC_0123-xZ','post_live',False),
+                                ('AbC_0123-xY','is_upcoming',False)]:
+    info={'id':video,'live_status':live_status,'was_live':True,'url':'https://example.test/live.m3u8'}
+    process=subprocess.CompletedProcess([],0,json.dumps(info),'')
+    with patch('stream_capture.executar_consulta',return_value=process):
+        try:
+            assert resolver(video_url,confirmar_fim=True) is None and not ended
+        except TransmissaoEncerrada:
+            assert ended
 
 checks=iter((True,False))
 assert main.select_live({CHANNELS[0]:Future()},lambda:next(checks,False))==(None,0)
@@ -718,7 +729,7 @@ def testar_retomada_do_mesmo_video():
             if completed and played and not ended and not confirmar_fim:
                 raise EndTest
             if address==direct:
-                from stream_capture import TempoConsultaYouTube,TransmissaoEncerrada
+                from stream_capture import TempoConsultaYouTube
                 assert confirmar_fim
                 if action=='rodada concluída' and queries.count(direct)==1:
                     raise TempoConsultaYouTube
@@ -738,13 +749,15 @@ def testar_retomada_do_mesmo_video():
             if media.id==id_backup or action=='novo motor' or (len(played)==2 and action in ('retomou','rodada concluída')):
                 raise EndTest
 
-        with patch.object(main,'state',snapshot),patch.object(main,'resolver',resolve), \
+        with TemporaryDirectory() as profile,patch.object(main.config,'PASTA',Path(profile)/'motor'), \
+             patch.object(main,'state',snapshot),patch.object(main,'resolver',resolve), \
              patch.object(main,'monitor',play),patch.object(main,'report',return_value=True), \
              patch.object(main.config,'INTERVALO_LIVE',0):
             try:
                 main.live()
             except EndTest:
                 pass
+            assert (Path(profile)/'lives-encerradas.json').exists()==ended
         attempts={'segunda queda':3,'rodada concluída':2}
         assert queries.count(direct)==attempts.get(action,1),queries
         assert all(felicidade not in address for address in queries),queries
@@ -753,6 +766,65 @@ def testar_retomada_do_mesmo_video():
         if action in ('retomou','segunda queda','rodada concluída'):expected.append((id_jb,jb))
         if action in ('encerrou','segunda queda','fim após conclusão'):expected.append((id_backup,backup))
         assert played==expected,(action,played)
+
+
+def testar_live_encerrada_nao_volta():
+    from types import SimpleNamespace
+    from stream_capture import url_do_video
+
+    class EndTest(BaseException):pass
+
+    reader=CHANNELS[0]
+    old_id,new_id='AbC_0123-xY','AbC_0123-xZ'
+    old=dict(lk,Video=old_id,Source='Canal · '+reader)
+    new=dict(old,Video=new_id,Name='LOOK 23',Time='23:20')
+    snapshot=dict(day=old['Day'],slots=[old],focus=old,results=[],captureID='sessao',
+                  prefs={'Running':True,'Channel':reader})
+    route='https://www.youtube.com/'+reader+'/live'
+    direct=url_do_video(old_id)
+    queries,played=[],[]
+    clock=SimpleNamespace(now=0)
+    clock.monotonic=lambda:clock.now
+    clock.time=lambda:main.slot_time(old)
+
+    def advance(seconds):
+        clock.now+=seconds
+        if clock.now>=80:snapshot['slots']=[old,new]
+        if clock.now>=120:raise EndTest
+    clock.sleep=advance
+
+    def resolve(address,*,parada,confirmar_fim=False):
+        queries.append((address,confirmar_fim,clock.now))
+        if address==direct and confirmar_fim:
+            raise TransmissaoEncerrada
+        if address in (direct,route):return Midia(old_id,(),title='LOOK 21:20 26/12/26')
+        if address==url_do_video(new_id):return Midia(new_id,(),title='LOOK 23:20 26/12/26')
+
+    def play(media,*args,**kwargs):
+        played.append(media.id)
+        if media.id==new_id or len(played)>1:raise EndTest
+
+    with TemporaryDirectory() as profile,patch.object(main.config,'PASTA',Path(profile)/'motor'), \
+         patch.object(main,'state',snapshot),patch.object(main,'time',clock), \
+         patch.object(main,'ordered',return_value=[reader]),patch.object(main,'resolver',resolve), \
+         patch.object(main,'monitor',play),patch.object(main,'report',return_value=True), \
+         patch.object(main.config,'INTERVALO_LIVE',15),patch.object(main,'live_catalog'):
+        main.live_catalog=((reader,old['Day'],'sessao'),{reader:(330,(old_id,))})
+        try:main.live()
+        except EndTest:pass
+        assert played==[old_id,new_id],(played,queries)
+        assert [(address,ending) for address,ending,_ in queries if address==direct]==[(direct,False),(direct,True)]
+        ended_at=next(at for address,ending,at in queries if address==direct and ending)
+        assert any(address==route and at>ended_at+60 for address,_,at in queries),queries
+        assert json.loads((Path(profile)/'lives-encerradas.json').read_text(encoding='utf-8'))==[old_id]
+
+        queries.clear()
+        played.clear()
+        snapshot.update(captureID='reaberta',resumeLive={'Day':old['Day'],'Reader':reader,'Video':old_id})
+        main.live_catalog=((reader,old['Day'],'reaberta'),{reader:(330,(old_id,))})
+        try:main.live()
+        except EndTest:pass
+        assert played==[new_id] and all(address!=direct for address,_,_ in queries),(played,queries)
 
 
 def testar_repeticao_de_segmento_hls():
@@ -804,6 +876,7 @@ def testar_partida_do_motor():
 
 testar_prioridade_da_live()
 testar_retomada_do_mesmo_video()
+testar_live_encerrada_nao_volta()
 testar_repeticao_de_segmento_hls()
 testar_partida_do_motor()
 print('Programa e portais disponíveis na abertura. Prioridade ao modelo, vídeos da dupla e live em preparação.')

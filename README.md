@@ -231,6 +231,8 @@ O ensaio do OCR usa quadros sintéticos dos seis layouts e verifica a captura po
 
 ### Reprise de uma extração com falha de conexão
 
+O [registro de homologação de OCR e OBS](HOMOLOGACAO-OCR-OBS.md) reúne a especificação original e as evidências aprovadas.
+
 A homologação no Windows reproduz recortes de um quadro real da Federal e da LOOK 18 de 23/12/2026, sem áudio. O gabarito e o SHA-256 do quadro de origem ficam em `checks/fixtures/reprise`. A data da gravação é usada pela central descartável do ensaio. O leitor consulta um anúncio de ensaio e recebe vídeo pelo FFmpeg, sem consultar portais nem publicar na instalação de produção.
 
 O Toxiproxy interrompe as conexões de vídeo, da central e do WebSocket. A consulta direta ao vídeo fica bloqueada no ensaio. A rota simulada `/live` devolve o mesmo ID, e o relatório mede o tempo entre a liberação do sinal e a primeira prévia válida de uma nova sessão. O ensaio exige que **Ao vivo** desapareça com a perda da prévia e volte junto com a imagem de uma nova sessão. Ele verifica a retomada pelo próprio leitor, conta as publicações recebidas pela central e relê a imagem do Programa do OBS Portátil. O GitHub Actions guarda `relatorio.json` e `programa.png` no artefato da reprise.

@@ -2,6 +2,10 @@
 
 **Estado registrado em 02/01/2027: aprovado para o fluxo de leitura dos resultados e exibição no Programa do OBS, nas condições observadas.** Esta aprovação não deve ser reiniciada a cada atualização do Leitor. Uma nova revisão exige uma checagem de regressão, sem apagar as evidências anteriores.
 
+## Projeto original aprovado
+
+A especificação original fornecida pelo operador prevê um monitor em segundo plano no Windows, com o OBS iniciado pela central ou por outro programa. O monitor aguarda o WebSocket v5 do OBS e consulta a URL `/live` do canal a cada 15 segundos enquanto aguarda o início. A captura por yt-dlp e FFmpeg fornece o quadro ao recorte do OpenCV e ao PaddleOCR. A transcrição local usa faster-whisper com blocos de 3 segundos. Um resultado pode ser publicado por OCR de alta confiança ou pela concordância entre OCR e voz. Cada posição validada é enviada uma vez à fonte GDI+ `Texto_Resultado`. [Implementação inicial](https://github.com/weskleydosumare-bot/kyara-studio-3/tree/7896f9d/motor)
+
 ## Evidências
 
 | Área | O que foi observado | Alcance da evidência |
@@ -21,9 +25,11 @@ As imagens de operação, os relatórios locais e os ajustes do OBS permanecem n
 
 ## Lives inéditas
 
-Cada live é inédita na data e no horário em que começa. Identifique a ocorrência pelo canal, pelo ID do vídeo e pela data e hora do início. As rodadas exibidas na mesma transmissão conservam suas identidades e seus horários.
+Cada live é inédita na data e no horário em que começa. Identifique a ocorrência pelo canal, pelo ID do vídeo e pela data e hora do início em Brasília. Uma nova live usa um novo ID. As rodadas exibidas na mesma transmissão conservam suas identidades e seus horários.
 
 Uma reconexão ao mesmo ID continua a live em andamento e preserva as posições já publicadas. Uma gravação pertence à ocorrência original. A reprise de ensaio serve à regressão, com a origem do material identificada.
+
+Quando o YouTube confirma o encerramento, o Leitor registra o ID no perfil e o exclui das próximas buscas de live, inclusive após reabrir a central. O vídeo gravado permanece disponível para conferência como arquivo. [Teste de regressão do Leitor](checks/reader_test.py)
 
 Depois de concluir a rodada, o Leitor dá prioridade ao novo vídeo público confirmado para a próxima rodada do mesmo canal.
 
@@ -31,7 +37,7 @@ Na prova de uma live, confira a origem da primeira publicação de cada prêmio 
 
 ## Intervalo obrigatório no Programa do OBS
 
-Durante a apuração, a fonte ativa do Programa agenda a próxima consulta à central **300 ms (0,3 s)** após receber a resposta anterior. A duração do reconhecimento e da requisição é medida à parte. [Registro dos 300 ms no PR #39](https://github.com/weskleydosumare-bot/kyara-studio-3/pull/39) · [Integração na `main` pelo PR #41](https://github.com/weskleydosumare-bot/kyara-studio-3/pull/41) · [Teste de regressão](checks/ui.cjs)
+A regra **«0.3 é obrigação»** exige que, durante a apuração, a fonte ativa do Programa agende a próxima consulta à central **300 ms (0,3 s)** após a resposta anterior. A duração do reconhecimento e da requisição é medida à parte. [Registro dos 300 ms no PR #39](https://github.com/weskleydosumare-bot/kyara-studio-3/pull/39) · [Integração na `main` pelo PR #41](https://github.com/weskleydosumare-bot/kyara-studio-3/pull/41) · [Teste de regressão](checks/ui.cjs)
 
 ## Verificação de regressão para atualizações
 
