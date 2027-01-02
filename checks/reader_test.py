@@ -507,14 +507,16 @@ def full_header():
     frame[105,390]=255
     def predict(boxes,batch):
         assert len(boxes)==header_count+42 and batch==15
-        return [('FEDERAL 20:00 23/12/2026' if box.max() else 'FEDERAL 20:00 23/12/202',.99)
+        return [('FEDERAL 20:00 23/12/2026' if box.max() else 'FEDERAL 20:00 23/12/'+incomplete_year,.99)
                 for box in boxes[:header_count]]+lines*3
     b=Board.__new__(Board)
     b.predict=predict
     cv=types.SimpleNamespace(INTER_CUBIC=1,resize=lambda image,size,interpolation:image)
     with patch.dict(sys.modules,cv2=cv):
-        assert len(b.read(frame,fed,None,CHANNELS[5],fed)[0])==7
+        for incomplete_year in ('20','202'):
+            assert len(b.read(frame,fed,None,CHANNELS[5],fed)[0])==7
     wrong=[('FEDERAL 20:00 23/12/2026',.99),('FEDERAL 20:00 23/12/2025',.99)]+[('',0)]*(header_count-2)
+    wrong[-1]=('FEDERAL 20:00 23/12/2026',.99)
     assert not Board.sixth(wrong+lines*3,fed)[0]
 full_header()
 print('Data inteira no sexto canal e rejeição de ano conflitante OK')

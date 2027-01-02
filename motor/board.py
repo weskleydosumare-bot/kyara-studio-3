@@ -220,7 +220,11 @@ class Board:
     def sixth_headers(values,slot,*,live=False):
         from channel import parse
         heads=[]
-        for title,score in values[:len(XERIFAO_HEADINGS)]:
+        inner_index=len(XERIFAO_HEADINGS)-1
+        for index,(title,score) in enumerate(values[:len(XERIFAO_HEADINGS)]):
+            inner=index==inner_index
+            # Títulos longos podem ter o ano cortado no recorte interno.
+            if inner and heads:break
             if score<.86:continue
             title=Board.sixth_title(title)
             if live:
@@ -233,6 +237,7 @@ class Board:
                 expected=(slot['Name'],slot['Day'],slot['Time'])
             if not identity:continue
             if identity!=expected:
+                if inner:continue
                 return [],'Cabeçalhos divergentes'
             heads.append((title,score))
         return heads, '' if heads else 'Aguardando cabeçalho de '+slot['Name']
@@ -279,7 +284,7 @@ class Board:
                 if recovered:
                     if detail=='Cabeçalhos divergentes' or not all(
                         self.can_retry_header([self.sixth_title(cells.raw[i][0])],slot,live=live)
-                        for i in headings
+                        for i in headings[:-1]
                     ):
                         continue
                     if not any(number_text(cells.raw[i][0],p,slot['Name']=='FEDERAL')
