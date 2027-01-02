@@ -16,7 +16,7 @@ import (
 	_ "time/tzdata"
 )
 
-const version = "3.0.17"
+const version = "3.0.18"
 const handle = "@BomPalpiteOficial"
 
 const (

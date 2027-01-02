@@ -7,6 +7,8 @@ Antes de iniciar ou retomar uma etapa, execute `python checks/conferir_github.py
 - Se a base avançou, preserve as mudanças locais e integre as novidades da principal antes de continuar. Use avanço direto quando possível. Se uma PR ainda estiver aberta, coordene o escopo e teste a combinação em cópia separada. Evite duplicar correções, rebaixar a versão ou incluir uma PR alheia no patch.
 - Se o SHA da principal ou de uma PR relevante mudar durante o trabalho, revise o novo diff e repita os testes afetados. Registre a base verificada na entrega. Se a consulta falhar, informe a limitação e distinga a cópia local do estado confirmado no GitHub.
 
+Use o [registro aprovado de OCR e OBS](HOMOLOGACAO-OCR-OBS.md) como referência. Confira os testes de regressão antes de integrar ou publicar a revisão. O registro inclui a distinção entre nova live e retomada do mesmo vídeo e o intervalo de 300 ms nas consultas do Programa durante a apuração.
+
 ## Atualização da instalação em uso
 
 Localize a central Windows existente. Confirme a versão, a revisão da entrega e o estado da apuração. Faça a atualização no painel **Atualização → Instalar e reabrir**, usando o executável e o SHA-512 da mesma revisão, em uma pausa da apuração. Depois da reabertura, confira a versão e a preservação do perfil, dos resultados e dos ajustes do OBS.
