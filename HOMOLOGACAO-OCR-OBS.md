@@ -45,6 +45,10 @@ Use a aprovação registrada acima como base para cada atualização. Na revisã
 
 O fluxo de publicação exige que essas etapas tenham sido concluídas com sucesso no GitHub Actions. Uma etapa ausente, ignorada ou com falha bloqueia a entrega oficial mesmo quando a tarefa aparece como aprovada. [Fluxo de homologação](.github/workflows/homologacao.yml) · [Verificação da publicação](.github/scripts/publicar-windows.sh)
 
+## Conferência diária da operação
+
+O Guardian confere hoje e ontem a cada minuto e fecha o dia anterior após o fim da tolerância da última rodada, no horário de Brasília. O relatório separa ausências em horários confirmados das estimativas. Ele acompanha as duplas por horário, registra alterações em duplas já completas e compara as posições publicadas com as capturas disponíveis do Programa. Os ensaios usam um perfil descartável para verificar o fechamento, a reabertura, os resultados tardios e a divergência com a captura. [Testes da conferência diária](checks/verification_test.go)
+
 ## Revisão instalada e limites
 
 A revisão [`ca83f61`](https://github.com/weskleydosumare-bot/kyara-studio-3/commit/ca83f6197546ea00c9a23d93cbfdda413f945829), entregue como [v3.0.17](https://github.com/weskleydosumare-bot/kyara-studio-3/releases/tag/v3.0.17), foi conferida no mesmo perfil Windows pelo SHA-512 do executável. O [PR #72](https://github.com/weskleydosumare-bot/kyara-studio-3/pull/72) mudou a seleção e a retomada do vídeo no Leitor, o teste dessa lógica e o número da versão; não editou os módulos de OCR nem de OBS. A homologação funcional acima permanece registrada. A observação de uma live na 3.0.17 serve para detectar regressões.

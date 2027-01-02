@@ -412,15 +412,22 @@ async function test(){
   assert.equal(verification.Days.length,2)
   const recoveryPath='**/api/guardian/automacao'
   const verificationPath='**/api/guardian/resultados'
+  const closedDay={...verification.Days[1],ClosedAt:new Date().toISOString(),ProgramExpected:1,ProgramMatched:1,
+   Pairs:[{Rio:'PT',Look:'LOOK 14',RioTime:'14:20',LookTime:'14:25',RioCount:7,LookCount:7,RioOCR:7,LookOCR:7,
+    State:'Completa',Program:{State:'Captura compatível',SHA256:'b'.repeat(64)}}]}
   await page.route(recoveryPath,route=>route.fulfill({status:503}))
   await page.route(verificationPath,route=>route.fulfill({json:{
-   ...verification,At:new Date(Date.now()-3*60_000).toISOString()
+   ...verification,At:new Date(Date.now()-3*60_000).toISOString(),Days:[verification.Days[0],closedDay]
   }}))
   await page.reload()
   await page.locator('#guardian-componentes').getByText('Modo manual').waitFor()
   await page.locator('#guardian-recovery-status').getByText(/Recuperação indisponível/).waitFor()
   await page.locator('#guardian-resultados-status').getByText(/Conferência desatualizada/).waitFor()
   assert.equal(await page.locator('#guardian-resultados > .guardian-row').count(),2)
+  await page.locator('#guardian-resultados').getByText(/Fechamento/).waitFor()
+  await page.locator('#guardian-resultados').getByText(/1\/1 com captura compatível/).waitFor()
+  await page.getByText('Duplas por horário, capturas e alterações',{exact:true}).click()
+  assert.equal(await page.locator('#guardian-duplas').getByRole('link',{name:'Captura compatível'}).getAttribute('href'),'/api/guardian/programa/'+'b'.repeat(64))
   await page.unroute(recoveryPath)
   await page.unroute(verificationPath)
   await page.locator('#guardian-resultados-status').getByText(/Última conferência/).waitFor({timeout:12000})

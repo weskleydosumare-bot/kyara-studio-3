@@ -17,12 +17,26 @@ import (
 
 const verificationGrace = 15 * time.Minute
 
+const (
+	programMatched   = "Captura compatível"
+	programMissing   = "Sem captura disponível"
+	programOutdated  = "Captura anterior à publicação atual"
+	programDivergent = "Captura divergente"
+)
+
+type verificationProgram struct {
+	State  string
+	SHA256 string `json:",omitempty"`
+}
+
 type verificationSlot struct {
 	Slot
 	Count, OCRCount int
 	Missing         []int
 	State           string
 	Estimated       bool
+	SoloRio         bool `json:",omitempty"`
+	Program         verificationProgram
 }
 
 type verificationPair struct {
@@ -31,6 +45,7 @@ type verificationPair struct {
 	RioCount, LookCount int
 	RioOCR, LookOCR     int
 	State               string
+	Program             verificationProgram
 }
 
 type verificationIssue struct {
@@ -42,7 +57,9 @@ type verificationIssue struct {
 type verificationDay struct {
 	Day, State                                         string
 	At                                                 time.Time
+	ClosedAt                                           *time.Time `json:",omitempty"`
 	Due, Complete, Missing, EstimatedMissing, OCRCount int
+	ProgramExpected, ProgramMatched, ProgramDivergent  int
 	Slots                                              []verificationSlot
 	Pairs                                              []verificationPair
 	Issues                                             []verificationIssue
@@ -54,6 +71,7 @@ type verificationReport struct {
 	IntervalSeconds, GraceMinutes int
 	Days                          []verificationDay
 	StorageError                  string
+	ProgramError                  string `json:",omitempty"`
 }
 
 type verificationDisk struct {
@@ -91,7 +109,7 @@ func (v *resultVerification) load(path string) {
 }
 
 // Confere os dados existentes. Nunca publica, calcula um prêmio ausente ou altera o perfil.
-func verifyResultDay(now time.Time, date string, schedule []Slot, results []Result) verificationDay {
+func verifyResultDay(now time.Time, date string, schedule []Slot, results []Result, captures ...programCapture) verificationDay {
 	d := verificationDay{Day: date, At: now, State: "Aguardando", Slots: []verificationSlot{}, Pairs: []verificationPair{}, Issues: []verificationIssue{}, Changes: []verificationIssue{}}
 	bySlot := map[string]map[int]Result{}
 	slots := map[string]Slot{}
@@ -187,12 +205,18 @@ func verifyResultDay(now time.Time, date string, schedule []Slot, results []Resu
 	for _, slot := range d.Slots {
 		byKey[slot.key()] = slot
 	}
-	for _, rio := range d.Slots {
-		if !rio.rio() {
+	for i := range d.Slots {
+		rio := &d.Slots[i]
+		partner, paired := pairs[rio.key()]
+		if !paired {
+			rio.SoloRio = rio.rio()
+			if rio.Count == 7 {
+				rio.Program = programEvidence(now, captures, bySlot, rio.Slot)
+				d.countProgram(rio.Program)
+			}
 			continue
 		}
-		partner, ok := pairs[rio.key()]
-		if !ok {
+		if !rio.rio() {
 			continue
 		}
 		look := byKey[partner.key()]
@@ -200,6 +224,8 @@ func verifyResultDay(now time.Time, date string, schedule []Slot, results []Resu
 		pair.RioOCR, pair.LookOCR = rio.OCRCount, look.OCRCount
 		if rio.Count == 7 && look.Count == 7 {
 			pair.State = "Completa"
+			pair.Program = programEvidence(now, captures, bySlot, rio.Slot, look.Slot)
+			d.countProgram(pair.Program)
 		} else if !now.Before(maxTime(rio.start(), look.start()).Add(verificationGrace)) {
 			pair.State = "Conferir estimativas"
 			if (rio.Count < 7 && !rio.Estimated) || (look.Count < 7 && !look.Estimated) {
@@ -215,7 +241,7 @@ func verifyResultDay(now time.Time, date string, schedule []Slot, results []Resu
 		return a.Round+fmt.Sprint(a.Prize)+a.Kind < b.Round+fmt.Sprint(b.Prize)+b.Kind
 	})
 	switch {
-	case len(d.Issues) > 0 || d.Missing > 0:
+	case len(d.Issues) > 0 || d.Missing > 0 || d.ProgramDivergent > 0:
 		d.State = "Atenção"
 	case d.EstimatedMissing > 0:
 		d.State = "Conferir estimativas"
@@ -223,6 +249,41 @@ func verifyResultDay(now time.Time, date string, schedule []Slot, results []Resu
 		d.State = "Em dia"
 	}
 	return d
+}
+
+func (d *verificationDay) countProgram(program verificationProgram) {
+	d.ProgramExpected++
+	switch program.State {
+	case programMatched:
+		d.ProgramMatched++
+	case programDivergent:
+		d.ProgramDivergent++
+	}
+}
+
+func (d *verificationDay) comparePairs(previous verificationDay) {
+	confirmed := map[string]bool{}
+	for _, slot := range previous.Slots {
+		confirmed[slot.Name] = !slot.Estimated
+	}
+	current := map[string]verificationPair{}
+	for _, pair := range d.Pairs {
+		current[pair.Rio] = pair
+	}
+	for _, before := range previous.Pairs {
+		if before.State != "Completa" || !confirmed[before.Rio] || !confirmed[before.Look] {
+			continue
+		}
+		after, exists := current[before.Rio]
+		if exists && before.Look == after.Look && before.RioTime == after.RioTime && before.LookTime == after.LookTime {
+			continue
+		}
+		detail := fmt.Sprintf("A dupla confirmada das %s / %s deixou de constar na agenda.", before.RioTime, before.LookTime)
+		if exists {
+			detail = fmt.Sprintf("A dupla confirmada das %s / %s mudou para %s + %s às %s / %s.", before.RioTime, before.LookTime, after.Rio, after.Look, after.RioTime, after.LookTime)
+		}
+		d.Changes = append(d.Changes, verificationIssue{Kind: "dupla", Round: before.Rio + " + " + before.Look, Detail: detail, At: d.At})
+	}
 }
 
 func minTime(a, b time.Time) time.Time {
@@ -244,6 +305,7 @@ func (s *Studio) verifyResults(now time.Time) verificationReport {
 	results := slices.Clone(s.Results)
 	schedule := append(s.agenda(now.AddDate(0, 0, -1)), s.agenda(now)...)
 	s.Unlock()
+	captures, programErr := s.programCaptures()
 	v := &s.verification
 	v.Lock()
 	defer v.Unlock()
@@ -251,20 +313,32 @@ func (s *Studio) verifyResults(now time.Time) verificationReport {
 		v.verificationDisk = verificationDisk{Schema: 1, Days: map[string]verificationDay{}, Baseline: map[string]Result{}}
 	}
 	report := verificationReport{At: now, IntervalSeconds: 60, GraceMinutes: 15, Days: []verificationDay{}, StorageError: v.storageError}
+	if programErr != nil {
+		report.ProgramError = "As capturas do Programa estão indisponíveis para conferência."
+	}
 	oldest := day(now.AddDate(0, 0, -1))
+	today := day(now)
 	current := map[string]Result{}
 	for _, r := range results {
-		if r.Day >= oldest && r.Day <= day(now) {
+		if r.Day >= oldest && r.Day <= today {
 			current[verificationKey(r)] = r
 		}
 	}
-	for _, date := range []string{day(now), oldest} {
-		d := verifyResultDay(now, date, schedule, results)
-		d.Changes = slices.Clone(v.Days[date].Changes)
+	baselineKeys := slices.Sorted(maps.Keys(v.Baseline))
+	for _, date := range []string{today, oldest} {
+		d := verifyResultDay(now, date, schedule, results, captures...)
+		previous := v.Days[date]
+		d.ClosedAt = previous.ClosedAt
+		if date < today && d.ClosedAt == nil && len(d.Slots) > 0 && d.Due == len(d.Slots) {
+			d.ClosedAt = &now
+		}
+		d.Changes = slices.Clone(previous.Changes)
+		d.comparePairs(previous)
 		addChange := func(before Result, kind, detail string) {
 			d.Changes = append(d.Changes, verificationIssue{Kind: kind, Round: before.Name, Prize: before.Prize, Detail: detail, At: now})
 		}
-		for key, before := range v.Baseline {
+		for _, key := range baselineKeys {
+			before := v.Baseline[key]
 			if before.Day != date {
 				continue
 			}
@@ -291,7 +365,7 @@ func (s *Studio) verifyResults(now time.Time) verificationReport {
 	}
 	v.Baseline = current
 	for date := range v.Days {
-		if date < day(now.AddDate(0, 0, -30)) || date > day(now) {
+		if date < day(now.AddDate(0, 0, -30)) || date > today {
 			delete(v.Days, date)
 		}
 	}
@@ -326,9 +400,24 @@ func (s *Studio) observeResults(ctx context.Context) {
 }
 
 func (s *Studio) verificationStatus(w http.ResponseWriter, r *http.Request) {
+	date := r.URL.Query().Get("dia")
+	if date != "" {
+		if _, err := time.Parse("2006-01-02", date); err != nil {
+			http.Error(w, "Use uma data no formato AAAA-MM-DD.", http.StatusBadRequest)
+			return
+		}
+	}
 	s.verification.Lock()
 	report := s.verification.report
+	historical, found := s.verification.Days[date]
 	s.verification.Unlock()
+	if date != "" {
+		if !found {
+			http.Error(w, "Sem conferência salva para esta data.", http.StatusNotFound)
+			return
+		}
+		report.Days = []verificationDay{historical}
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	json.NewEncoder(w).Encode(report)
 }

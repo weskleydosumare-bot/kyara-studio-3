@@ -205,3 +205,116 @@ func TestVerificacaoPreservaHistoricoCorrompido(t *testing.T) {
 		t.Fatal(r, string(data))
 	}
 }
+
+func TestVerificacaoFechaDiaDepoisDaUltimaTolerancia(t *testing.T) {
+	midnight := time.Date(2027, 1, 3, 0, 0, 0, 0, zone)
+	date := day(midnight.AddDate(0, 0, -1))
+	slot := Slot{"LOOK 23", "23:55", date, "Canal", ""}
+	s := &Studio{dir: t.TempDir(), address: "127.0.0.1:18863", Data: Data{Schedule: []Slot{slot}}}
+	if d := s.verifyResults(midnight.Add(9 * time.Minute)).Days[1]; d.ClosedAt != nil || d.Missing != 0 {
+		t.Fatal("fechamento antes da tolerância da última rodada", d)
+	}
+	closeTime := midnight.Add(10 * time.Minute)
+	closed := s.verifyResults(closeTime).Days[1]
+	if closed.ClosedAt == nil || !closed.ClosedAt.Equal(closeTime) || closed.Missing != 7 || closed.State != "Atenção" {
+		t.Fatal("fechamento sem registrar a falta", closed)
+	}
+	restarted := &Studio{dir: s.dir, address: s.address, Data: s.Data}
+	restarted.verification.load(filepath.Join(s.dir, "guardian-resultados.json"))
+	restarted.Results = verificationFixture(slot)
+	if d := restarted.verifyResults(closeTime.Add(time.Minute)).Days[1]; d.ClosedAt == nil || !d.ClosedAt.Equal(closeTime) || d.Missing != 0 {
+		t.Fatal("publicação tardia deve atualizar o dia e preservar o primeiro fechamento", d)
+	}
+	restarted.verifyResults(closeTime.AddDate(0, 0, 1))
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "http://"+s.address+"/api/guardian/resultados?dia="+date, nil)
+	restarted.routes().ServeHTTP(w, r)
+	var report verificationReport
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &report) != nil || len(report.Days) != 1 || report.Days[0].Day != date || report.Days[0].ClosedAt == nil {
+		t.Fatalf("o fechamento deve ser acessível após sair da janela do painel: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestVerificacaoUmaDuplaConfirmadaMudaAposApuracao(t *testing.T) {
+	now := time.Date(2027, 1, 2, 15, 0, 0, 0, zone)
+	rio := Slot{"PT", "14:20", day(now), "Canal", ""}
+	look := Slot{"LOOK 14", "14:25", day(now), "Canal", ""}
+	s := &Studio{dir: t.TempDir(), Data: Data{
+		Schedule: []Slot{rio, look}, Results: append(verificationFixture(rio), verificationFixture(look)...),
+	}}
+	s.verifyResults(now)
+	s.Schedule[1].Time = "14:45"
+	for minute := 1; minute <= 2; minute++ {
+		d := s.verifyResults(now.Add(time.Duration(minute) * time.Minute)).Days[0]
+		var changes []verificationIssue
+		for _, change := range d.Changes {
+			if change.Kind == "dupla" {
+				changes = append(changes, change)
+			}
+		}
+		if len(changes) != 1 || changes[0].Round != "PT + LOOK 14" || !slices.ContainsFunc(d.Slots, func(slot verificationSlot) bool {
+			return slot.Name == "PT" && slot.SoloRio && slot.Count == 7
+		}) {
+			t.Fatal("a dupla perdida deve aparecer uma vez e a rodada continua completa", changes, d.Slots)
+		}
+	}
+}
+
+func TestVerificacaoExigeCapturaDaMesmaDuplaHorarioEPosicoes(t *testing.T) {
+	now := time.Date(2027, 1, 2, 15, 0, 0, 0, zone)
+	rio := Slot{"PT", "14:20", day(now), "Canal", ""}
+	look := Slot{"LOOK 14", "14:25", day(now), "Canal", ""}
+	rioRows, lookRows := verificationFixture(rio), verificationFixture(look)
+	lookRows[0].Origin = "LOOK · Fácil"
+	rows := append(rioRows, lookRows...)
+	schedule := []Slot{rio, look}
+	makeRound := func(slot Slot, rows []Result) programRound {
+		round := programRound{Name: slot.Name, Day: slot.Day, Time: slot.Time}
+		for _, result := range rows {
+			round.Prizes = append(round.Prizes, programPrize{Prize: result.Prize, Number: result.Number, Origin: result.Origin})
+		}
+		return round
+	}
+	timeOfProof := now.Add(-time.Minute).UnixMilli()
+	one := programCapture{At: timeOfProof, SHA256: strings.Repeat("a", 64), Rounds: []programRound{makeRound(rio, rioRows)}}
+	other := programCapture{At: timeOfProof, SHA256: strings.Repeat("b", 64), Rounds: []programRound{makeRound(look, lookRows)}}
+	pair := programCapture{At: timeOfProof, SHA256: strings.Repeat("c", 64), Rounds: []programRound{other.Rounds[0], one.Rounds[0]}}
+	for _, test := range []struct {
+		name     string
+		captures []programCapture
+		want     string
+	}{
+		{"capturas separadas", []programCapture{one, other}, programMissing},
+		{"dupla completa numa imagem", []programCapture{pair}, programMatched},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			d := verifyResultDay(now, day(now), schedule, rows, test.captures...)
+			if len(d.Pairs) != 1 || d.Pairs[0].Program.State != test.want || d.ProgramExpected != 1 || d.Missing != 0 {
+				t.Fatal(d)
+			}
+		})
+	}
+	wrongHour := pair
+	wrongHour.Rounds = slices.Clone(pair.Rounds)
+	wrongHour.Rounds[0].Time = "14:20"
+	d := verifyResultDay(now, day(now), schedule, rows, wrongHour)
+	if d.ProgramDivergent != 1 || d.ProgramMatched != 0 || d.State != "Atenção" || d.Missing != 0 {
+		t.Fatal("horário divergente na captura não é falta de publicação", d)
+	}
+	rows[0].Number = "0001"
+	rows[0].Group = group(rows[0].Number)
+	rows[0].At = now.UnixMilli()
+	d = verifyResultDay(now, day(now), schedule, rows, pair)
+	if d.Pairs[0].Program.State != programOutdated || d.ProgramDivergent != 0 {
+		t.Fatal("captura anterior a uma correção", d)
+	}
+	rows[0].Number = rioRows[0].Number
+	rows[0].Group = rioRows[0].Group
+	wrongDay := pair
+	wrongDay.Rounds = slices.Clone(pair.Rounds)
+	wrongDay.Rounds[0].Day = day(now.AddDate(0, 0, -1))
+	d = verifyResultDay(now, day(now), schedule, rows, wrongDay)
+	if d.Pairs[0].Program.State != programMissing {
+		t.Fatal("captura de outro dia", d)
+	}
+}
