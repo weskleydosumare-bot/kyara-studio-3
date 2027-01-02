@@ -1330,9 +1330,58 @@ testar_entrada_ao_vivo_do_catalogo()
 print('O leitor reutiliza o vídeo público ao vivo do próprio canal. Agendas expiradas, vídeos privados e recusas são respeitados.')
 
 
+def testar_validade_do_catalogo_por_canal():
+    from types import SimpleNamespace
+    from subprocess import TimeoutExpired
+
+    preferred, other = CHANNELS[:2]
+    video, other_video = 'PTV0123-xyz', 'PTV0123-abc'
+    snapshot = dict(day=day, captureID='cap', results=[], prefs=dict(Channel=preferred, Running=True))
+    clock = SimpleNamespace(now=10)
+    clock.monotonic = lambda:clock.now
+    listings = {preferred:[dict(id=video,live_status='is_live')],
+                other:[dict(id=other_video,live_status='is_live')]}
+
+    def listing(reader,**_):
+        entries = listings.get(reader,[])
+        if entries is None:
+            raise TimeoutExpired('catálogo',40)
+        return entries
+
+    def current(reader):
+        return main.catalog_live_video(reader,snapshot,set(),set(),clock.now)
+
+    def report(_channel,_capture,key,_label,**_):
+        if key=='channel'+str(CHANNELS.index(preferred)) and clock.now==10:
+            assert current(preferred)==video, 'O leitor deve receber a live antes de terminar toda a agenda.'
+        return dict(slots=[])
+
+    with patch.object(main,'state',snapshot), patch.object(main,'time',clock), \
+         patch.object(main,'live_catalog',None), patch.object(main,'catalog',side_effect=listing), \
+         patch.object(main,'capture_status',side_effect=report), patch.object(main.log,'warning'):
+        main.refresh_catalogs(preferred,day,'cap')
+        assert current(preferred)==video and current(other)==other_video
+        clock.now=60
+        listings[preferred]=None
+        main.refresh_catalogs(preferred,day,'cap')
+        assert current(preferred)==video and current(other)==other_video
+        clock.now=10+main.VALIDADE_LIVES_CATALOGO
+        assert current(preferred) is None and current(other)==other_video
+        listings[preferred]=[dict(id=video,live_status='is_live')]
+        main.refresh_catalogs(preferred,day,'cap')
+        assert current(preferred)==video
+        listings[preferred]=[]
+        main.refresh_catalogs(preferred,day,'cap')
+        assert current(preferred) is None
+
+
+testar_validade_do_catalogo_por_canal()
+print('O catálogo avisa o leitor por canal, conserva a última resposta recente durante falhas e expira sem renová-la.')
+
+
 def testar_chrome_apos_verificacao():
     from types import SimpleNamespace
-    from stream_capture import ConsultaYouTubeRestrita, VerificacaoYouTubeNecessaria, url_do_video
+    from stream_capture import ConsultaYouTubeRestrita, TempoConsultaYouTube, VerificacaoYouTubeNecessaria, url_do_video
 
     class EndTest(BaseException):
         pass
@@ -1350,15 +1399,20 @@ def testar_chrome_apos_verificacao():
     for case, expected in (('anúncio', True), ('catálogo', True), ('catálogo recente', True),
                            ('fora da agenda', True), ('normal', False), ('sem autorização', None),
                            ('outro canal', None), ('outra recusa', None), ('vídeo desconhecido', None),
-                           ('vídeo privado', None), ('duas lives', None)):
+                           ('vídeo privado', None), ('duas lives', None), ('prazo no vídeo', True),
+                           ('prazo no canal', True), ('prazo só com anúncio', None),
+                           ('prazo com catálogo expirado', None), ('prazo sem autorização', None)):
         reader = reserve if case=='outro canal' else preferred
-        announced = case in ('anúncio','normal','sem autorização','outro canal','outra recusa')
+        announced = case in ('anúncio','normal','sem autorização','outro canal','outra recusa','prazo só com anúncio')
         snapshot = dict(day=day, captureID='cap', slots=[slot] if announced else [],
                         focus=slot if announced else None, pair=None, results=[], stage='Espera',
-                        prefs=dict(Channel=preferred, Running=True, BrowserPlayback=case!='sem autorização'))
+                        prefs=dict(Channel=preferred, Running=True, BrowserPlayback=not case.endswith('sem autorização')))
         if case=='catálogo recente':
             snapshot['stage']='Preparação'
-        catalog = ((preferred,day,'cap'),100,{reader:(video,)}) if case in ('catálogo','outro canal') else None
+        expiry = 10 if case=='prazo com catálogo expirado' else 100
+        cache = (preferred,day,'cap'),{reader:(expiry,(video,))}
+        catalog = cache if case in ('catálogo','outro canal','prazo no vídeo','prazo com catálogo expirado',
+                                    'prazo sem autorização') else None
         entries = [dict(id='PTN0123-abc',live_status='is_upcoming')]
         if case in ('catálogo recente','fora da agenda','vídeo privado','duas lives'):
             entries.append(dict(id=video,live_status='is_live',
@@ -1369,6 +1423,10 @@ def testar_chrome_apos_verificacao():
 
         def resolve(address, **_):
             calls.append(address)
+            if case.startswith('prazo'):
+                if case=='prazo no canal':
+                    main.live_catalog=cache
+                raise TempoConsultaYouTube('A consulta demorou além do prazo.')
             if case=='normal':
                 return Midia(video,(),title='PTN 18:20 '+day[8:10]+'/'+day[5:7]+'/'+day[:4])
             if case=='outra recusa':
@@ -1395,7 +1453,7 @@ def testar_chrome_apos_verificacao():
 
 
 testar_chrome_apos_verificacao()
-print('Após verificação do YouTube, o Chrome aceita uma live pública do canal preferencial mesmo fora da agenda.')
+print('O Chrome autorizado aceita live pública do canal preferencial após verificação ou prazo excedido com catálogo válido.')
 
 
 def testar_url_do_mesmo_video_sem_quadro():

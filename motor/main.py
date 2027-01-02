@@ -146,6 +146,9 @@ def ocr_complete(slot):
 def refresh_catalogs(channel,today,capture_id):
     global live_catalog
     catalogs={}
+    key=(channel,today,capture_id)
+    cached=live_catalog
+    lives=cached[1].copy() if cached and cached[0]==key else {}
     stop=threading.Event()
     # Durante a leitura ao vivo, consultar menos vídeos recentes libera rede e CPU
     # para os quadros e para a troca de canal. A agenda anterior segue preservada.
@@ -166,6 +169,9 @@ def refresh_catalogs(channel,today,capture_id):
                         slots=[parse(e.get('title'),e.get('id')) for e in entries]
                         daily=sum(1 for a in slots if a and a['Day']==today)
                         catalogs[c]=entries
+                        # Uma resposta válida pode orientar o leitor antes que os outros canais respondam.
+                        lives[c]=(time.monotonic()+VALIDADE_LIVES_CATALOGO,catalog_live_ids(entries))
+                        live_catalog=key,lives.copy()
                         label=f'{daily} anúncios hoje'
                     except Exception as exc:
                         log.warning('Agenda %s %s',c,type(exc).__name__)
@@ -178,8 +184,6 @@ def refresh_catalogs(channel,today,capture_id):
     result=merge_catalogs({c:catalogs[c] for c in ordered(channel) if c in catalogs},today)
     response=capture_status(channel,capture_id,'agenda',f'{len(catalogs)}/{len(CHANNELS)} canais consultados',Schedule=result)
     if not response:return 15
-    live_catalog=((channel,today,capture_id),time.monotonic()+VALIDADE_LIVES_CATALOGO,
-                  {c:catalog_live_ids(entries) for c,entries in catalogs.items()})
     for slot in sorted(response['slots'],key=complete):
         if (slot['Day']==today and slot['Video'] and not ocr_complete(slot)
             and slot_time(slot)<time.time()-1200 and not historical.full()):
@@ -624,9 +628,12 @@ def announced_video(channel,snapshot,recent=(),*,exclude='',unfinished=False):
 def catalog_live_video(reader,snapshot,current_ids,excluded,now):
     cached=live_catalog
     key=(snapshot['prefs']['Channel'],snapshot['day'],snapshot.get('captureID',''))
-    if cached is None or cached[0]!=key or now>=cached[1]:
+    if cached is None or cached[0]!=key:
         return None
-    choices=[video for video in cached[2].get(reader,()) if video not in excluded]
+    expires, videos=cached[1].get(reader,(0,()))
+    if now>=expires:
+        return None
+    choices=[video for video in videos if video not in excluded]
     announced=[video for video in choices if video in current_ids]
     candidates=announced or choices
     if len(candidates)==1:
@@ -867,16 +874,31 @@ def live(espera_youtube=None):
         if espera_youtube.pending(c,time.monotonic()):
             return None,None,False
 
+        def confirmed_live():
+            snapshot=state
+            now=time.monotonic()
+            current_ids={s.get('Video') for s in (snapshot.get('focus'),snapshot.get('pair'))
+                         if s and s.get('Source')=='Canal · '+c}
+            excluded={video for (reader,video),due in retry_at.items() if reader==c and due>now}
+            excluded.add(exclude)
+            return catalog_live_video(c,snapshot,current_ids,excluded,now)
+
         route='canal'
         def consult(address,browser_video=None,**options):
             nonlocal route
             route='vídeo' if address.startswith('https://www.youtube.com/watch?') else 'canal'
             try:
                 return resolver(address,parada=stop,**options)
-            except VerificacaoYouTubeNecessaria:
+            except (VerificacaoYouTubeNecessaria,TempoConsultaYouTube) as exc:
                 if stop.is_set() or not browser_playback_enabled(c,state):
                     raise
-                if not browser_video and route=='canal' and reconnect is None:
+                if isinstance(exc,TempoConsultaYouTube):
+                    browser_video=confirmed_live()
+                    same_video=address==url_do_video(browser_video)
+                    channel_search=route=='canal' and reconnect is None
+                    if not (same_video or channel_search):
+                        raise
+                elif not browser_video and route=='canal' and reconnect is None:
                     # Uma live pública confirmada pode começar fora da agenda.
                     try:
                         live_ids=catalog_live_ids(catalog(c,parada=stop,max_entries=8))
@@ -940,9 +962,7 @@ def live(espera_youtube=None):
             active_id=None
             if not config.MODO_PLACAR:
                 announced=announced_video(c,snapshot,recent,exclude=exclude,unfinished=unfinished)
-                excluded={video for (reader,video),due in retry_at.items() if reader==c and due>now}
-                excluded.add(exclude)
-                active_id=catalog_live_video(c,snapshot,current_ids,excluded,now)
+                active_id=confirmed_live()
             hint=active_id or announced or known_live.get(c)
             direct=url_do_video(hint)
             if hint==exclude or direct==url or retry_at.get((c,hint),0)>now:
