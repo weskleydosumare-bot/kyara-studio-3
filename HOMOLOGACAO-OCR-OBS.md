@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | OCR em resultados reais | A leitura da Federal e da LOOK em 23/12/2026 foi conferida no acompanhamento operacional. Em 02/01/2027, o Guardian registrou origem OCR em 13 prêmios das rodadas das 09h20: sete da LOOK 09 e seis da PPT. Ambas terminaram com sete posições únicas. | Confirma leitura útil do OCR em apurações observadas. Os demais prêmios podem ter sido recebidos primeiro por outra fonte. |
 | Leitor → Programa do OBS | As capturas da apuração de 29/12/2026 mostram posições aparecendo no Leitor e depois na cena **Kyara 3 \| Resultados** do Programa do OBS, até o placar completo. Em 02/01/2027, uma imagem do Programa guardada no perfil local mostrou PTM e LOOK 11 com sete posições cada. | Confirma a composição no Programa real. A origem das posições de 02/01 às 11h20 foi o portal; essa imagem não é apresentada como prova de OCR nessa rodada. |
-| Reprise automatizada | A [homologação Windows da `main`](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/runs/53310167860) aprovou a reprise de extração com Toxiproxy e OBS Portátil, os testes Windows e a atualização direta. A [documentação da reprise](README.md#reprise-de-uma-extra%C3%A7%C3%A3o-com-falha-de-conex%C3%A3o) explica o quadro, o gabarito e a captura do Programa usados no ensaio. | É um teste reproduzível com vídeo de ensaio; não substitui a observação de uma queda espontânea em live pública. |
+| Reprise automatizada | O ensaio de recuperação confirmou 14 publicações únicas de OCR e as 14 posições no Programa do OBS Portátil. A execução da v3.0.17 aprovou a reprise, os testes Windows e a atualização direta. [PR #24](https://github.com/weskleydosumare-bot/kyara-studio-3/pull/24) · [Execução da v3.0.17](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/runs/53310167860) · [Como reproduzir](README.md#reprise-de-uma-extra%C3%A7%C3%A3o-com-falha-de-conex%C3%A3o) | A reprise verifica o comportamento nas condições do ensaio. Uma queda espontânea em live pública exige evidência própria. |
 
 As imagens de operação, os relatórios locais e os ajustes do OBS permanecem no computador do operador. Este repositório publica o registro e os testes reproduzíveis, sem copiar mídia pessoal, palpites ou credenciais.
 
@@ -17,13 +17,27 @@ As imagens de operação, os relatórios locais e os ajustes do OBS permanecem n
 - Em 26/12/2026, a leitura automática passou a cobrir os seis formatos de canal, a confirmação das posições e a publicação no OBS. [PR #6](https://github.com/weskleydosumare-bot/kyara-studio-3/pull/6)
 - Em 28/12/2026, a reprise de Federal e LOOK aprovou a retomada do Leitor com Toxiproxy, PaddleOCR e OBS Portátil. O ensaio conferiu a origem OCR por posição e gerou o PNG do Programa. [PR #24](https://github.com/weskleydosumare-bot/kyara-studio-3/pull/24) · [Execução Windows](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/runs/52232755042)
 - O ensaio da revisão `d545b80` confirmou novamente 14 publicações pelo OCR sem duplicação. O PaddleOCR releu as 14 posições no PNG do Programa do OBS Portátil. A troca direta do executável e a recuperação após falha de abertura passaram na mesma execução. [Repetição aprovada](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/runs/53013728717)
-- As versões 3.0.14, 3.0.16 e 3.0.17 passaram pela homologação Windows da `main` com a reprise de extração e a atualização direta. [3.0.14](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/runs/53052562936) · [3.0.16](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/runs/53304387621) · [3.0.17](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/runs/53310167860)
+- As versões 3.0.14 a 3.0.17 passaram pelas verificações Windows da `main` com a reprise de extração e a atualização direta. [3.0.14](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/runs/53052562936) · [3.0.15](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/runs/53303109525) · [3.0.16](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/runs/53304387621) · [3.0.17](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/runs/53310167860)
 
-## Regras de operação e regressão
+## Lives inéditas
 
-- Cada rodada tem uma live inédita no canal, na data e no horário anunciados. O Leitor usa o ID para identificar a transmissão. Após uma queda, voltar ao mesmo ID continua a mesma live e mantém a primeira publicação de cada posição. Depois de concluir a rodada, o Leitor dá prioridade ao novo vídeo público confirmado para a próxima rodada do mesmo canal. Gravações e reprises permanecem identificadas como arquivo ou ensaio.
-- Durante a apuração, é obrigatório agendar a próxima consulta do Programa à central **300 ms (0,3 s)** após receber a resposta anterior. Esse intervalo pertence à atualização da imagem do Programa. A duração do reconhecimento e da requisição é medida à parte. [Registro dos 300 ms no PR #39](https://github.com/weskleydosumare-bot/kyara-studio-3/pull/39) · [Integração na `main` pelo PR #41](https://github.com/weskleydosumare-bot/kyara-studio-3/pull/41) · [Teste de regressão](checks/ui.cjs)
-- Antes de cada merge, confira a `main` e a revisão testada. A publicação de um executável Windows exige uma execução aprovada da sua revisão na `main`, incluindo testes Windows com OCR nativo, reprise com 14 posições únicas no OBS Portátil e atualização direta. Uma falha interrompe a entrega até a correção e a repetição do teste. [Fluxo de homologação](.github/workflows/homologacao.yml) · [Verificação da publicação](.github/scripts/publicar-windows.sh)
+Cada live é inédita na data e no horário em que começa. Identifique a ocorrência pelo canal, pelo ID do vídeo e pela data e hora do início. As rodadas exibidas na mesma transmissão conservam suas identidades e seus horários.
+
+Uma reconexão ao mesmo ID continua a live em andamento e preserva as posições já publicadas. Uma gravação pertence à ocorrência original. A reprise de ensaio serve à regressão, com a origem do material identificada.
+
+Depois de concluir a rodada, o Leitor dá prioridade ao novo vídeo público confirmado para a próxima rodada do mesmo canal.
+
+Na prova de uma live, confira a origem da primeira publicação de cada prêmio e a captura original do Programa do OBS. A confirmação posterior pelo OCR preserva a origem inicial da posição.
+
+## Intervalo obrigatório no Programa do OBS
+
+Durante a apuração, a fonte ativa do Programa agenda a próxima consulta à central **300 ms (0,3 s)** após receber a resposta anterior. A duração do reconhecimento e da requisição é medida à parte. [Registro dos 300 ms no PR #39](https://github.com/weskleydosumare-bot/kyara-studio-3/pull/39) · [Integração na `main` pelo PR #41](https://github.com/weskleydosumare-bot/kyara-studio-3/pull/41) · [Teste de regressão](checks/ui.cjs)
+
+## Verificação de regressão para atualizações
+
+Use a aprovação registrada acima como base para cada atualização. Na revisão da `main` que fornece o executável, confira o OCR nos seis canais, o intervalo do Programa no Chromium, as 14 posições únicas e a imagem do Programa do OBS Portátil na reprise com falha de conexão, e a atualização direta no mesmo perfil.
+
+O fluxo de publicação exige que essas etapas tenham sido concluídas com sucesso no GitHub Actions. Uma etapa ausente, ignorada ou com falha bloqueia a entrega oficial mesmo quando a tarefa aparece como aprovada. [Fluxo de homologação](.github/workflows/homologacao.yml) · [Verificação da publicação](.github/scripts/publicar-windows.sh)
 
 ## Revisão instalada e limites
 
