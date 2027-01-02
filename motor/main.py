@@ -647,11 +647,14 @@ def browser_playback_enabled(reader,snapshot):
 
 
 def browser_slot(reader,video,snapshot):
-    # Aceitar somente o anúncio do canal selecionado para a rodada próxima.
+    # O anúncio e o ID exato identificam a rodada. Uma live atrasada ainda
+    # pode divulgar prêmios, independentemente da hora prevista na agenda.
+    # Depois de completa, manter apenas a janela curta já usada na espera.
     now=time.time()
     return next((slot for slot in snapshot['slots']
                  if slot.get('Source')=='Canal · '+reader and slot['Day']==snapshot['day']
-                 and slot.get('Video')==video and -1800<=slot_time(slot)-now<=900),None)
+                  and slot.get('Video')==video and
+                  (not complete(slot) or -1800<=slot_time(slot)-now<=900)),None)
 
 
 def live_complete(confirmed):
@@ -893,11 +896,19 @@ def live(espera_youtube=None):
                 if stop.is_set() or not browser_playback_enabled(c,state):
                     raise
                 if isinstance(exc,TempoConsultaYouTube):
-                    browser_video=confirmed_live()
-                    same_video=address==url_do_video(browser_video)
+                    catalog_video=confirmed_live()
+                    same_video=address==url_do_video(catalog_video)
                     channel_search=route=='canal' and reconnect is None
-                    if not (same_video or channel_search):
+                    # O vídeo já capturado pode continuar ao vivo mesmo que
+                    # o catálogo também tenha vencido. O player do Chrome
+                    # exige a URL exata e o indicador Ao vivo antes de ler.
+                    same_capture=(reconnect is not None and
+                                  reconnect[2]==reconnect[0].id and
+                                  browser_video==reconnect[0].id and
+                                  address==url_do_video(reconnect[0].id))
+                    if not (same_video or channel_search or same_capture):
                         raise
+                    if not same_capture:browser_video=catalog_video
                 elif not browser_video and route=='canal' and reconnect is None:
                     # Uma live pública confirmada pode começar fora da agenda.
                     try:
