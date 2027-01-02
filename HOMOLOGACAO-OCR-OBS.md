@@ -12,19 +12,32 @@
 
 As imagens de operação, os relatórios locais e os ajustes do OBS permanecem no computador do operador. Este repositório publica o registro e os testes reproduzíveis, sem copiar mídia pessoal, palpites ou credenciais.
 
+## Histórico da aprovação no GitHub
+
+- Em 26/12/2026, a leitura automática passou a cobrir os seis formatos de canal, a confirmação das posições e a publicação no OBS. [PR #6](https://github.com/weskleydosumare-bot/kyara-studio-3/pull/6)
+- Em 28/12/2026, a reprise de Federal e LOOK aprovou a retomada do Leitor com Toxiproxy, PaddleOCR e OBS Portátil. O ensaio conferiu a origem OCR por posição e gerou o PNG do Programa. [PR #24](https://github.com/weskleydosumare-bot/kyara-studio-3/pull/24) · [Execução Windows](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/runs/52232755042)
+- O ensaio da revisão `d545b80` confirmou novamente 14 publicações pelo OCR sem duplicação. O PaddleOCR releu as 14 posições no PNG do Programa do OBS Portátil. A troca direta do executável e a recuperação após falha de abertura passaram na mesma execução. [Repetição aprovada](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/runs/53013728717)
+- As versões 3.0.14 a 3.0.17 passaram pelas verificações Windows da `main` com a reprise de extração e a atualização direta. [3.0.14](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/runs/53052562936) · [3.0.15](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/runs/53303109525) · [3.0.16](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/runs/53304387621) · [3.0.17](https://github.com/weskleydosumare-bot/kyara-studio-3/actions/runs/53310167860)
+
 ## Lives inéditas
 
 Cada live é inédita na data e no horário em que começa. Identifique a ocorrência pelo canal, pelo ID do vídeo e pela data e hora do início. As rodadas exibidas na mesma transmissão conservam suas identidades e seus horários.
 
 Uma reconexão ao mesmo ID continua a live em andamento e preserva as posições já publicadas. Uma gravação pertence à ocorrência original. A reprise de ensaio serve à regressão, com a origem do material identificada.
 
+Depois de concluir a rodada, o Leitor dá prioridade ao novo vídeo público confirmado para a próxima rodada do mesmo canal.
+
 Na prova de uma live, confira a origem da primeira publicação de cada prêmio e a captura original do Programa do OBS. A confirmação posterior pelo OCR preserva a origem inicial da posição.
+
+## Intervalo obrigatório no Programa do OBS
+
+Durante a apuração, a fonte ativa do Programa agenda a próxima consulta à central **300 ms (0,3 s)** após receber a resposta anterior. A duração do reconhecimento e da requisição é medida à parte. [Registro dos 300 ms no PR #39](https://github.com/weskleydosumare-bot/kyara-studio-3/pull/39) · [Integração na `main` pelo PR #41](https://github.com/weskleydosumare-bot/kyara-studio-3/pull/41) · [Teste de regressão](checks/ui.cjs)
 
 ## Verificação de regressão para atualizações
 
-Use a aprovação registrada acima como base para cada atualização. Na revisão que fornece o executável, confira o OCR nos seis canais, a publicação única e a imagem do Programa do OBS Portátil na reprise com falha de conexão e a atualização direta preservando o perfil.
+Use a aprovação registrada acima como base para cada atualização. Na revisão da `main` que fornece o executável, confira o OCR nos seis canais, o intervalo do Programa no Chromium, as 14 posições únicas e a imagem do Programa do OBS Portátil na reprise com falha de conexão, e a atualização direta no mesmo perfil.
 
-O fluxo de publicação exige as etapas de OCR e do Programa concluídas com sucesso no GitHub Actions. Uma etapa ausente, ignorada ou com falha bloqueia a entrega oficial mesmo quando a tarefa aparece como aprovada.
+O fluxo de publicação exige que essas etapas tenham sido concluídas com sucesso no GitHub Actions. Uma etapa ausente, ignorada ou com falha bloqueia a entrega oficial mesmo quando a tarefa aparece como aprovada. [Fluxo de homologação](.github/workflows/homologacao.yml) · [Verificação da publicação](.github/scripts/publicar-windows.sh)
 
 ## Revisão instalada e limites
 

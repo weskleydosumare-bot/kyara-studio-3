@@ -34,6 +34,8 @@ EXE_BYTES = b"MZKyara Windows fixture\n"
 EXE_DIGEST = hashlib.sha512(EXE_BYTES).hexdigest()
 BAD_DIGEST = "sha256:" + "0" * 64
 OCR_STEP = "Validar mídias, PaddleOCR nos seis canais e captura sem áudio"
+CHROMIUM_STEP = "Conferir mesa e transmissão no Chromium"
+UPDATE_STEP = "Atualizar a 3.0.10 no mesmo perfil e conferir a revisão em teste"
 REPLAY_JOB = "Reprise de extração com Toxiproxy e OBS Portátil"
 PROGRAM_STEP = "Verificar publicação única e imagem do Programa após a queda"
 
@@ -81,8 +83,9 @@ def read_api(endpoint, state):
                 "conclusion": "success" if state["approved"] else "failure"}
     if endpoint == RUN_API + "/jobs":
         return {"jobs": [
-            completed_job("windows", [(OCR_STEP, state["ocr_conclusion"])]),
-            completed_job("Atualização direta no Windows"),
+            completed_job("windows", [(OCR_STEP, state["ocr_conclusion"]),
+                                      (CHROMIUM_STEP, state["chromium_conclusion"])]),
+            completed_job("Atualização direta no Windows", [(UPDATE_STEP, state["update_conclusion"])]),
             completed_job(REPLAY_JOB, [(PROGRAM_STEP, state["obs_conclusion"])]),
         ]}
     if endpoint == RUN_API + "/artifacts?per_page=100":
@@ -194,7 +197,8 @@ class PublicacaoTest(unittest.TestCase):
 
     def exercise(self, *, current=None, tag_revision=None, approved=True, artifact_digest=EXE_DIGEST,
                  bad_upload_digest=False, bad_download=None, ocr_conclusion="success",
-                 obs_conclusion="success", writes=(), success=True):
+                 obs_conclusion="success", chromium_conclusion="success", update_conclusion="success",
+                 writes=(), success=True):
         with TemporaryDirectory() as scratch:
             directory = Path(scratch)
             launcher = directory / "gh"
@@ -206,6 +210,7 @@ class PublicacaoTest(unittest.TestCase):
                 "release": current, "tag_revision": tag_revision, "approved": approved,
                 "artifact_digest": artifact_digest, "bad_download": bad_download, "bad_upload_digest": bad_upload_digest,
                 "ocr_conclusion": ocr_conclusion, "obs_conclusion": obs_conclusion,
+                "chromium_conclusion": chromium_conclusion, "update_conclusion": update_conclusion,
                 "created": False, "calls": [], "unexpected": [],
             }))
             result = subprocess.run(["bash", str(SCRIPT)], cwd=directory, capture_output=True, text=True,
@@ -262,9 +267,9 @@ class PublicacaoTest(unittest.TestCase):
         self.exercise(artifact_digest="0" * 128, success=False)
         self.exercise(bad_download=EXE, success=False)
 
-    def test_requires_ocr_and_program_step_evidence(self):
-        for step in ("ocr_conclusion", "obs_conclusion"):
-            for conclusion in (None, "skipped"):
+    def test_requires_ocr_program_and_update_step_evidence(self):
+        for step in ("ocr_conclusion", "obs_conclusion", "chromium_conclusion", "update_conclusion"):
+            for conclusion in (None, "failure", "skipped"):
                 with self.subTest(step=step, conclusion=conclusion):
                     state = self.exercise(**{step: conclusion}, success=False)
                     self.assertEqual(state["calls"], [["GET", RUN_API], ["GET", RUN_API + "/jobs"]])

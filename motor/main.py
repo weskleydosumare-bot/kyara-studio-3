@@ -1065,13 +1065,22 @@ def live(espera_youtube=None):
                     reader,media,slot=resume
                     candidates=[reader]
                     can_advance=recovery_complete(reader,media,snapshot)
-                    # Até duas tentativas diretas, depois /live, anúncio e
-                    # vídeo original em rodízio.
                     target=media.id
-                    if attempts>=2 and not config.MODO_PLACAR:
+                    if can_advance:
+                        checked=checked_announcements.setdefault(reader,{})
+                        current_ids={item['Video'] for item in (snapshot.get('focus'),snapshot.get('pair'))
+                                     if item and item['Day']==day and item.get('Source')=='Canal · '+reader
+                                     and url_do_video(item.get('Video')) and not complete(item)}
+                        excluded={video for video,at in checked.items() if started-at<25}
+                        excluded.update(video for source,video in retry_at if source==reader)
+                        latest=catalog_live_video(reader,snapshot,current_ids,excluded | {media.id},started)
+                        if latest in current_ids:
+                            target=latest
+                            checked[target]=started
+                    # Sem nova live confirmada, alternar as rotas de retomada.
+                    if target==media.id and attempts>=2 and not config.MODO_PLACAR:
                         routes=[None,media.id]
                         if can_advance:
-                            checked=checked_announcements.setdefault(reader,{})
                             hint=announced_video(reader,snapshot,checked,exclude=media.id,unfinished=True)
                             if hint:routes.insert(1,hint)
                         target=routes[(attempts-2)%len(routes)]

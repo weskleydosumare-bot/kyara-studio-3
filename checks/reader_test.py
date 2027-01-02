@@ -1540,6 +1540,57 @@ testar_chrome_recupera_video_ja_capturado_apos_timeout()
 print('O Chrome recupera o mesmo vídeo já capturado quando o yt-dlp excede o prazo.')
 
 
+def testar_nova_live_confirmada_tem_prioridade_apos_rodada_completa():
+    from copy import deepcopy
+    from types import SimpleNamespace
+    from stream_capture import url_do_video
+
+    class EndTest(BaseException):
+        pass
+
+    channel = CHANNELS[5]
+    old, new = 'PTM0123-xyz', 'PTV0123-xyz'
+    old_slot = dict(Day=day, Name='PTM', Time='11:20', Video=old, Source='Canal · '+channel)
+    new_slot = dict(Day=day, Name='PTV', Time='16:20', Video=new, Source='Canal · '+channel)
+    previous = dict(Day=day, Reader=channel, Video=old)
+    titles = {old: 'PTM 11:20 23/12/2026', new: 'PTV 16:20 23/12/2026'}
+
+    for completed, recent, expected in ((True, True, new), (False, True, old), (True, False, old)):
+        snapshot = dict(day=day, captureID='capture', slots=[old_slot,new_slot], focus=new_slot,
+                        pair=None, results=[], prefs=dict(Channel=channel, Running=True),
+                        completedLive=previous if completed else None, resumeLive=None if completed else previous)
+        original = deepcopy(snapshot)
+        clock = SimpleNamespace(monotonic=lambda: 10, time=time.time)
+        cache = ((channel,day,'capture'), {channel:(20 if recent else 10,(old,new))})
+        queries, played = [], []
+
+        def resolve(address, **_options):
+            queries.append(address)
+            video = next(id for id in titles if address == url_do_video(id))
+            return Midia(video, (), title=titles[video])
+
+        def monitor(media, preferred, slot, reader, *_args, **_options):
+            played.append((media.id, preferred, slot['Name'], reader))
+            raise EndTest
+
+        with patch.object(main, 'state', snapshot), patch.object(main, 'time', clock), \
+             patch.object(main, 'live_catalog', cache), patch.object(main, 'resolver', resolve), \
+             patch.object(main, 'monitor', monitor), patch.object(main, 'capture_status', return_value=True), \
+             patch.object(main.config, 'MODO_PLACAR', False):
+            try:
+                main.live()
+            except EndTest:
+                pass
+
+        assert queries == [url_do_video(expected)], (completed, recent, queries)
+        assert played == [(expected,channel,'PTV' if expected==new else 'PTM',channel)], played
+        assert snapshot == original
+
+
+testar_nova_live_confirmada_tem_prioridade_apos_rodada_completa()
+print('Nova live confirmada da rodada ganha prioridade após concluir a anterior, no mesmo canal.')
+
+
 def testar_url_do_mesmo_video_sem_quadro():
     from copy import deepcopy
     from types import SimpleNamespace

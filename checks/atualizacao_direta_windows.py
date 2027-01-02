@@ -151,6 +151,29 @@ raise SystemExit
                     return False
             wait_until(released, "A central de ensaio permaneceu aberta.", 10)
 
+    # Abrir o executável instalado sem -dir deve usar os dados da própria instalação.
+    default_profile = root / "KyaraStudio3"
+    default_profile.mkdir()
+    default_settings = b'{"Settings":{"Channel":"@BomPalpiteOficial","Port":4455}}'
+    (default_profile / "estudio.json").write_bytes(default_settings)
+    (profile / "perfil-kyara.txt").unlink()
+    installed_target = profile / NAME
+    installed_target.write_bytes(payload)
+    with subprocess.Popen([installed_target, "-manual", "-quiet", "-port", str(port)], env=env) as parent:
+        try:
+            reopened = wait_until(lambda: request(base, "/api/state"), "O executável instalado não reabriu.")
+            assert reopened["Version"] == current_version
+            assert reopened["Settings"] == after["Settings"] and reopened["Results"] == after["Results"]
+            assert (profile / "estudio.json").read_bytes() == preferences
+            assert (default_profile / "estudio.json").read_bytes() == default_settings
+            print("Abertura sem -dir preservou o perfil instalado, o canal, a porta 4457 e os prêmios.")
+        finally:
+            shutdown(base)
+            try:
+                parent.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                parent.kill()
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

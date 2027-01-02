@@ -785,6 +785,22 @@ func open(url string) {
 		exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", url).Start()
 	}
 }
+func windowsProfileDirectory(base, executable string) string {
+	home := filepath.Join(base, "KyaraStudio3")
+	prepared := filepath.Join(base, "SentinelX", "workspace", "Kyara-Studio-3")
+	if strings.EqualFold(filepath.Clean(executable), filepath.Join(prepared, updateExe)) {
+		if profile, err := os.Stat(filepath.Join(prepared, "estudio.json")); err == nil && profile.Mode().IsRegular() {
+			return prepared
+		}
+	}
+	if _, err := os.Stat(home); os.IsNotExist(err) {
+		if marker, err := os.ReadFile(filepath.Join(prepared, "perfil-kyara.txt")); err == nil && strings.TrimSpace(string(marker)) == "Kyara Studio 3" {
+			return prepared
+		}
+	}
+	return home
+}
+
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "-aplicar-atualizacao-validada" {
 		if err := runUpdate(); err != nil {
@@ -797,12 +813,9 @@ func main() {
 		base, _ = os.UserConfigDir()
 	}
 	home := filepath.Join(base, "KyaraStudio3")
-	// Um perfil já preparado via SentinelX pode ser reaberto inclusive pelo EXE baixado.
-	prepared := filepath.Join(base, "SentinelX", "workspace", "Kyara-Studio-3")
-	if _, e := os.Stat(home); os.IsNotExist(e) && runtime.GOOS == "windows" {
-		if marker, err := os.ReadFile(filepath.Join(prepared, "perfil-kyara.txt")); err == nil && strings.TrimSpace(string(marker)) == "Kyara Studio 3" {
-			home = prepared
-		}
+	if runtime.GOOS == "windows" {
+		self, _ := os.Executable()
+		home = windowsProfileDirectory(base, self)
 	}
 	dir := flag.String("dir", home, "dados")
 	port := flag.Int("port", 18863, "porta")
