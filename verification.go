@@ -201,7 +201,10 @@ func verifyResultDay(now time.Time, date string, schedule []Slot, results []Resu
 		if rio.Count == 7 && look.Count == 7 {
 			pair.State = "Completa"
 		} else if !now.Before(maxTime(rio.start(), look.start()).Add(verificationGrace)) {
-			pair.State = "Incompleta"
+			pair.State = "Conferir estimativas"
+			if (rio.Count < 7 && !rio.Estimated) || (look.Count < 7 && !look.Estimated) {
+				pair.State = "Incompleta"
+			}
 		} else if !now.Before(minTime(rio.start(), look.start())) {
 			pair.State = "Apuração"
 		}

@@ -973,6 +973,36 @@ class OCRTests(unittest.TestCase):
         notes.assert_called_with('youtube', 'Reconectando ao mesmo vídeo')
         self.assertTrue(finished.is_set())
 
+    def test_chrome_disregards_uniform_frames_but_keeps_a_static_image(self):
+        from io import BytesIO
+        from struct import pack
+        from types import SimpleNamespace
+        import chrome_player
+        from stream_capture import EntregaVideoRestrita
+
+        black = np.zeros((180, 320, 3), dtype=np.uint8)
+        solid = np.full_like(black, (27, 10, 42))
+        visible = black.copy()
+        visible[55:100, 35:285] = (75, 40, 15)
+        data = BytesIO()
+        for image in (black, solid, visible, visible, black):
+            ok, encoded = cv2.imencode('.png', image)
+            self.assertTrue(ok)
+            data.write(pack('<I', encoded.size))
+            data.write(encoded.tobytes())
+        data.seek(0)
+        process = Mock(stdin=BytesIO(), stdout=data)
+        captured = []
+        with patch.object(chrome_player, 'os', SimpleNamespace(name='nt', environ={})), \
+             patch.object(chrome_player.subprocess, 'CREATE_NO_WINDOW', 0, create=True), \
+             patch.object(chrome_player.subprocess, 'Popen', return_value=process), \
+             self.assertRaises(EntregaVideoRestrita):
+            for frame in chrome_player.capturar_chrome('JB_0123-xyz', threading.Event()):
+                captured.append(frame.to_ndarray(format='bgr24'))
+        self.assertEqual(len(captured), 2)
+        for frame in captured:
+            np.testing.assert_array_equal(frame, visible)
+
     def test_portal_rechecks_ocr_after_all_prizes_are_present(self):
         import look
         class EndCycle(Exception):
