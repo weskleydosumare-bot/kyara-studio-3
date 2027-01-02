@@ -577,16 +577,19 @@ def slot_time(slot):
     from datetime import datetime
     return datetime.fromisoformat(slot['Day']+'T'+slot['Time']+':00-03:00').timestamp()
 
-def identify_live(media,snapshot):
-    slot=live_slot(media.title,media.id,snapshot['slots'],snapshot['day'])
-    if slot:
-        return slot if slot['Day']==snapshot['day'] else None
-    # Um título genérico só inicia a busca. A data e a rodada virão do próprio quadro.
+def identify_live(media,snapshot,*,public_live=False):
+    today=snapshot['day']
+    slot=live_slot(media.title,media.id,snapshot['slots'],today)
+    if slot and slot['Day']==today:
+        return slot
+    # Um título genérico ou desatualizado só inicia a busca. A data e a
+    # rodada precisam aparecer no quadro antes de publicar um prêmio.
     day=DATE.search(media.title or '')
     if day:
-        stamp=parse('PT 12:00 '+day[0])
-        if not stamp or stamp['Day']!=snapshot['day']:return None
-    return dict(Day=snapshot['day'],Name='',Video=media.id,OCRHeader=True)
+        stamp=slot or parse('PT 12:00 '+day[0])
+        if not stamp:return None
+        if stamp['Day']!=today and not (public_live and stamp['Day']<today):return None
+    return dict(Day=today,Name='',Video=media.id,OCRHeader=True)
 
 def select_live(jobs,keep_watching=None):
     if not jobs:return None,0
@@ -877,8 +880,7 @@ def live(espera_youtube=None):
         if espera_youtube.pending(c,time.monotonic()):
             return None,None,False
 
-        def confirmed_live():
-            snapshot=state
+        def confirmed_live(snapshot):
             now=time.monotonic()
             current_ids={s.get('Video') for s in (snapshot.get('focus'),snapshot.get('pair'))
                          if s and s.get('Source')=='Canal · '+c}
@@ -896,7 +898,7 @@ def live(espera_youtube=None):
                 if stop.is_set() or not browser_playback_enabled(c,state):
                     raise
                 if isinstance(exc,TempoConsultaYouTube):
-                    catalog_video=confirmed_live()
+                    catalog_video=confirmed_live(state)
                     same_video=address==url_do_video(catalog_video)
                     channel_search=route=='canal' and reconnect is None
                     # O vídeo já capturado pode continuar ao vivo mesmo que
@@ -928,13 +930,22 @@ def live(espera_youtube=None):
                 espera_youtube.resolved(c)
             return media,slot,False
 
+        def current_slot(media):
+            snapshot=state
+            announced=browser_slot(c,media.id,snapshot) if media.browser else None
+            public_live=(not media.local and c==snapshot['prefs']['Channel']
+                         and media.id==confirmed_live(snapshot))
+            slot=announced or identify_live(media,snapshot,public_live=public_live)
+            if slot and slot.get('OCRHeader') and public_live:
+                slot['PublicLive']=True
+            return slot
+
         def usable(media):
             if not media or media.id==exclude or stop.is_set():return None
             if config.MODO_PLACAR:return accepted(media,None)
             if retry_at.get((c,media.id),0)>time.monotonic():return None
-            announced=browser_slot(c,media.id,state) if media.browser else None
-            slot=announced or identify_live(media,state)
-            if slot and (not unfinished or not slot.get('OCRHeader') and not complete(slot)):
+            slot=current_slot(media)
+            if slot and (not unfinished or (not slot.get('OCRHeader') or slot.get('PublicLive')) and not complete(slot)):
                 return accepted(media,slot)
 
         try:
@@ -956,7 +967,7 @@ def live(espera_youtube=None):
                     return None,None,False
                 if refreshed.id==media.id:
                     if slot is None and not config.MODO_PLACAR:
-                        slot=(browser_slot(c,refreshed.id,state) if refreshed.browser else None) or identify_live(refreshed,state)
+                        slot=current_slot(refreshed)
                     if slot is not None or config.MODO_PLACAR:
                         return accepted(replace(refreshed,announced=media.announced),slot)
                 elif unfinished:
@@ -973,7 +984,7 @@ def live(espera_youtube=None):
             active_id=None
             if not config.MODO_PLACAR:
                 announced=announced_video(c,snapshot,recent,exclude=exclude,unfinished=unfinished)
-                active_id=confirmed_live()
+                active_id=confirmed_live(snapshot)
             hint=active_id or announced or known_live.get(c)
             direct=url_do_video(hint)
             if hint==exclude or direct==url or retry_at.get((c,hint),0)>now:
@@ -1180,7 +1191,8 @@ def live(espera_youtube=None):
                             if not job.done():continue
                             del searches[c]
                             source,item,_=job.result()
-                            if not source or not item or item.get('OCRHeader'):continue
+                            if not source or not item:continue
+                            if item.get('OCRHeader') and not (finished and item.get('PublicLive')):continue
                             if recovering:
                                 if not source.local and url_do_video(source.id) and not complete(item):return source,item,c
                                 continue
